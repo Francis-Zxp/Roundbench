@@ -1,0 +1,23 @@
+{
+  "id": "../../面板.html",
+  "lang": "ko",
+  "name": "라운드벤치",
+  "short_name": "라운드벤치",
+  "description": "Claude, Codex, Antigravity 회의 패널",
+  "start_url": "../../面板.html",
+  "scope": "../../",
+  "display": "standalone",
+  "background_color": "#F3F0EA",
+  "theme_color": "#F3F0EA",
+  "icons": [
+    {"src": "../图标-16.png?icon=f5ee4d4318adbd29", "sizes": "16x16", "type": "image/png", "purpose": "any"},
+    {"src": "../图标-20.png?icon=f5ee4d4318adbd29", "sizes": "20x20", "type": "image/png", "purpose": "any"},
+    {"src": "../图标-24.png?icon=f5ee4d4318adbd29", "sizes": "24x24", "type": "image/png", "purpose": "any"},
+    {"src": "../图标-32.png?icon=f5ee4d4318adbd29", "sizes": "32x32", "type": "image/png", "purpose": "any"},
+    {"src": "../图标-48.png?icon=f5ee4d4318adbd29", "sizes": "48x48", "type": "image/png", "purpose": "any"},
+    {"src": "../图标-192.png?icon=f5ee4d4318adbd29", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "../图标-512.png?icon=f5ee4d4318adbd29", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "../图标.svg?icon=f5ee4d4318adbd29", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "../图标-maskable-512.png?icon=f5ee4d4318adbd29", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

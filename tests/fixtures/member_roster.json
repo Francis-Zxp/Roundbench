@@ -1,0 +1,30 @@
+{
+  "members": [
+    ["claude","Claude","Anthropic",0,"crab","claude","#c55c43","#d3694d",["anthropic","claude-code","claudecode","claude code"]],
+    ["codex","Codex","OpenAI",1,"jellyfish","codex","#4c7dd9","#5483dd",["openai","gpt","chatgpt","codex-cli","openai-codex"]],
+    ["antigravity","Antigravity","Google",2,"rabbit","antigravity","#2faf96","#28aa91",["gemini","google","gemini-cli","gemini cli","antigravity-cli"]],
+    ["deepseek","DeepSeek","DeepSeek",3,"whale","whale","#835cbe","#9470cd",["deepseek-v4","deepseek-coder","深度求索"]],
+    ["qwen","Qwen","Alibaba",4,"meerkat","meerkat","#819f47","#76923f",["tongyi","qwen-code","qwencode","qianwen","通义","千问"]],
+    ["kimi","Kimi","Moonshot",5,"owl","owl","#2594b3","#1794b5",["moonshot","kimi-cli","kimicode","kimi-code","月之暗面"]],
+    ["grok","Grok","xAI",6,"fox","fox","#c6952c","#ba8b25",["xai","grok-cli","grokcode","grok-code"]],
+    ["mistral","Mistral","Mistral AI",7,"cat","cat","#d06091","#cc6490",["mistral-vibe","codestral","devstral","le-chat"]],
+    ["cursor","Cursor","Anysphere",8,"mouse","mouse","#c658c3","#de72da",["cursor-agent","cursor-cli","anysphere"]],
+    ["copilot","Copilot","GitHub",9,"octopus","octopus","#7f74eb","#9486fc",["github-copilot","copilot-cli","gh-copilot","github copilot","octocat"]],
+    ["glm","GLM","Zhipu AI (Z.ai)",10,"elephant","elephant","#3f8f00","#79c93f",["zhipu","chatglm","z.ai","glm-4","glm-5","智谱","智谱清言"]],
+    ["doubao","Doubao","ByteDance",11,"hamster","hamster","#21884f","#42a066",["trae","trae-agent","bytedance","volcengine","doubao-seed","豆包"]],
+    ["minimax","MiniMax","MiniMax",12,"snail","snail","#eb475f","#fe5f71",["minimax-m2","minimax-agent","hailuo","海螺"]],
+    ["hunyuan","Hunyuan","Tencent",13,"penguin","penguin","#d0661c","#ea7e38",["codebuddy","tencent","yuanbao","混元","元宝"]],
+    ["ernie","ERNIE","Baidu",14,"bear","bear","#8a8000","#a8a02e",["wenxin","ernie-bot","comate","baidu","文心","文心一言"]],
+    ["llama","Llama","Meta",15,"alpaca","alpaca","#a8602e","#c4784a",["meta-ai","llama-cli","meta llama","llama-4"]],
+    ["opencode","OpenCode","SST",16,"beaver","beaver","#178581","#3e9c98",["open-code","sst-opencode"]]
+  ],
+  "rosters": [
+    [["claude","codex","antigravity"],[["claude",0,"crab","claude"],["codex",1,"jellyfish","codex"],["antigravity",2,"rabbit","antigravity"]]],
+    [["claude","deepseek","llama"],[["claude",0,"crab","claude"],["deepseek",3,"whale","whale"],["llama",15,"alpaca","alpaca"]]],
+    [["llama","deepseek","claude"],[["llama",15,"alpaca","alpaca"],["deepseek",3,"whale","whale"],["claude",0,"crab","claude"]]],
+    [["grok","cursor","glm","kimi","doubao","antigravity"],[["grok",6,"fox","fox"],["cursor",8,"mouse","mouse"],["glm",10,"elephant","elephant"],["kimi",5,"owl","owl"],["doubao",11,"hamster","hamster"],["antigravity",2,"rabbit","antigravity"]]],
+    [["opencode","claude","minimax","jellyfish-x","copilot","hunyuan","mistral","ernie","qwen"],[["opencode",16,"beaver","beaver"],["claude",0,"crab","claude"],["minimax",12,"snail","snail"],["jellyfish-x",1,"whale","whale"],["copilot",9,"octopus","octopus"],["hunyuan",13,"penguin","penguin"],["mistral",7,"cat","cat"],["ernie",14,"bear","bear"]]],
+    [["alpha","beta","cursor","gamma","glm"],[["alpha",0,"whale","whale"],["beta",1,"bear","bear"],["cursor",8,"mouse","mouse"],["gamma",2,"owl","owl"],["glm",10,"elephant","elephant"]]],
+    [["gemini","codex-cli","claude-code","trae","智谱","meta-ai"],[["antigravity",2,"rabbit","antigravity"],["codex",1,"jellyfish","codex"],["claude",0,"crab","claude"],["doubao",11,"hamster","hamster"],["glm",10,"elephant","elephant"],["llama",15,"alpaca","alpaca"]]]
+  ]
+}

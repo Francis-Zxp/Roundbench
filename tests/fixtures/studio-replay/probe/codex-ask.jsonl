@@ -1,0 +1,2 @@
+{"wall": 2000, "rel": 0, "seats": {"ask": "codex"}, "job": "虚构积木小车讨论", "state": "running", "progress_detail": {"stage": "opening", "round": 0}, "act": {}, "flow": [{"id": "codex-ask:1", "t": 2000, "k": "ask", "from": "claude", "to": "codex"}]}
+{"wall": 2008, "rel": 8, "seats": {"ask": "codex"}, "job": "虚构积木小车讨论", "state": "done", "progress_detail": {"stage": "opening", "round": 0}, "act": {}, "flow": [{"id": "codex-ask:1", "t": 2000, "k": "ask", "from": "claude", "to": "codex"}, {"id": "codex-ask:2", "t": 2008, "k": "answer", "from": "codex", "to": "claude"}]}

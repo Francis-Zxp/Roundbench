@@ -1,0 +1,95 @@
+<!-- 白宫 · 24 像素以下用的加粗版（生成：node 面板素材/生成图标.cjs；母版 面板素材/标志/复刻-母版.svg） -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="344 491 490 490">
+  <defs>
+    <clipPath id="squircle-clip"><path d="M 479 491 H 699 A 135 135 0 0 1 834 626 V 846 A 135 135 0 0 1 699 981 H 479 A 135 135 0 0 1 344 846 V 626 A 135 135 0 0 1 479 491 Z" /></clipPath>
+    <filter id="bg-blur" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="12" /></filter>
+    <linearGradient id="base-grad" x1="595" y1="491" x2="580" y2="981" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff9461" /><stop offset="13%" stop-color="#fe8055" /><stop offset="32%" stop-color="#ffa356" /><stop offset="47%" stop-color="#e39578" /><stop offset="66%" stop-color="#c68a93" /><stop offset="100%" stop-color="#daa2b4" />
+    </linearGradient>
+    <linearGradient id="bottom-horiz-grad" x1="390" y1="964" x2="795" y2="964" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e27f67" /><stop offset="16%" stop-color="#cd8682" /><stop offset="44%" stop-color="#d2a7a7" /><stop offset="60%" stop-color="#d8aeb5" /><stop offset="86%" stop-color="#e2b5c6" /><stop offset="100%" stop-color="#e99fba" />
+    </linearGradient>
+    <linearGradient id="bottom-vert-mask" x1="590" y1="944" x2="590" y2="981" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0" /><stop offset="38%" stop-color="#ffffff" stop-opacity="0.48" /><stop offset="75%" stop-color="#ffffff" stop-opacity="0.88" /><stop offset="100%" stop-color="#ffffff" stop-opacity="1" />
+    </linearGradient>
+    <mask id="bottom-rim-mask"><rect x="344" y="940" width="490" height="41" fill="url(#bottom-vert-mask)" /></mask>
+    <radialGradient id="top-left-peach" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff9b5c" stop-opacity="0.95" /><stop offset="55%" stop-color="#ff955e" stop-opacity="0.55" /><stop offset="100%" stop-color="#ff955e" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="top-right-coral" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff8c76" stop-opacity="0.96" /><stop offset="58%" stop-color="#fe866f" stop-opacity="0.74" /><stop offset="85%" stop-color="#fe846b" stop-opacity="0.32" /><stop offset="100%" stop-color="#fe846b" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="upper-red-orange" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fe7e53" stop-opacity="0.96" /><stop offset="52%" stop-color="#fe8155" stop-opacity="0.8" /><stop offset="82%" stop-color="#fe8558" stop-opacity="0.3" /><stop offset="100%" stop-color="#fe8558" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="right-upper-red-orange" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fd7d52" stop-opacity="0.94" /><stop offset="55%" stop-color="#fe8054" stop-opacity="0.68" /><stop offset="100%" stop-color="#fe8458" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="mid-golden-orange" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffa455" stop-opacity="1" /><stop offset="52%" stop-color="#ffa256" stop-opacity="0.88" /><stop offset="80%" stop-color="#f29866" stop-opacity="0.4" /><stop offset="100%" stop-color="#e59576" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="left-bright-orange" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fb9d58" stop-opacity="0.98" /><stop offset="58%" stop-color="#f59861" stop-opacity="0.74" /><stop offset="85%" stop-color="#ea9070" stop-opacity="0.32" /><stop offset="100%" stop-color="#e28c78" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="right-bright-orange" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fd9556" stop-opacity="0.98" /><stop offset="58%" stop-color="#f79561" stop-opacity="0.76" /><stop offset="85%" stop-color="#ec9072" stop-opacity="0.34" /><stop offset="100%" stop-color="#e28d80" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="purple-mauve-dome" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#968bb1" stop-opacity="0.96" /><stop offset="48%" stop-color="#9f8aad" stop-opacity="0.95" /><stop offset="72%" stop-color="#b288a1" stop-opacity="0.88" /><stop offset="86%" stop-color="#c28a97" stop-opacity="0.68" /><stop offset="95%" stop-color="#d79288" stop-opacity="0.32" /><stop offset="100%" stop-color="#e0967c" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="steel-blue-dome" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#84acc9" stop-opacity="0.98" /><stop offset="55%" stop-color="#8ba9c7" stop-opacity="0.92" /><stop offset="78%" stop-color="#96a2c0" stop-opacity="0.68" /><stop offset="93%" stop-color="#a59db9" stop-opacity="0.32" /><stop offset="100%" stop-color="#a59db9" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="steel-blue-left" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#88a2c3" stop-opacity="0.96" /><stop offset="56%" stop-color="#919fbb" stop-opacity="0.84" /><stop offset="84%" stop-color="#9b96af" stop-opacity="0.48" /><stop offset="100%" stop-color="#9b96af" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="steel-blue-right" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#85a8c8" stop-opacity="0.95" /><stop offset="56%" stop-color="#92acc8" stop-opacity="0.8" /><stop offset="84%" stop-color="#a6aac4" stop-opacity="0.46" /><stop offset="100%" stop-color="#a6aac4" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="mist-grey-core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#c5c8d1" stop-opacity="0.98" /><stop offset="58%" stop-color="#c4c7d1" stop-opacity="0.95" /><stop offset="80%" stop-color="#c6c1ce" stop-opacity="0.74" /><stop offset="94%" stop-color="#cdb9c9" stop-opacity="0.38" /><stop offset="100%" stop-color="#cdb9c9" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="bottom-left-terracotta" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e47f67" stop-opacity="0.95" /><stop offset="56%" stop-color="#d98476" stop-opacity="0.72" /><stop offset="85%" stop-color="#cb8885" stop-opacity="0.36" /><stop offset="100%" stop-color="#c48c8d" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="bottom-right-pink" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ea9eba" stop-opacity="0.9" /><stop offset="55%" stop-color="#e0a4be" stop-opacity="0.55" /><stop offset="100%" stop-color="#d2aac4" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="symbol-grad" x1="590" y1="580" x2="590" y2="890" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fffefd" stop-opacity="0.96" /><stop offset="52%" stop-color="#fffcfc" stop-opacity="0.96" /><stop offset="76%" stop-color="#f5f9fd" stop-opacity="0.92" /><stop offset="100%" stop-color="#fafcfb" stop-opacity="0.94" />
+    </linearGradient>
+    <filter id="frosted-symbol" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="0.01" result="soft" />
+      <feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="2" seed="7" result="noise" />
+      <feColorMatrix in="noise" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.022 0" result="fine-grain" />
+      <feComposite in="fine-grain" in2="soft" operator="in" result="clipped-grain" />
+      <feBlend in="soft" in2="clipped-grain" mode="screen" />
+    </filter>
+  </defs>
+  <g clip-path="url(#squircle-clip)">
+    <rect x="344" y="491" width="490" height="490" fill="url(#base-grad)" />
+    <g filter="url(#bg-blur)">
+      <ellipse cx="538" cy="636" rx="275" ry="76" transform="rotate(8 538 636)" fill="url(#mid-golden-orange)" />
+      <ellipse cx="575" cy="554" rx="245" ry="54" transform="rotate(9 575 554)" fill="url(#upper-red-orange)" />
+      <ellipse cx="808" cy="614" rx="108" ry="62" transform="rotate(14 808 614)" fill="url(#right-upper-red-orange)" />
+      <ellipse cx="460" cy="495" rx="170" ry="54" fill="url(#top-left-peach)" />
+      <ellipse cx="725" cy="512" rx="175" ry="68" transform="rotate(8 725 512)" fill="url(#top-right-coral)" />
+      <ellipse cx="352" cy="700" rx="70" ry="70" fill="url(#left-bright-orange)" />
+      <ellipse cx="826" cy="705" rx="70" ry="70" fill="url(#right-bright-orange)" />
+      <ellipse cx="588" cy="838" rx="250" ry="132" fill="url(#purple-mauve-dome)" />
+      <ellipse cx="592" cy="862" rx="208" ry="92" fill="url(#steel-blue-dome)" />
+      <ellipse cx="455" cy="890" rx="104" ry="84" transform="rotate(-8 455 890)" fill="url(#steel-blue-left)" />
+      <ellipse cx="732" cy="856" rx="96" ry="74" transform="rotate(10 732 856)" fill="url(#steel-blue-right)" />
+      <ellipse cx="630" cy="900" rx="180" ry="76" transform="rotate(2 630 900)" fill="url(#mist-grey-core)" />
+      <ellipse cx="366" cy="925" rx="48" ry="90" transform="rotate(-35 366 925)" fill="url(#bottom-left-terracotta)" />
+      <rect x="344" y="940" width="490" height="41" fill="url(#bottom-horiz-grad)" mask="url(#bottom-rim-mask)" />
+      <ellipse cx="812" cy="948" rx="58" ry="46" transform="rotate(-15 812 948)" fill="url(#bottom-right-pink)" />
+    </g>
+    <g filter="url(#frosted-symbol)" fill="none" stroke="url(#symbol-grad)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 589.5 589.5 L 589.5 682.5 A 9.8 9.8 0 0 1 573.8 690.3 L 491.4 628.8 A 4 4 0 0 0 485.8 634.4 L 543.8 719.7 A 9.8 9.8 0 0 1 536.0 736.0 L 443.0 736.0" />
+      <path d="M 589.5 882.5 L 589.5 789.5 A 9.8 9.8 0 0 1 605.2 781.7 L 687.6 843.2 A 4 4 0 0 0 693.2 837.6 L 635.2 752.3 A 9.8 9.8 0 0 1 643.0 736.0 L 736.0 736.0" />
+      <line x1="628.3" y1="697.2" x2="692.0" y2="633.5" />
+      <line x1="550.7" y1="774.8" x2="487.0" y2="838.5" />
+    </g>
+  </g>
+</svg>
