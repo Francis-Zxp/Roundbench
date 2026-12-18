@@ -9,10 +9,10 @@
 **简体中文** · [English](README.en.md) · [한국어](README.ko.md) · [更新日志](更新日志.md)
 
 [![最新版本](https://img.shields.io/github/v/release/Francis-Zxp/Roundbench?color=ff7a45&label=release&style=flat-square)](https://github.com/Francis-Zxp/Roundbench/releases/latest)
-[![累计下载量](https://img.shields.io/github/downloads/Francis-Zxp/Roundbench/total?color=8b7cf6&label=downloads&style=flat-square)](https://github.com/Francis-Zxp/Roundbench/releases)
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3478c8?labelColor=454550&style=flat-square)](#需要什么)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-39856b?labelColor=454550&style=flat-square)](#需要什么)
-[![GitHub 星标](https://img.shields.io/github/stars/Francis-Zxp/Roundbench?color=ff7a45&label=stars&style=flat-square)](https://github.com/Francis-Zxp/Roundbench/stargazers)
+[![Free](https://img.shields.io/badge/price-free-ff7a45?style=flat-square)](#需要什么)
+[![Works with Claude Code, Codex, Antigravity](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Antigravity-8b7cf6?style=flat-square)](#需要什么)
 
 </div>
 

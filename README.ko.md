@@ -9,10 +9,10 @@
 [简体中文](README.md) · [English](README.en.md) · **한국어** · [변경 기록](更新日志.md)
 
 [![최신 버전](https://img.shields.io/github/v/release/Francis-Zxp/Roundbench?color=ff7a45&label=release&style=flat-square)](https://github.com/Francis-Zxp/Roundbench/releases/latest)
-[![누적 다운로드](https://img.shields.io/github/downloads/Francis-Zxp/Roundbench/total?color=8b7cf6&label=downloads&style=flat-square)](https://github.com/Francis-Zxp/Roundbench/releases)
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3478c8?labelColor=454550&style=flat-square)](#시스템-요구-사항)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-39856b?labelColor=454550&style=flat-square)](#시스템-요구-사항)
-[![GitHub 스타](https://img.shields.io/github/stars/Francis-Zxp/Roundbench?color=ff7a45&label=stars&style=flat-square)](https://github.com/Francis-Zxp/Roundbench/stargazers)
+[![Free](https://img.shields.io/badge/price-free-ff7a45?style=flat-square)](#시스템-요구-사항)
+[![Works with Claude Code, Codex, Antigravity](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Antigravity-8b7cf6?style=flat-square)](#시스템-요구-사항)
 
 </div>
 
