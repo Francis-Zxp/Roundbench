@@ -46,7 +46,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = '4.10.7'   # 版本历史见 更新日志.md
+VERSION = '4.10.8'   # 版本历史见 更新日志.md
 HOME = os.path.dirname(os.path.realpath(__file__))
 REC_DIR = os.path.join(HOME, '会商记录')
 TOPIC_DIR = os.path.join(HOME, '话题')

@@ -2,7 +2,7 @@
 
 让 Claude、Codex、Antigravity（Gemini）在你的电脑上互相提问、讨论、交接。
 
-**v4.10.7** · [下载 Windows 安装包](https://github.com/Francis-Zxp/Roundbench/releases/latest) · [更新日志](更新日志.md) · [English](#english) · [한국어](#한국어)
+**v4.10.8** · [下载 Windows 安装包](https://github.com/Francis-Zxp/Roundbench/releases/latest) · [更新日志](更新日志.md) · [English](#english) · [한국어](#한국어)
 
 ![Roundbench 3D 工作室](docs/images/hero-studio.png)
 
@@ -66,7 +66,7 @@
 
 ## 第一次使用：三步开始
 
-1. 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 下载 `Roundbench-v4.10.7-windows.zip`，不要选 GitHub 自动生成的 Source code 压缩包。另附的 `.sha256.txt` 可用于核对下载文件。
+1. 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 下载 `Roundbench-v4.10.8-windows.zip`，不要选 GitHub 自动生成的 Source code 压缩包。另附的 `.sha256.txt` 可用于核对下载文件。
 2. 完整解压到准备长期使用的可写目录，双击 `安装.cmd`。安装器会先列出修改并询问是否继续；使用 Claude 桌面聊天时，第 **5/7** 步选 **Y**。安装后只需完全退出并重开安装器列出的客户端。
 3. 在 Claude 里说：「问问 Codex，这个方法漏掉了什么？」前提是 Codex CLI 已安装并登录，能够自行回答问题。
 
@@ -167,7 +167,7 @@ node tests/panel_sync.cjs
 
 ## English
 
-Roundbench lets Claude, Codex and Antigravity (Gemini) ask each other questions, discuss a problem and hand work over on your computer. Current version: **v4.10.7**.
+Roundbench lets Claude, Codex and Antigravity (Gemini) ask each other questions, discuss a problem and hand work over on your computer. Current version: **v4.10.8**.
 
 ![Roundbench studio](docs/images/hero-studio.png)
 
@@ -198,7 +198,7 @@ Copying messages between AI tools makes the person the messenger. Roundbench let
 
 ### Get started in three steps
 
-1. Download `Roundbench-v4.10.7-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Use the release asset, rather than GitHub's generated Source code ZIP. A separate SHA-256 file is provided.
+1. Download `Roundbench-v4.10.8-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Use the release asset, rather than GitHub's generated Source code ZIP. A separate SHA-256 file is provided.
 2. Extract the whole folder to a permanent writable location and double-click `安装.cmd`. The installer lists changes before asking you to proceed. For Claude Desktop chat, choose **Y** at step **5/7**. Quit and reopen the clients listed by the installer.
 3. In Claude, say “Ask Codex what this method might miss.” Codex CLI must already be installed, signed in and able to answer independently.
 
@@ -293,11 +293,11 @@ Thanks to three.js, D3, LobeHub Icons and the teams building the local AI client
 
 ## 한국어
 
-Roundbench는 내 컴퓨터에서 Claude, Codex, Antigravity(Gemini)가 서로 질문하고 토론하며 작업을 인계하도록 돕습니다. 현재 버전은 **v4.10.7**입니다. 여러 AI 사이에서 사람이 내용을 복사해 전달하던 과정을 줄이고, 주제별로 대화와 결론을 보관합니다.
+Roundbench는 내 컴퓨터에서 Claude, Codex, Antigravity(Gemini)가 서로 질문하고 토론하며 작업을 인계하도록 돕습니다. 현재 버전은 **v4.10.8**입니다. 여러 AI 사이에서 사람이 내용을 복사해 전달하던 과정을 줄이고, 주제별로 대화와 결론을 보관합니다.
 
 질문, 2~3자 자동 토론과 진행자 요약, 리듬 트랙 재생, 주제 타임라인과 인계·진행 내용 가져오기, 3D 작업실, Windows 위젯을 제공합니다. UI는 중국어·영어·한국어를 지원합니다. 필요할 때 Antigravity를 자동 실행할 수 있으며, 설정에서 끌 수 있습니다. 휴대폰에서는 직접 설정한 Tailscale을 통해 읽기 전용으로 확인합니다.
 
-1. [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.10.7-windows.zip`을 받으세요.
+1. [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.10.8-windows.zip`을 받으세요.
 2. 쓰기 가능한 폴더에 모두 압축 해제하고 `安装.cmd`를 실행하세요. Claude 데스크톱 채팅은 5/7단계에서 Y를 선택한 뒤 해당 앱을 완전히 종료하고 다시 여세요.
 3. Claude에서 “이 방법에서 놓친 점이 있는지 Codex에 물어봐 줘.”라고 요청하세요. Codex CLI는 미리 설치·로그인되어 독립적으로 답변할 수 있어야 합니다.
 

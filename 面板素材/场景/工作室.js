@@ -1060,14 +1060,16 @@ class Desks extends Builder {
     this.circle(x, z, r); this.circle(L.userSeat.chairX, L.userSeat.chairZ, RM.CHAIR.ro);
 
     // 圆罩的外壳、灯芯和桌面光池独立受光，深色主题仍能看见木纹。
+    // v4.10.8 吊灯整体上移 0.6 米（灯线顶端不动），任何人数、站着或戴皇冠时灯罩都不压远端座位的头；点光源随之上移、加强，
+    // 光池和暖光圈保持原来的观感。挂高后它的影子会落到地板上一块没来由的位置，所以吊灯不投影。
     const shade = this.m('pendantShade', 'shade', { roughness: 0.48, metalness: 0.16, side: THREE.DoubleSide });
     const profile = [[0.29,0],[0.299,0.022],[0.278,0.066],[0.22,0.143],[0.14,0.196],[0.073,0.217]];
-    meshAt(new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), 40), shade, x, 2.15, z);
-    meshAt(new THREE.CylinderGeometry(0.067, 0.068, 0.12, 20), wood, x, 2.4, z);
-    meshAt(new THREE.CylinderGeometry(0.009, 0.009, 1.55, 10), metal, x, 3.22, z);
+    meshAt(new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), 40), shade, x, 2.75, z).castShadow = false;
+    meshAt(new THREE.CylinderGeometry(0.067, 0.068, 0.12, 20), wood, x, 3, z).castShadow = false;
+    meshAt(new THREE.CylinderGeometry(0.009, 0.009, 0.95, 10), metal, x, 3.52, z).castShadow = false;
     this.diffuser = this.own(new THREE.MeshStandardMaterial({ color: '#FFF3D9', emissive: '#FFC97A', roughness: 0.65 }));
-    meshAt(new THREE.CylinderGeometry(0.28, 0.253, 0.029, 48), this.diffuser, x, 2.147, z);
-    this.lampLight = new THREE.PointLight('#FFCB8E', 1, 4.2, 2); this.lampLight.position.set(x, 1.94, z); this.group.add(this.lampLight);
+    meshAt(new THREE.CylinderGeometry(0.28, 0.253, 0.029, 48), this.diffuser, x, 2.747, z).castShadow = false;
+    this.lampLight = new THREE.PointLight('#FFCB8E', 1, 4.8, 2); this.lampLight.position.set(x, 2.54, z); this.group.add(this.lampLight);
     this.poolMat = this.own(new THREE.MeshBasicMaterial({ map: this.room.tex.pool, color: '#FFBD75', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
     const pool = meshAt(new THREE.CircleGeometry(r * 0.99, 72), this.poolMat, x, DESK.h + 0.002, z);
     pool.rotation.x = -Math.PI / 2; pool.castShadow = false; pool.userData.fx = true;
@@ -1257,7 +1259,7 @@ class Desks extends Builder {
   }
   tickHost(dt, t, reduced) {
     if (this.bounces.length) this.tickBounce(dt);
-    this.warmMat.opacity = this.bank.T.warmI * clamp(this.lampLight.intensity / (this.bank.T.dark ? 4.6 : 1.65), 0, 1.15);
+    this.warmMat.opacity = this.bank.T.warmI * clamp(this.lampLight.intensity / (this.bank.T.dark ? 7.36 : 2.64), 0, 1.15);
     const h = this.hl; if (!h.has) return;
     if (reduced || h.pos.distanceToSquared(h.tgt) < 1e-6) h.pos.copy(h.tgt); else h.pos.x = damp(h.pos.x, h.tgt.x, 3 / ((Motion.dur.slow + Motion.dur.base) / 2000), dt), h.pos.z = damp(h.pos.z, h.tgt.z, 3 / ((Motion.dur.slow + Motion.dur.base) / 2000), dt);
     this.hostFx.position.set(h.pos.x, 0, h.pos.z);
@@ -3751,7 +3753,7 @@ export function mount(host, getState, opts = {}) {
     redrawBoard(now);
     if (room.liveDot.visible) { const ph = reduced ? 0 : (t * 0.9) % 1; room.liveRing.scale.setScalar(1 + ph * 1.6); room.liveRing.material.opacity = reduced ? 0 : 0.55 * (1 - ph); }
     const rb = cur.roundBeat, intensity = mode === 'night' ? 0 : pendantLevel * (rb?.huddle && !Motion.reduced ? 1.12 : 1);
-    desks.poolMat.opacity = intensity * (themeDark ? 0.55 : 0.19); desks.lampLight.intensity = intensity * (themeDark ? 4.6 : 1.65);
+    desks.poolMat.opacity = intensity * (themeDark ? 0.59 : 0.204); desks.lampLight.intensity = intensity * (themeDark ? 7.36 : 2.64);
     desks.diffuser.emissiveIntensity = intensity * 1.65;
     const arc = desks.talkArc;
     const duration = rb?.reverse ? Motion.dur.slow : Motion.dur.deliberate, travel = rb ? (t - rb.at) * 1000 / duration : 1;
@@ -3962,7 +3964,7 @@ export function mount(host, getState, opts = {}) {
     const cube = (x0, x1, y0, y1, z0, z1) => { const o = []; for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) o.push([x, y, z]); return o; };
     const board = box(cube(BOARD.x - BOARD.w / 2 - 0.06, BOARD.x + BOARD.w / 2 + 0.06, BOARD.y - BOARD.h / 2 - 0.12, BOARD.y + BOARD.h / 2 + 0.06, ROOM.z0, ROOM.z0 + 0.08));
     const table = layout.table, seats = [layout.userSeat, ...members.map((id) => layout.seat[id])];
-    const deskB = [box([...ring(table.x, table.z, table.r + 0.03, 0, DESK.h), ...ring(table.x, table.z, 0.30, 2.14, 2.46)]),
+    const deskB = [box([...ring(table.x, table.z, table.r + 0.03, 0, DESK.h), ...ring(table.x, table.z, 0.30, 2.74, 3.06)]),
       ...seats.map((s, i) => box(ring(s.x, s.z, rMax + 0.06, 0, i === 0 ? 0.50 : 1.30)))];
     const padB = members.map((id) => { const q = layout.pad[id]; return box(ring(q.x, q.z, q.r * 1.25)); });
     const arch = box(cube(ARCH.x - ARCH.w / 2, ARCH.x + ARCH.w / 2, 0, ARCH.h + 0.5, ARCH.z - ARCH.d / 2, ARCH.z + ARCH.d / 2));
@@ -4029,7 +4031,7 @@ export function mount(host, getState, opts = {}) {
     const okS = (f) => seatsKeep.B - (f.cy - f.hh) >= 0.07 * 2 * f.hh && (inF(board, f) || f.cy + f.hh <= textLow || board.B >= f.cy + f.hh || board.T <= f.cy - f.hh || board.L >= f.cx + f.hw || board.R <= f.cx - f.hw);
     const fS = search2(zS, seatsKeep, cS, [[board, 0, 3], ...padB.map((b) => [b, 2, 0]), [arch, 2, 0]], mS, { x: (seatsKeep.L + seatsKeep.R) / 2, lo: 0.47, hi: 0.53, mid: 0.5 }, okS) || frameFor(seatsKeep, mS, 0.25, false);
     CAM.seats = shot(fS);
-    camReport = { seats: report(fS, [...padB, arch, board, ...deskB]) };
+    camReport = { seats: report(fS, [...padB, arch, board, ...deskK]) };
     if (camKey !== 'full') {
       camTo = { t: new THREE.Vector3(...CAM[camKey].target), z: CAM[camKey].zoom };
       if (!camTrip) { camTarget.copy(camTo.t); camZoom = camTo.z; camFullK = 0; }
