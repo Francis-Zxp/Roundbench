@@ -2366,10 +2366,10 @@ test('F2 X2-06 timeline error rings enter and exit on the same record',()=>{
 });
 function flowRangePanel(){
   const ctx=vm.createContext({d3,rangeSaved:()=>0,rangeSave(){},matchMedia:()=>({matches:false}),draw(){},drawBrush(){},brushSync(){},
-    opts:{},ALL:[],SP:{d0:new Date(2026,8,1),d1:new Date(2026,10,20)},span:x=>x,prep:x=>x,rangeSeg:x=>x,
+    opts:{},ALL:[],SP:{d0:new Date(2026,8,1),d1:new Date(2026,10,20)},span:x=>x,prep:x=>x,prepAll:x=>x,rangeSeg:x=>x,
     toolsCtl:(_,render,click)=>{ctx.range=render;ctx.click=r=>click({target:{closest:()=>({dataset:{r}})}});return {refresh(){}};}});
   vm.runInContext(section(views,'let sel = null;', '/* —— 数据 → 四层')+'globalThis.update=({'+
-    section(views,'update(st) { ST = st; ALL = prep(ST); SP = span(ALL);','remodel()')+'}).update',ctx);
+    section(views,'update(st) { ST = st; ALL = prepAll(ST); SP = span(ALL);','remodel()')+'}).update',ctx);
   return ctx;
 }
 test('F2 X2-21 flow presets roll forward, equal-length hand selections remain fixed',()=>{
@@ -2466,6 +2466,25 @@ test('F2 X2-07 rhythm ordinary IDs prefer live sessions, only done asks get a re
     if(s==='queued')assert.equal(m.notes.length,1);
     if(s==='running')assert.equal(m.notes[1].live,true);
   }
+});
+test('v4.11.1 rhythm live model: running / answered / not started / ended are told apart',()=>{
+  const {ctx}=rhythmPanel();ctx.party=i=>'P'+i;ctx.live=[];
+  const job=(o={})=>({id:'d',kind:'debate',engines:['claude','codex'],mod:'antigravity',rounds:1,step:1,state:'running',seatDone:[true,false],title:'x',started:1,...o});
+  const model=(j,lookup)=>{ctx.opts.lookup=lookup;ctx.cur={id:'d',live:j};return ctx.model();};
+  let m=model(job());
+  assert.equal(m.going,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(m.notes.filter(n=>n.c===1).map(n=>[n.li,n.run,n.done]))),[[0,false,true],[1,true,false]],'one answered, one still running');
+  assert.ok(m.notes.filter(n=>n.c===0).every(n=>n.done&&!n.run),'earlier round is finished');
+  assert.deepEqual(JSON.parse(JSON.stringify(m.todo.map(n=>[n.li,n.c]))),[[2,2]],'the summary is a placeholder');
+  m=model(job({step:2,seatDone:[true,true]}));
+  assert.equal(m.notes.filter(n=>n.run).length,1);assert.equal(m.notes.find(n=>n.run).conclusion,true);
+  m=model(job({state:'queued'}));assert.equal(m.going,false);assert.ok(!m.notes.some(n=>n.run));assert.ok(m.todo.length>0);
+  m=model(job({ended:true}),()=>null);assert.equal(m.going,false);assert.ok(!m.notes.some(n=>n.run||n.fail),'ended without a reason: static, nothing spins');
+  m=model(job({ended:true}),()=>({sr:'exited'}));assert.ok(!m.notes.some(n=>n.run));
+  const fail=m.notes.find(n=>n.fail);assert.ok(fail&&fail.interrupted&&fail.li===1,'interruption lands on the lane that was still working');
+  m=model(job({ended:true}),()=>({state:'error',error:'boom'}));assert.equal(m.notes.find(n=>n.fail).interrupted,false);
+  m=model({id:'d',kind:'ask',engines:['claude'],asker:'codex',step:1,state:'running',started:1,title:'q'});
+  assert.equal(m.notes.find(n=>n.run)?.li,1);assert.deepEqual(JSON.parse(JSON.stringify(m.todo.map(n=>[n.li,n.c]))),[[0,2]]);
 });
 test('rhythm resolves Antigravity as an asker as well as an answerer',()=>{
   const {ctx,record}=rhythmPanel();ctx.live=[];
@@ -2618,7 +2637,7 @@ test('rhythm does not cancel a new replay when the motion preference event arriv
 function rhythmClock(){
   let frame, visibility, timer, mixes=0, lookups=0, clears=0, refreshes=0;
   const points=[],canvas={setTransform(){},clearRect(){clears++;},arc(){},beginPath(){},fill(){points.push(this.fillStyle);},drawImage(){}};
-  const ctx=vm.createContext({alive:true,host:{isConnected:true,classList:{remove(){}}},box:{scrollLeft:0},cv:{getContext:()=>canvas},DPR:()=>1,
+  const ctx=vm.createContext({alive:true,host:{isConnected:true,classList:{add(){},remove(){}}},box:{scrollLeft:0},cv:{getContext:()=>canvas},DPR:()=>1,
     flowsP:[{el:{classList:{toggle(){}},parentNode:{appendChild(){}},getTotalLength:()=>210,getPointAtLength:x=>({x,y:3})},col:'#ace',row:null}],SW:400,SH:300,follow:false,
     PL:{t0:8800,dur:500,index:0},raf:0,layoutAfter:9300,performance:{now:()=>9000},d3,
     reduced:()=>false,dark:()=>ctx.night,mix(){mixes++;return '#abc';},glowSprite(){lookups++;},
@@ -2654,6 +2673,6 @@ test('rhythm resumes at the same pulse position after a hidden interval',()=>{
 test('rhythm stops on hide and destroy, then resumes only while mounted',()=>{
   const p=rhythmClock();p.frame();p.visible(false);assert.equal(p.timer(),null);assert.equal(p.pending(),false);
   assert.equal(p.clears(),2);const n=p.refreshes();
-  p.visible(true);assert.equal(p.timer(),3000);assert.ok(p.pending());assert.equal(p.refreshes(),n+1);
+  p.visible(true);assert.equal(p.timer(),1000);assert.ok(p.pending());assert.equal(p.refreshes(),n+1);
   p.api.destroy();p.visible(true);assert.equal(p.timer(),null);assert.equal(p.pending(),false);
 });

@@ -18,6 +18,8 @@ description: Roundbench（原名白宫、会商台、White House、백악관）�
 
 用户要求交接时，根据当前窗口可见的对话撰写一份能独立阅读的简报，保留目标、约束、有关文件、已验证的结果和下一步。调用 `council_handoff`，把原文放入 `brief`，有项目时附 `project_dir` 的绝对路径。仅需简报时用默认预览；明确要求去 Claude 继续时传 `open_desktop=true`。工具把简报预填至 Claude Code 新会话，由用户核对目录和草稿后发送。启动失败、简报过长或旧 MCP 没有此工具时，在当前聊天给出完整可复制简报，并说明实际打开情况。
 
+用户要交给 Muse（Meta 的桌面应用）时，`council_handoff` 传 `target=muse`：它会打开 Muse 并返回要粘贴的文字，请原样交给用户，并提醒内容会发到 Meta；Muse 把回答写进回答文件后，Roundbench 自动带回。 / For Muse (Meta's desktop app) use `target=muse`: it returns the text to paste; note it is sent to Meta. The reply file is brought back automatically. / Muse(Meta 데스크톱 앱)에는 `target=muse`를 사용하세요. 붙여 넣을 글이 반환되며 내용은 Meta로 전송됩니다. 답변 파일은 자동으로 가져옵니다.
+
 目的：抵消单个模型的盲点。让 Codex 和 Claude 独立判断、互相挑刺，再把共识和分歧都摆给用户。
 
 ## 用法 A：你（Codex）亲自请 Claude 会商

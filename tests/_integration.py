@@ -18,6 +18,7 @@ WORKERS = {
     'test_watch_window_exits_with_the_record_outcome',
     'test_process_exits_after_its_input_is_closed',
     'test_terminating_runner_reaps_its_model_tree',
+    'test_runner_outlives_a_killed_launcher_tree',
     'test_interleaved_sessions_retrieve_in_reverse_and_keep_foreign_results_unread',
     'test_shared_transport_and_restarted_owner',
     'test_mcp_read_reports_eof_and_response_timeout',
@@ -48,6 +49,8 @@ def allowed_command(case, argv, env, root, *, native=False):
             [], ['-B'], ['-X', 'utf8'], ['-B', '-X', 'utf8'])
     if native:
         return False
+    if case == 'test_runner_outlives_a_killed_launcher_tree':   # 只允许结束测试自己启动的进程树
+        return program == 'taskkill' and len(args) == 4 and args[:3] == ['/T', '/F', '/PID'] and args[3].isdigit()
     if case == 'test_launch_on_selected_port_reuses_only_current_preview':
         return (exe == sys.executable and args[:4] == ['-B', '-X', 'utf8', str(Path(__file__).resolve().parents[1] / '设计预览.py')]
                 and args[4:] in ([], ['--ensure']) and private(env.get('COUNCIL_LIVE_HOME')))

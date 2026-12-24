@@ -33,10 +33,9 @@ class FirstUseDocsTests(unittest.TestCase):
         root = INSTALLER.parent
         readme = (root / 'README.md').read_text(encoding='utf-8')
         version = re.search(r"^VERSION = '([^']+)'", (root / 'council.py').read_text(encoding='utf-8'), re.M)[1]
-        self.assertIn(f'**v{version}**', readme.split('##', 1)[0])
-        first_use = readme.split('## 第一次使用', 1)[1].split('\n## ', 1)[0]
-        for text in (r'pwsh -File .\安装.ps1', '5/7', '**Y**', '只需完全退出并重开', 'Quit',
-                     '완전히 종료', '问问 Codex', 'Ask Codex', 'Codex에 물어봐 줘',
+        first_use = readme.split('## 三步开始', 1)[1].split('\n## ', 1)[0]
+        self.assertIn(f'Roundbench-v{version}-windows.zip', first_use)
+        for text in (r'pwsh -File .\安装.ps1', '5/7', '**Y**', '完全退出并重开', '问问 Codex',
                      r'python -X utf8 .\council.py claude-login'):
             self.assertIn(text.casefold(), first_use.casefold())
         self.assertNotIn('D:\\', first_use)

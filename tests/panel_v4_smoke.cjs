@@ -1039,16 +1039,16 @@ async function preview(name) {
       RHYTHM.destroy();
       const host=document.querySelector('#rhHost');
       RHYTHM=DataViews.mount('rhythm',host,{...STATS,records:[{...r,ml:null}]},{live:()=>[{...job,phase:'summary'}],inspect:setInsp});
-      const outline=getComputedStyle(host.querySelector('.rh-conclusion .rh-node')).strokeDasharray;
+      const outline=getComputedStyle(host.querySelector('.rh-conclusion .rh-node')).strokeDasharray,running=!!host.querySelector('.rh-conclusion').outerHTML.match(/live|run/);   // 进行中：旋转虚圈加实心核（v4.11.1）
       RHYTHM.destroy();
       RHYTHM=DataViews.mount('rhythm',host,{...STATS,records:[r]},{live:()=>[job],inspect:setInsp});
       RHYTHM.retheme();
       const current=host.querySelector('.rh-note.active'),box=host.querySelector('.dv-canvas').getBoundingClientRect();
       const overhang=host.querySelector('.rh-conclusion .rh-lab').getBoundingClientRect().right-host.querySelector('.rh-lanes rect').getBoundingClientRect().right;
-      return {outline,overhang,title:host.querySelector('.rh-col.current')?.textContent,visible:current?.getBoundingClientRect().right<=box.right,
+      return {outline,running,overhang,title:host.querySelector('.rh-col.current')?.textContent,visible:current?.getBoundingClientRect().right<=box.right,
         fixed:host.querySelector('.rh-name').getBoundingClientRect().x-box.x,scroll:host.querySelector('.dv-canvas').scrollLeft};
     });
-    assert.ok(state.outline==='none'&&state.overhang<=0,JSON.stringify(state));
+    assert.ok(state.outline!=='none'&&state.running&&state.overhang<=0,JSON.stringify(state));
     assert.equal(state.title,'文献核验');assert.ok(state.scroll>0&&state.fixed>0&&state.visible,JSON.stringify(state));
     await page.waitForFunction(()=>Math.abs(document.querySelector('#rhHost').getBoundingClientRect().x)<1);
     const drift=await page.evaluate(async()=>{

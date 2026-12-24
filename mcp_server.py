@@ -55,12 +55,13 @@ INSTRUCTIONS = (
     ' / 백그라운드 작업은 시작할 때 받은 council_result(id, receipt) 호출로 결과를 수령하세요. '
     '换到别的 AI 接着做（交出去）：用户要“在 Claude / Codex / Antigravity 里继续当前对话”时，用 council_handoff 并写好 brief（任务、相关文件、已验证事项、待处理事项、下一步）。'
     'target=claude（默认）把简报预填到本机 Claude Code 草稿（open_desktop=true）；target=codex 在新终端窗口里启动 Codex，target=antigravity 在 Antigravity 里新建对话，对方都会先读简报，'
+    'target=muse 打开 Muse 并返回要粘贴给它的文字（内容会发到 Meta；它把回答写进指定文件，Roundbench 自动带回；Muse 不能被提问或辩论）。 / target=muse opens Muse and returns the text to paste; its reply file is brought back automatically. / target=muse는 Muse를 열고 붙여 넣을 글을 반환하며, 답변 파일은 자동으로 가져옵니다。'
     '正式交接会绑定回程话题，省略 topic 则新建。 / A handoff uses a return topic and creates one if omitted. / 인계할 때 가져올 주제를 연결하며, topic을 생략하면 새로 만듭니다。'
     '交接已有话题时，请传原话题名。有工具的接手方先读时间线，其他接手方从简报文件读取前情。'
     ' / Pass the existing topic name to carry its timeline or an excerpt into the handoff.'
     ' / 기존 주제명을 전달하면 타임라인이나 이전 대화 발췌문을 인계할 수 있습니다.\n'
     '要复制 Claude 简报，用 mode="copy" 获取带回程话题的全文。 / To copy a Claude brief with its return topic, use mode="copy". / Claude 인계문을 복사하려면 mode="copy"로 돌아올 주제가 포함된 전문을 받으세요.'
-    f'后两者需要用户本机装了对方。{AG_AUTO_START}\n'
+    f'后三者需要用户本机装了对方。{AG_AUTO_START}\n'
     '在别处接着做完之后（带回）：用 council_handoff（mode=return，topic 填话题名，brief 写新结论、还没决定的问题，files 写改过的文件）把进展写回 Roundbench；'
     'Roundbench 会记下是谁带回的，面板话题里显示来源头像，下次在这个话题里提问时对方会先看到。没有 Roundbench 工具的 AI，用户会在面板话题里点“带回”粘贴它的总结。'
     '接回来：用户说“接回来 / 看看话题里别的 AI 做了什么”时，用 council_topic（topic=话题名）读话题时间线，里面的提问、回答、带回都标了来源（谁、什么时候），读完再接着做。'
@@ -75,18 +76,18 @@ TOOLS = [
     {
         'name': 'council_handoff',
         'description': ('换到别的 AI 接着做，再带回来。mode=brief（默认）交出去：target=claude 准备交接简报，open_desktop=true 时打开 Claude Code 新会话草稿（用户自行发送）；'
-                        'target=codex 在新终端窗口里启动 Codex，target=antigravity 在 Antigravity 里新建对话并发出简报，对方先读简报；简报存成文件并绑定话题。'
+                        'target=codex 在新终端窗口里启动 Codex，target=antigravity 在 Antigravity 里新建对话并发出简报，对方先读简报；target=muse 打开 Muse 并返回要粘贴的文字；简报存成文件并绑定话题。'
                         'mode=return 带回：把你在别处做出的进展写回 Roundbench 里已有的话题（topic），记下是谁做的；下次在该话题里提问时对方会先看到它；不打开任何窗口。'
                         'mode="copy" 仅供 Claude：绑定话题并返回可复制的全文，无需打开客户端。 / For Claude, mode="copy" binds a return topic and returns the full text for copying without opening a client. / Claude의 mode="copy"는 클라이언트를 열지 않고 돌아올 주제가 연결된 인계문 전문을 반환합니다.'),
         'inputSchema': {'type': 'object', 'properties': {
             'brief': {'type': 'string', 'description': '根据当前对话整理的简报，包含任务、相关文件、已验证事项、待处理事项及下一步。mode=return 时是要带回话题的进展：新结论、还没决定的问题。'},
             'mode': {'type': 'string', 'enum': ['brief', 'copy', 'return'], 'default': 'brief',
                      'description': 'brief 预览或交接，copy 取 Claude 简报全文，return 带回进展。 / brief previews or hands off, copy returns the full Claude brief, return brings back progress. / brief는 미리보기 또는 인계, copy는 Claude 인계문 전문 받기, return은 진행 내용 가져오기입니다.'},
-            'target': {'type': 'string', 'enum': ['claude', 'codex', 'antigravity'], 'default': 'claude',
-                       'description': 'mode=brief 时交给谁：claude（默认，预填草稿）、codex（新终端里启动 Codex）、antigravity（Antigravity 里新建对话）。'},
+            'target': {'type': 'string', 'enum': ['claude', 'codex', 'antigravity', 'muse'], 'default': 'claude',
+                       'description': 'mode=brief 时交给谁：claude（默认，预填草稿）、codex（新终端里启动 Codex）、antigravity（Antigravity 里新建对话）、muse（打开 Muse，返回要粘贴的文字）。'},
             'topic': {'type': 'string', 'description': '带回时必填已有话题名。交接时传原名可带上前情，省略则新建。 / Required for returns. Pass the original topic to include its history, or omit it to start a new topic. / 가져올 때는 필수입니다. 인계할 때 기존 주제명을 주면 이전 대화를 전달하고, 생략하면 새 주제를 만듭니다.'},
             'files': dict(STR_LIST, description='mode=return 时：改过的文件（路径列表），带回卡片里会列出。'),
-            'by': {'type': 'string', 'description': 'mode=return 时：谁做的（例如 Codex、Antigravity）。一般不填，Roundbench 按调用方自动识别。'},
+            'by': {'type': 'string', 'description': 'mode=return 时：谁做的（例如 Codex、Antigravity、Muse）。一般不填，Roundbench 按调用方自动识别。'},
             'project_dir': {'type': 'string', 'description': '当前任务所属项目的绝对目录；没有项目时省略。target=codex 时是 Codex 的工作目录。'},
             'open_desktop': {'type': 'boolean', 'default': False, 'description': '仅 target=claude：用户要求打开 Claude 继续时设为 true。默认仅预览。'}
         }, 'required': ['brief']},
@@ -346,7 +347,7 @@ def handoff(a):
         return f'已把进展带回话题「{name}」。下次在这个话题里提问时，对方会先看到它。', False
     target = a.get('target') or 'claude'
     if not isinstance(target, str) or C.norm_engine(target) not in C.HANDOFF_TARGETS:
-        raise C.CouncilError('target 只能是 claude、codex 或 antigravity。')
+        raise C.CouncilError('target 只能是 claude、codex、antigravity 或 muse。')
     if mode == 'copy':
         if C.norm_engine(target) != 'claude':
             raise C.CouncilError(C.ui_text('mode="copy" 仅适用于 Claude。', 'mode="copy" is available only for Claude.',

@@ -481,5 +481,5 @@ print(json.dumps([c.HOME,Path(directory).name in c._record_names(contained=True)
                 self.assertIn(term,text)
         readme=(package/'README.md').read_text(encoding='utf-8')
         for term in ('council ask gemini','按提交顺序排队','council panel','--file','指纹','单条删除','call.log',
-                     'AI-Council-Backups','PATH 的第一项','Enable'):
+                     'AI-Council-Backups'):
             self.assertIn(term,readme)

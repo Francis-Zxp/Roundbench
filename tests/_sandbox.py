@@ -42,6 +42,7 @@ def private_data(council, root, profile, replace):
 def private_discovery(council, profile, replace):
     replace(council, '_ag_user32', Mock(return_value=None))
     replace(council, 'windows_app_paths', Mock(return_value=()))
+    replace(council, 'muse_aumid', Mock(return_value=''))   # 不读本机注册表里真实装的 Muse
     replace(council, 'shortcut_dirs', Mock(return_value=[str(profile / 'Desktop'), str(profile / 'Programs')]))
     replace(council, 'ag_rpc', Mock(side_effect=council.CouncilError('offline fixture')))
     which = shutil.which
@@ -123,8 +124,12 @@ def child_guard(root, council=None):
     native = subprocess.Popen
     tree = os.environ.get('ROUNDBENCH_TEST_CASE') in (
         'test_timeout_terminates_model_and_grandchild', 'test_terminating_runner_reaps_its_model_tree')
+    launcher = os.environ.get('ROUNDBENCH_TEST_CASE') == 'test_runner_outlives_a_killed_launcher_tree'
 
     def popen(argv, *args, **kwargs):
+        # 启动器测试：只放行 start_detached 的中间进程（-S 的内联程序，由它去起休眠进程）。
+        if launcher and argv[:3] == [sys.executable, '-S', '-c']:
+            return native(argv, *args, **kwargs)
         if not tree or argv not in ([sys.executable, '-c', f'import time; time.sleep({n})'] for n in (20, 30)):
             reject('Popen')
         return native(argv, *args, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), **kwargs)
@@ -134,9 +139,10 @@ def child_guard(root, council=None):
     subprocess.Popen = Mock(side_effect=popen)
     if council:
         private_discovery(council, Path(os.environ['USERPROFILE']), setattr)
-        for name in ('launch_codex', 'launch_antigravity', 'handoff_to', 'call_codex', 'call_claude',
+        for name in ('launch_codex', 'launch_antigravity', 'launch_muse', 'handoff_to', 'call_codex', 'call_claude',
                      'call_antigravity', 'focus_antigravity', 'tailscale_status', 'ensure_taskbar'):
             setattr(council, name, Mock(side_effect=lambda *a, _name=name, **kw: reject(_name)))
+        council.copy_to_clipboard = Mock(return_value=False)   # 测试绝不改用户的剪贴板
         if os.environ.get('ROUNDBENCH_TEST_CASE') == 'test_parallel_processes_keep_all_notes_and_handoffs':
             council.ensure_taskbar = Mock(return_value=False)
         model = council._WindowsModelProcess

@@ -177,6 +177,12 @@ button{cursor:pointer}
 .num{font-variant-numeric:tabular-nums}
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @keyframes pulse{50%{opacity:.3}}
+@keyframes stepFlow{to{background-position:-220% 0}}
+@keyframes stepBreath{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ec) 45%,transparent)}60%{box-shadow:0 0 0 6px transparent}}
+@media (prefers-reduced-motion:reduce){
+  .room[data-state="running"] .room-st i.n{background:repeating-linear-gradient(135deg,var(--ec) 0 4px,var(--s4) 4px 8px);animation:none}
+  .steps.run .step.n i{border-style:dashed;animation:none}
+}
 @keyframes breathe{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--run) 45%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
 @keyframes fadeIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 @keyframes flash{0%{background:color-mix(in srgb,var(--run) 14%,transparent)}100%{background:transparent}}
@@ -291,7 +297,8 @@ button{cursor:pointer}
 .room-st{grid-column:1/-1;display:flex;gap:4px;margin-top:8px}
 .room-st i{flex:1;height:3px;border-radius:2px;background:var(--s4)}
 .room-st i.d{background:color-mix(in srgb,var(--ec) 55%,var(--s4))}
-.room-st i.n{background:var(--ec);animation:pulse 1.6s ease-in-out infinite}
+.room-st i.n{background:linear-gradient(90deg,color-mix(in srgb,var(--ec) 40%,var(--s4)),var(--ec) 50%,color-mix(in srgb,var(--ec) 40%,var(--s4)));background-size:220% 100%;animation:stepFlow 1.3s linear infinite}
+.room[data-state="queued"] .room-st i.n{background:color-mix(in srgb,var(--ec) 45%,var(--s4));animation:none}
 .transfer-list{display:grid;gap:4px;min-width:0}
 .room .transfer-list{grid-column:1/-1;border-top:1px solid var(--ring);padding-top:6px}
 .room .transfer-list:empty{display:none}
@@ -567,6 +574,7 @@ button{cursor:pointer}
 .step:not(:last-child)::after{content:"";position:absolute;left:7px;top:19px;bottom:-9px;width:2px;background:var(--s4)}
 .step.d{color:var(--ink2)}.step.d i{background:var(--ec);border-color:var(--ec)}
 .step.n{color:var(--ink1);font-weight:600}.step.n i{border-color:var(--ec);box-shadow:0 0 0 4px color-mix(in srgb,var(--ec) 18%,transparent)}
+.steps.run .step.n i{background:color-mix(in srgb,var(--ec) 30%,var(--s2));animation:stepBreath 1.6s ease-out infinite}
 .step em{font-style:normal;font-size:12px;color:var(--ink3)}.step.n em{color:var(--ec)}
 .insp-open{appearance:none;display:flex;align-items:center;justify-content:center;width:100%;height:32px;padding:0 12px;border:0;border-radius:10px;background:var(--s2);box-shadow:inset 0 0 0 1px var(--hair2);color:var(--ink1);font:500 12.5px/1 var(--font);cursor:pointer;transition:background .18s}
 .insp-open:hover{background:var(--s3)}
@@ -2229,6 +2237,31 @@ let MODE = 'idle', LINKS = [], LIVE_SIG = '', studioStates = {};
 const SHORT = matchMedia('(max-height: 860px) and (min-width: 761px)');
 const ACT_KINDS = new Set(['think','read','search','shell','edit','write','tool']);
 const FLOW_KINDS = new Set(['ask','answer','fetched','error','assign','statement','challenge','agree','verify','summary','handoff','return']);
+let activityGuests = null;   // /api/live 里的 guests：外来成员（Muse）正在替我们干活。旧服务没有这个字段就是 null
+const guestSeen = new Map(), guestLeft = new Map(), guestDone = new Map(), GUEST_LEAVE_MS = 5000;
+/* 在干活的访客：优先用 /api/live（1 秒一次），拿不到时用面板数据里的。收回后留 5 秒做「带回」的动作再离场。 */
+function liveGuests(){
+  const fresh = activityGuests && performance.now() - activityAt <= 60000, raw = fresh ? activityGuests : Array.isArray(D?.guests) ? D.guests : [];
+  const nowMs = Date.now(), ok = g => g && typeof g.id === 'string' && MEM?.get(g.id) && Number.isFinite(g.since), out = raw.filter(g => ok(g) && g.state === 'working').map(g => ({...g}));
+  const keys = new Set(out.map(g => g.handoff || g.id));
+  for (const g of out) guestSeen.set(g.handoff || g.id, g);
+  for (const [k, g] of guestSeen){
+    if (keys.has(k)) continue;
+    if (nowMs / 1000 - g.since > 3590){ guestSeen.delete(k); guestLeft.delete(k); continue; }   // 超过一小时不再列出：不是带回，不做动作
+    if (!guestLeft.has(k)) guestLeft.set(k, nowMs);
+    if (nowMs - guestLeft.get(k) < GUEST_LEAVE_MS) out.push({...g, state: 'returned', left: guestLeft.get(k)});
+    else { guestDone.set(k, {...g, state: 'returned', left: guestLeft.get(k)}); guestSeen.delete(k); guestLeft.delete(k); if (guestDone.size > 3) guestDone.delete(guestDone.keys().next().value); }
+  }
+  return out;
+}
+/* 节奏轨道里的「交接」：正在等的、刚带回的，加上这次打开面板以来带回过的几条（面板重开就没有了，历史记录里没有交接） */
+function handoffRows(){
+  const rows = liveGuests(), have = new Set(rows.map(g => g.handoff || g.id));
+  for (const [k, g] of guestDone) if (!have.has(k) && Date.now() - g.left < 3600000) rows.push(g);
+  return rows.map(g => ({id: 'handoff:' + (g.handoff || g.id), kind: 'ask', handoff: true, returned: g.state === 'returned', title: g.topic || '', engines: [g.id], mod: null,
+    asker: g.from && MEM?.get(g.from) ? engId(g.from) : null, rounds: 1, step: g.state === 'returned' ? 2 : 1, started: g.since * 1000, stageSince: g.since * 1000, seatDone: [], seatSince: [g.since * 1000],
+    state: 'running', cls: g.id}));
+}
 let activityJobs = {}, activityServerTime = 0, activityPollAt = -Infinity, activityRequest = null, activitySig = '';
 const observedEvents = new Map();
 const ROOM_EVENTS = 5, OBSERVED_LIMIT = 256, HISTORY_TTL = 10 * 60000;
@@ -2307,6 +2340,7 @@ async function pollActivity(force = false){
     const dict = x => x && typeof x === 'object' && !Array.isArray(x);
     if (!entries.every(([,j]) => dict(j) && dict(j.act) && dict(j.seats) && Array.isArray(j.flow))) throw new Error('live jobs');
     for (const [id, j] of entries) rememberEvents(id, j);
+    activityGuests = Array.isArray(snap.guests) ? snap.guests : null;
     activityJobs = snap.jobs; activityAt = performance.now(); activityServerTime = snap.t; activityFailures = 0;
   } catch(e){ if (!document.hidden && request.signal.reason !== 'hidden') activityFailures++; }
   finally { clearTimeout(timer); if (activityRequest === request) activityRequest = null; setLive(); }
@@ -2498,7 +2532,7 @@ function renderInsp(){
     /* 成员（每位：头像、名字、这场实际用的模型、状态、正在参与的会商）+ 进行中那一场的进度（只有一场进度：其余几场在左栏"正在会商"里） */
     h += inspSec(tr('panel.insp.cast'), `<div class="insp-cast" id="hallCast">${hallCast()}</div>`);
     if (run[0]){ const r = run[0], S = stepsOf(r);
-      h += inspSec(tr('panel.insp.progress'), `<div class="steps" style="--ec:${S.ec}" role="list">${S.list.map((x, i) => `<div class="step ${i < S.cur ? 'd' : i === S.cur ? 'n' : ''}" role="listitem"${i === S.cur ? ' aria-current="step"' : ''}><i></i><span>${esc(x)}</span>${i === S.cur ? `<em>${esc(tr('panel.step.now'))}</em>` : i < S.cur ? '<em>✓</em>' : ''}</div>`).join('')}</div>
+      h += inspSec(tr('panel.insp.progress'), `<div class="steps${r.state === 'running' ? ' run' : ''}" style="--ec:${S.ec}" role="list">${S.list.map((x, i) => `<div class="step ${i < S.cur ? 'd' : i === S.cur ? 'n' : ''}" role="listitem"${i === S.cur ? ' aria-current="step"' : ''}><i></i><span>${esc(x)}</span>${i === S.cur ? `<em>${esc(tr('panel.step.now'))}</em>` : i < S.cur ? '<em>✓</em>' : ''}</div>`).join('')}</div>
         <button class="insp-open" type="button" data-open="${esc(r.id)}">${esc(tr('panel.insp.openRec'))}</button>`, `<span class="num" data-el="${esc(r.id)}">${dur(elapsed(r))}</span>`); }
   } else if (VIEWS.includes(SEL.type)){
     h += INSP_EXTRA || '';
@@ -3019,7 +3053,8 @@ function verifyCountsOf(r){
     const bad = /年份与引用不一致|标题不同/.test(ln); if (m[1] === '✅' && !bad) c.verified++; else if (m[1] === '❌') c.missing++; else c.doubtful++; }
   return any ? c : null; }
 function hallState(){
-  const q = quotaInfo(), df = (D && D.defaults) || {}, engines = {}, members = memberIds();
+  const q = quotaInfo(), df = (D && D.defaults) || {}, engines = {}, roster = memberIds(), guests = liveGuests(), members = roster.slice();
+  for (const g of guests) if (!members.includes(g.id) && members.length < 8) members.push(g.id);   // 访客坐在名单后面，名单满八位时不加
   for (const e of members){ const a = studioStates[e] || {jobs: []}, mm = liveModel(e);
     engines[e] = {st: a.st || 'idle', say: a.say || tr('panel.st.idle'), jobs: (a.jobs || []).map(r => r.id), model: mm.text, modelLive: mm.live, modelDefault: df[e] ? prettyDefault(df[e]) : '', quota: q[e]}; }
   const run = M.running.slice().sort((x, y) => ((x.state === 'queued') - (y.state === 'queued')) || String(y.started).localeCompare(String(x.started)));
@@ -3030,7 +3065,7 @@ function hallState(){
     if ((l.state === 'done' && age < 180000) || (l.state === 'error' && age < 600000)) recent = terminalJob(l); }
   const day = new Date().toDateString(); let today = 0;
   for (const x of M.recs.values()){ const t = T(x.started); if (t && t.toDateString() === day) today++; }
-  return {now: Date.now(), lang: LANG(), weather, members, engines, jobs, job, live: liveJobs(true), recent, finished: finishedJobs(), unread: unreadForHall(), unreadCount: [...M.recs.values()].filter(r => isUnread(r) && isFinished(r)).length, today, archiveCount:M.recs.size, agOff: D?.antigravity?.running === false && !['starting','startError'].includes(engines.antigravity?.st),
+  return {now: Date.now(), lang: LANG(), weather, members, guests: guests.filter(g => members.includes(g.id)), engines, jobs, job, live: liveJobs(true), recent, finished: finishedJobs(), unread: unreadForHall(), unreadCount: [...M.recs.values()].filter(r => isUnread(r) && isFinished(r)).length, today, archiveCount:M.recs.size, agOff: D?.antigravity?.running === false && !['starting','startError'].includes(engines.antigravity?.st),
     last: l ? {id: l.id, title: l.thread || cleanTitle(l.title) || l.id, state: l.state, result_version:l.result_version} : null}; }
 /* 工作室检查器的成员卡：头像、名字、这场实际用的模型、状态、正在参与的会商（额度只在检查器顶部出现一次，这里不再画） */
 function hallCast(){
@@ -3047,11 +3082,27 @@ function hallCast(){
 /* 工作室有两种看法：3D 小屋（谁在干什么）和节奏轨道（这一场每个人说了多少、怎样汇成结论） */
 let STUDIO_MODE = ss.get('studioMode', 'room') === 'rhythm' ? 'rhythm' : 'room', RHYTHM = null;
 let RHYTHM_PICK = null;   // 从记录页点「节奏轨道」：打开节奏轨道时直接显示这一场（不管它多早）
+/* 这一轮谁已经答完：本轮开始时主持人给每位发一条 assign，答完各记一条 statement（流水里的顺序就是事实）。
+   取最后一串连续的 assign 作为本轮；没在这一串里的人本轮不用答，算已完成。同一位成员占两个席位时按出现顺序数。
+   返回每个席位的 {done, since}（since 是本轮对这位发出 assign 的时刻，毫秒）。 */
+function seatProgress(r, es){
+  const flow = (liveJobs(true)[r.id]?.flow || []).filter(f => f && FLOW_KINDS.has(f.k)).slice().sort(compareEvents);
+  let end = -1; for (let i = flow.length - 1; i >= 0; i--) if (flow[i].k === 'assign'){ end = i; break; }
+  let from = end; while (from > 0 && flow[from - 1].k === 'assign') from--;
+  const block = end < 0 ? [] : flow.slice(from, end + 1), after = end < 0 ? [] : flow.slice(end + 1);
+  const seen = {}, said = {};
+  for (const f of after) if (f.k === 'statement') said[f.from] = (said[f.from] || 0) + 1;
+  const last = [...flow].reverse().find(f => f.k === 'statement');
+  return {seats: es.map(e => { const n = seen[e] = (seen[e] || 0) + 1, mine = block.filter(f => f.to === e), a = mine[n - 1];
+      return {done: !!block.length && (!a || (said[e] || 0) >= n), since: a ? a.t * 1000 : null}; }),
+    stageSince: last ? last.t * 1000 : null};
+}
 function liveForRhythm(){
-  return M.running.map(r => { const S = stepsOf(r), es = (r.engines || []).filter(isEng).map(engId);
+  return M.running.map(r => { const S = stepsOf(r), es = (r.engines || []).filter(isEng).map(engId), sp = r.kind === 'debate' ? seatProgress(r, es) : {seats: [], stageSince: null};
     return {id: r.id, kind: r.kind === 'debate' ? 'debate' : 'ask', title: r.thread || cleanTitle(r.title) || r.id, engines: es, mod: isEng(r.moderator_engine) ? engId(r.moderator_engine) : null,
       asker: engOf(askingApp(r)), rounds: r.rounds == null ? 1 : +r.rounds, step: S.cur, started: (T(r.started) || new Date()).getTime(),
-      state:r.state, cls: r.kind === 'debate' ? (es.length >= 3 ? 'debate' : 'debate2') : es[0] || 'other'}; }); }
+      seatDone: sp.seats.map(x => x.done), seatSince: sp.seats.map(x => x.since), stageSince: sp.stageSince,
+      state:r.state, cls: r.kind === 'debate' ? (es.length >= 3 ? 'debate' : 'debate2') : es[0] || 'other'}; }).concat(handoffRows()); }
 function paneStudio(){
   const cam = HALL ? HALL.camera() : 'full', demo = HALL ? HALL.isDemo() : false, room = STUDIO_MODE === 'room';
   const modes = [['room', tr('panel.studio.room')], ['rhythm', tr('panel.studio.rhythm')]].map(([k, t]) => `<button type="button" data-act="studio-mode" data-mode="${k}" aria-pressed="${STUDIO_MODE === k}">${esc(t)}</button>`).join('');
@@ -3110,7 +3161,7 @@ function paneStudio(){
         $('#rhHost').innerHTML = '';
         const initial = RHYTHM_PICK; RHYTHM_PICK = null;
         RHYTHM = DataViews.mount('rhythm', $('#rhHost'), st, {theme: curTheme(), lang: LANG(), inspect: setInsp, live: liveForRhythm, initial,
-          lookup: id => { const r = M.recs.get(id); return r ? {title: r.thread ? r.thread + ' · ' + cleanTitle(r.title) : cleanTitle(r.title), error: r.error, sr: r.stale_reason} : null; },
+          lookup: id => { const r = M.recs.get(id); return r ? {title: r.thread ? r.thread + ' · ' + cleanTitle(r.title) : cleanTitle(r.title), error: r.error, sr: r.stale_reason, state: r.state} : null; },
           open: id => openRecord(id, true)});
         stopStudio = () => { if (HALL) HALL.destroy(); HALL = null; HALL_DEMO = ''; if (RHYTHM){ RHYTHM.destroy(); RHYTHM = null; } };
       });
@@ -3163,7 +3214,7 @@ function paneData(kind){
   if (!DATAV){
     DATAV = DataViews.mount(kind, host, STATS, {theme: curTheme(), lang: LANG(), tools: $('#dvTools'), inspect: setInsp,
       lookup: id => { const r = M.recs.get(id); return r ? {title: r.thread ? r.thread + ' · ' + cleanTitle(r.title) : cleanTitle(r.title)} : null; },
-      open: id => openRecord(id, true), topic: key => select({type: 'topic', key, pk: ''}, true), project: pk => select({type: 'proj', pk}, true)});
+      open: id => /^handoff:topic-/.test(id) ? select({type: 'topic', key: id.slice(14).replace(/:\d+$/, ''), pk: ''}, true) : openRecord(id, true), topic: key => select({type: 'topic', key, pk: ''}, true), project: pk => select({type: 'proj', pk}, true)});
     DATAV.kind = kind; DATAV.stats = STATS;
     stopData = () => { DATAV.destroy(); DATAV = null; INSP_EXTRA = ''; detailOpener = null; };
   } else if (DATAV.stats !== STATS){ DATAV.update(STATS); DATAV.stats = STATS; }
@@ -3933,7 +3984,7 @@ async function handoffSelected(scope){
     + `<div class="ho-folder">${SVG.folder}<input id="handoffFolder" aria-label="${esc(tr('panel.ho.folder'))}" placeholder="${esc(tr('panel.ho.folderPh'))}"></div>`
     + '<div id="handoffNote" role="status"></div>'
     + `<button type="button" class="btn" id="handoffCheck" hidden>${esc(tr('panel.ho.recheck'))}</button><button type="button" class="btn" id="handoffNav" hidden>${esc(tr('panel.nav.openResult'))}</button>`
-    + `<div class="ho-act"><button class="btn" id="handoffCopy" type="button">${esc(tr('panel.ho.copy'))}</button><button class="btn" id="handoffSave" type="button">${esc(tr('panel.ho.save'))}</button><div class="ho-tg" role="radiogroup" aria-label="${esc(tr('panel.ho.target'))}">${['claude', 'codex', 'antigravity'].map(e => `<button type="button" role="radio" class="stg" data-e="${e}" aria-checked="${e === 'claude'}" tabindex="${e === 'claude' ? 0 : -1}" title="${esc(mname(e))}" aria-label="${esc(mname(e))}">${av(e, 24)}</button>`).join('')}</div><a class="btn pri" id="handoffOpen">${esc(tr('panel.ho.go.claude'))}</a></div></div>`;
+    + `<div class="ho-act"><button class="btn" id="handoffCopy" type="button">${esc(tr('panel.ho.copy'))}</button><button class="btn" id="handoffSave" type="button">${esc(tr('panel.ho.save'))}</button><div class="ho-tg" role="radiogroup" aria-label="${esc(tr('panel.ho.target'))}">${['claude', 'codex', 'antigravity', 'muse'].map(e => `<button type="button" role="radio" class="stg" data-e="${e}" aria-checked="${e === 'claude'}" tabindex="${e === 'claude' ? 0 : -1}" title="${esc(mname(e))}" aria-label="${esc(mname(e))}">${av(e, 24)}</button>`).join('')}</div><a class="btn pri" id="handoffOpen">${esc(tr('panel.ho.go.claude'))}</a></div></div>`;
   const listeners = new AbortController();
   dialog({title: tr('panel.act.handoff'), ok: tr('panel.close'), danger: false, wide: true, body,
     bind(box, rerender, okb, instance){
@@ -3956,6 +4007,7 @@ async function handoffSelected(scope){
         if (instance.active() && !instance.sent) persist(snapshot());
       }, {signal:listeners.signal});
       instance.saveDraft = () => ({key:draftKey, scope:type === 'topic' ? 'topic' : 'turn'});
+      let museSent = null, copiedUntil = 0;   // 交给 Muse 之后：服务端返回的全文，和"已复制"的短暂状态
       let dirty = false, cut = false, target = 'claude', avail = saved?.avail || {}, busy = false, pending = null, manual = !!saved, checking = false, deliveryNote = saved?.deliveryNote || '';
       let preview = instance.request || resume ? false : null, confirmedTopic = saved?.confirmedTopic || (topicKey ? returnTopic : '');
       for (const b of box.querySelectorAll('[data-scope]')) b.onclick = () => {
@@ -3980,7 +4032,7 @@ async function handoffSelected(scope){
         bar.classList.toggle('over', capOver); bar.hidden = target !== 'claude'; fill.style.width = Math.min(100, Math.max(len / HO_CAP, url.length / HO_URL) * 100) + '%';
         const label = fmtN(len) + ' / ' + fmtN(limit) + (trimmed ? ' · ' + tr('panel.ho.cut') : '');
         bar.setAttribute('aria-valuenow', String(Math.min(len, limit))); bar.setAttribute('aria-valuemax', String(limit)); bar.setAttribute('aria-valuetext', label); num.textContent = label;
-        box.querySelectorAll('.hp').forEach(b => { b.setAttribute('aria-pressed', String(!!on[b.dataset.k])); b.disabled = dirty || busy || !!pending; });
+        box.querySelectorAll('.hp').forEach(b => { b.setAttribute('aria-pressed', String(!!on[b.dataset.k])); b.disabled = dirty || busy || !!pending || !!museSent; });
         regen.hidden = !dirty;
         const valid = draft.value.trim() && (!dir || absolute(dir));
         const na = avail[target], blocked = !!(na && na.ok === false);   /* 没装 / 没打开：主按钮不可用，原因写在按钮上方 */
@@ -3988,14 +4040,16 @@ async function handoffSelected(scope){
         note.textContent = !valid ? tr(draft.value.trim() ? 'panel.ho.needAbs' : 'panel.ho.needDraft') : capOver ? tr(target === 'claude' ? 'panel.ho.long' : 'panel.ho.over') : blocked ? tr('panel.ho.na.' + (na.why === 'closed' ? 'closed' : 'missing'), {name: mname(target)}) : '';
         box.querySelectorAll('.ho-tg .stg').forEach(b => b.classList.toggle('na', !!(avail[b.dataset.e] && avail[b.dataset.e].ok === false)));
         if (preview === true) note.textContent = tr('panel.sel.preview');
+        if (museSent && museSent.opened === false) note.textContent = tr('panel.ho.museClosed', {name: mname('muse')});
         if (pending || deliveryNote) note.textContent = pending?.message || startupErrorText(deliveryNote.reply) || deliveryNote.message || deliveryNote;
-        draft.readOnly = folder.readOnly = busy || !!pending;
-        box.querySelectorAll('[data-scope],#handoffNav,.ho-regen').forEach(b => { b.disabled = busy || !!pending; });
-        const enabled = !busy && !checking && preview === false && (!!pending || (!!valid && !capOver && !blocked));
+        draft.readOnly = folder.readOnly = busy || !!pending || !!museSent;
+        box.querySelectorAll('[data-scope],#handoffNav,.ho-regen').forEach(b => { b.disabled = busy || !!pending || !!museSent; });
+        const enabled = !busy && !checking && preview === false && (!!pending || !!museSent || (!!valid && !capOver && !blocked));
         open.setAttribute('aria-disabled', String(!enabled));
         box.querySelectorAll('#handoffCopy,#handoffSave').forEach(b => { b.disabled = busy || !draft.value.trim(); });
-        box.querySelectorAll('.ho-tg .stg').forEach(b => { b.disabled = busy || !!pending; });
-        open.textContent = tr(pending ? (pending.retry ? 'panel.write.retry' : 'panel.write.check') : 'panel.ho.go.' + target);
+        box.querySelectorAll('.ho-tg .stg').forEach(b => { b.disabled = busy || !!pending || !!museSent; });
+        open.textContent = tr(pending ? (pending.retry ? 'panel.write.retry' : 'panel.write.check')
+          : museSent ? (Date.now() < copiedUntil ? 'panel.chat.copied' : 'panel.ho.museAgain') : 'panel.ho.go.' + target);
         if (target === 'claude' && confirmedTopic && enabled && !pending){
           open.href = url; open.removeAttribute('role'); open.removeAttribute('tabindex');
         } else {
@@ -4049,11 +4103,22 @@ async function handoffSelected(scope){
         draft.setSelectionRange(saved.start,saved.end); draft.scrollTop = saved.scroll;
         update();
       }
+      const copyMuse = async (already = false) => {   // already：后台已经写好剪贴板；Muse 抢走焦点时浏览器不让这里再写
+        try {
+          await navigator.clipboard.writeText(museSent.text);
+          copiedUntil = Date.now() + 2400; setTimeout(update, 2450);
+        } catch {
+          if (already){ copiedUntil = Date.now() + 2400; setTimeout(update, 2450); }
+          else { draft.focus(); draft.select(); toast(tr('panel.ho.selected')); }
+        }
+        update();
+      };
       const go = async (action = 'open') => {
         if (busy) return;
         if (action === 'open' && (preview !== false || !canWrite())) return;
         if (action === 'open' && open.getAttribute('aria-disabled') === 'true') return;
         if (!draft.value.trim()) return;
+        if (action === 'open' && museSent) return copyMuse();
         busy = true; update();
         try {
           let launchText = withReadLine(dirty ? draft.value : fitted);
@@ -4099,7 +4164,7 @@ async function handoffSelected(scope){
               : submitAction('/api/handoff', submitted, timeout, resume && submitted === saved.submitted)));
             submitted = null;
             pending = null;
-            if (['wt','console','sent','confirmed'].includes(j.how)){
+            if (['wt','console','sent','confirmed','muse'].includes(j.how)){
               ss.set('handoffTarget', target); instance.sent = true;
               persist(null);
             } else if (instance.active()){
@@ -4107,9 +4172,13 @@ async function handoffSelected(scope){
               persist(snapshot());
             }
             if (!instance.active()) return;
-            if (j.how === 'opened') deliveryNote = tr('panel.ho.done.opened', {name:mname(target)});
+            if (j.how === 'muse' && typeof j.text === 'string'){
+              // 简报由服务端定稿（带回程话题和回答文件路径）：显示并复制这一份，窗口留着，等用户去 Muse 里粘贴
+              museSent = j; draft.value = j.text; draft.setSelectionRange(0, 0); draft.scrollTop = 0;
+              await copyMuse(j.copied === true);
+            } else if (j.how === 'opened') deliveryNote = tr('panel.ho.done.opened', {name:mname(target)});
             else {
-              toast(tr('panel.ho.done.' + (j.how === 'wt' || j.how === 'console' ? 'start' : j.how), {name:mname(target)}));
+              toast(tr('panel.ho.done.' + (j.how === 'wt' || j.how === 'console' ? 'start' : j.how === 'muse' ? 'confirmed' : j.how), {name:mname(target)}));
               refreshNow(); instance.close();
             }
           }
@@ -4135,6 +4204,7 @@ async function handoffSelected(scope){
           if (!instance.active()) return;
           preview = typeof j.preview === 'boolean' ? j.preview : null;
           avail = Object.fromEntries((j.targets || []).map(x => [x.id, x]));
+          avail.muse ||= {id:'muse', ok:false, why:'missing'};   // 旧服务不认识 Muse：和没装一样处理
           const next = pickDefault();
           pick(!manual && !dirty ? next : target);
         } catch { preview = null; } finally { checking = false; update(); }
@@ -4185,7 +4255,7 @@ function bringAuthor(key, members){
 function bringSelected(){
   if (!canWrite() || SEL.type !== 'topic') return;
   const key = SEL.key, t = M.topics.get(key), recs = topicRecs(key), name = (t && t.name) || (recs[0] && recs[0].thread) || key.replace(/^n:/, '');
-  const members = memberIds(); let who = bringAuthor(key, members);
+  const members = [...memberIds(), ...(memberIds().includes('muse') ? [] : ['muse'])]; let who = bringAuthor(key, members);   // Muse 不是席位，只能是带回的来源
   dialog({title: tr('panel.act.bring'), ok: tr('panel.bring.send'), danger: false, wide: true,
     body: `<div class="handoff-form sel-form"><div class="sel-targets" role="radiogroup" aria-label="${esc(tr('panel.bring.who'))}">${members.map(e => `<button type="button" role="radio" class="stg" data-e="${esc(e)}" aria-checked="${e === who}" tabindex="${e === (who || members[0]) ? 0 : -1}">${av(e, 20)}<span>${esc(mname(e))}</span></button>`).join('')}</div>`
       + `<textarea id="bringText" aria-label="${esc(tr('panel.bring.text'))}"></textarea>`

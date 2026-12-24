@@ -79,7 +79,7 @@ The characters move and pass papers in response to actual discussion progress. T
 
 ## Get started in three steps
 
-1. **Download** `Roundbench-v4.10.8-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Skip GitHub’s automatic Source code archives. Use the separate `.sha256.txt` file to verify the download.
+1. **Download** `Roundbench-v4.11.1-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Skip GitHub’s automatic Source code archives. Use the separate `.sha256.txt` file to verify the download.
 2. **Extract** everything to a permanent writable folder and double-click `安装.cmd`. Review the proposed changes before confirming. For Claude Desktop chat, choose **Y** at step **5/7** (“Enable for desktop chat”). Fully quit and reopen the listed clients.
 3. **Ask a question.** Check that Codex CLI is installed, signed in and able to answer on its own. In Claude, say “Ask Codex what this method might miss.”
 
@@ -108,6 +108,19 @@ You can also install from the extracted folder with `pwsh -File .\安装.ps1`. O
 > Roundbench communicates with Antigravity through the desktop app's internal local interface. Agent HUD's README reports that Google support said third-party applications should not call this interface, and that Google's terms allow suspension of Antigravity access for violations. See the [referenced Google issue comment](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602) and [terms](https://antigravity.google/terms). This is an attribution to the reference document used for this release; interfaces and policies can change.
 
 You decide whether to use Antigravity. Claude and Codex work without it. Debates make multiple calls and consume provider quotas. Conclusions can be wrong, so check the facts and references yourself.
+
+<details>
+<summary><strong>Hand work to Muse</strong></summary>
+
+The Muse desktop app has no interface for other programs, so it cannot be asked questions or join debates. You can hand work to it and bring the result back.
+
+1. In a topic, choose to continue with another AI and pick Muse. Roundbench copies the task and its context, then opens Muse.
+2. Paste and send it in Muse.
+3. Muse writes its answer to an agreed file, and Roundbench brings it back to the topic. If Muse cannot write files, paste its answer into the topic yourself.
+
+While you wait, Muse appears in the studio, the rhythm track, the timeline and the taskbar widget. This needs Meta's Muse desktop app. What you hand over is sent to Meta under Meta's terms.
+
+</details>
 
 <details>
 <summary><strong>FAQ</strong></summary>

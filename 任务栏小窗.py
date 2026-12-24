@@ -161,7 +161,14 @@ MATCH = (('codex', ('codex',)), ('claude', ('claude',)), ('antigravity', ('antig
          ('qwen', ('qwen', 'tongyi')), ('kimi', ('kimi', 'moonshot')), ('grok', ('grok',)), ('mistral', ('mistral',)),
          ('cursor', ('cursor',)), ('copilot', ('copilot',)), ('glm', ('zhipu', 'chatglm', 'glm')), ('doubao', ('doubao', 'trae')),
          ('minimax', ('minimax',)), ('hunyuan', ('hunyuan', 'codebuddy')), ('ernie', ('ernie', 'wenxin')), ('llama', ('llama',)), ('opencode', ('opencode',)))
+# 访客（面板素材/成员.js 的 GUESTS）：不是席位，不能被提问；面板数据的 guests 里说它在干活时，小窗才临时多一个图标。
+# id → (显示名, 厂商, 小动物)；颜色和 配色.js 的 GUESTS 一致（亮 / 暗各一档，不随配色方案变）。
+GUESTS = {'muse': ('Muse', 'Meta', 'alpaca')}
+GUEST_COLORS = {'muse': {'light': '#8f3470', 'dark': '#d98fd3'}}
+HEAD_CROPS = {'alpaca': (94, 14, 162, 91)}                  # 羊驼头像图里脑袋的范围（原图 256 像素里的 x0, y0, x1, y1）
+GUEST_SECONDS = 3600                                # 和后端一致：交出去超过一小时没有回答就不再显示
 NAMES = {k: v[0] for k, v in MEMBERS.items()}       # 成员显示名；后台线程读到面板数据里的新名字时整体换掉
+NAMES.update((k, v[0]) for k, v in GUESTS.items())
 _ID_RE = re.compile(r'[a-z0-9][a-z0-9._-]{0,31}')
 
 
@@ -251,6 +258,37 @@ def roster(agents=None):
         used_sprites.add(species)
         out.append({'id': mid, 'name': clip_name(name or mid.title()), 'vendor': vendor or '', 'slot': slot, 'sprite': species, 'species': species})
     return out
+
+
+def guest_member(mid, taken=()):
+    """访客的 {id, name, vendor, slot, sprite, species}：用自己的小动物；和席位里的成员撞了就顺延到没人用的，
+    顺延过的没有对得上的头像图（sprite = None），小窗用身份色首字母圆片（和成员重名时的现有规则一致）。"""
+    name, vendor, species = GUESTS[mid]
+    sprite = species
+    if species in taken:
+        species, sprite = next((s for s in ALL_SPECIES if s not in taken), species), None
+    return {'id': mid, 'name': name, 'vendor': vendor, 'slot': -1, 'sprite': sprite, 'species': species, 'guest': True}
+
+
+def read_guests(d, now):
+    """面板数据里 guests 说在干活的访客：[{id, topic, since, count}]，同一位多份交接合成一条（取最早交出的那份）。
+    旧数据没有 guests、格式不对、不认得的、时间在未来或超过一小时的都忽略。"""
+    found = {}
+    for g in d.get('guests') if isinstance(d.get('guests'), list) else ():
+        if not isinstance(g, dict) or g.get('id') not in GUESTS or g.get('state') != 'working':
+            continue
+        since = g.get('since')
+        if type(since) not in (int, float) or not math.isfinite(since) or since <= 0 or since > now + 5 or now - since > GUEST_SECONDS:
+            continue
+        topic = ' '.join(str(g.get('topic') or '').split())[:60]
+        item = found.get(g['id'])
+        if item is None:
+            found[g['id']] = {'id': g['id'], 'topic': topic, 'since': since, 'count': 1, 'job': g.get('job')}
+        else:
+            item['count'] += 1
+            if since < item['since']:
+                item.update(topic=topic, since=since, job=g.get('job'))
+    return list(found.values())
 
 
 def name_of(e):
@@ -1066,6 +1104,8 @@ def record_json(jid, name):
 def poll_interval(info):
     if info.get('running') or (info.get('ag_start') and info['S']['antigravity'] == 'wait'):
         return 1.0
+    if info.get('guests'):
+        return 2.0       # 访客在干活：交出和收回都要尽快反映，但没有会商任务那么急
     now = time.time()
     for job in info.get('recent', ()):
         value = job.get('finished') or job.get('updated')
@@ -1448,6 +1488,8 @@ def merge_live_roles(info, now):
             states['antigravity'], say['antigravity'] = info['S']['antigravity'], info['ag_start']
         elif info.get('S', {}).get('antigravity') == 'off' and states.get('antigravity') == 'idle':
             states['antigravity'] = 'off'
+        for gid, g in (info.get('guests') or {}).items():      # 访客的状态不来自会商任务，重算时带过去
+            states[gid], say[gid] = 'run', g['topic']
         info.update(S=states, say=say)
 
 
@@ -2467,13 +2509,15 @@ class Bar:
         k = MEMBERS.get(e)
         if k:
             return {'id': e, 'name': k[0], 'vendor': k[1], 'slot': k[2], 'sprite': k[3], 'species': SPECIES[e]}
+        if e in GUESTS:        # 交接记录里的访客（不在席位上时也认得名字、头像和颜色）
+            return guest_member(e)
         return {'id': e, 'name': str(e).title(), 'vendor': '', 'slot': -1, 'sprite': SPARE_SPRITES[0]}
 
     def ident(self, e, th, ink=False):
         """成员身份色（ARGB）：跟着配色方案、颜色覆盖和深浅色；ink=True 是写字用的那一档（更深 / 更亮，看得清）。"""
         scheme, colors = self.palette
         mode = 'light' if th.get('light') else 'dark'
-        c = agent_hex(self.member(e)['slot'], mode, scheme, colors.get(e))
+        c = GUEST_COLORS[e][mode] if e in GUEST_COLORS else agent_hex(self.member(e)['slot'], mode, scheme, colors.get(e))
         return argb(ink_hex(c, mode) if ink else c)
 
     def __init__(self, offscreen=False):
@@ -2576,11 +2620,17 @@ class Bar:
         """把面板数据整理成小窗要用的样子（界面线程只读这一份，整体替换）。"""
         members = roster(d.get('agents') if isinstance(d.get('agents'), list) and d.get('agents') else self.prefs_agents)
         agents = tuple(m['id'] for m in members)
+        say = {}
+        S, running, outcomes = stage(d, say, agents, now)
+        # 访客在干活：排在席位后面多一个图标，和别人干活时同一套样式；收回后下一次读就没有了
+        guests = [g for g in read_guests(d, now) if g['id'] not in agents]
+        for g in guests:
+            members.append(guest_member(g['id'], {m['species'] for m in members}))
+            S[g['id']], say[g['id']] = 'run', g['topic']
+        agents = tuple(m['id'] for m in members)
         names = dict(NAMES)
         names.update((m['id'], m['name']) for m in members)
         globals()['NAMES'] = names
-        say = {}
-        S, running, outcomes = stage(d, say, agents, now)
         ag = as_dict(d.get('antigravity'))
         # 面板未开时摘要可能不再发布。每次轮询按墙钟判断，不改动缓存的原件。
         if finite_number(ag.get('start_until')) and now >= ag['start_until']:
@@ -2632,6 +2682,8 @@ class Bar:
                 'wins': wins, 'avail': backend_status(d), 'recent': recent,
                 'models': d.get('defaults') if isinstance(d.get('defaults'), dict) else {}, 'plans': plans,
                 'generated': d.get('generated'), 'read_at': now, 'agents': agents, 'members': {m['id']: m for m in members}, 'lang': LANG}
+        if guests:
+            info['guests'] = {g['id']: g for g in guests}
         if 'antigravity' in S:
             if ag.get('starting') or any(j.get('ag_starting') for j in running):
                 info['avail'].pop('antigravity', None)
@@ -3267,7 +3319,7 @@ class Bar:
         info = self.info
         S = dict(info['S'])
         running = [] if info.get('data_error') else info['running']
-        busy = bool(running or self.ag_start_label('antigravity'))
+        busy = bool(running or self.ag_start_label('antigravity') or (info.get('guests') and not info.get('data_error')))
         self.unread_now(now)
         store = getattr(self, 'unread_store', None)
         if self.results and now >= self.done_until and not (self.reading_notice() or getattr(self, 'notice_queue', ())
@@ -3756,7 +3808,9 @@ class Bar:
         recent = list(self.info.get('recent') or [])
         activity = getattr(self, 'live_activity', None)
         history = getattr(activity, 'rows', {})
-        if cur is None:
+        if cur is None and self.info.get('guests') and not self.info.get('data_error'):
+            pass                      # 只有访客在干活：标题写访客的话题，不拿上一场结束的会商充数
+        elif cur is None:
             ended = self.info.get('outcomes') or {j['id']: j for j in recent}
             cur = max((ended[jid] for jid, rows in history.items() if rows and jid in ended),
                       key=lambda j: history[j['id']][-1][0], default=recent[0] if recent else None)
@@ -3967,6 +4021,13 @@ class Bar:
             pass
         return v
 
+    def image_part(self, bmp, dest, src, alpha=1.0):
+        """只画图的一块：dest、src 都是 (x, y, w, h) 整数像素，src 在这张缩放过的图上。"""
+        m = (F * 25)(1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, max(0.0, min(1.0, alpha)), 0, 0, 0, 0, 0, 1)
+        if gdip.GdipSetImageAttributesColorMatrix(self.attr, 0, True, ctypes.byref(m), None, 0):
+            return False
+        return gdip.GdipDrawImageRectRectI(self.gfx, bmp, *dest, *src, 2, self.attr, None, None) == 0
+
     def image(self, bmp, x, y, size, alpha=1.0, size_h=None):
         size_h = size_h or size
         if alpha >= 0.999:
@@ -4010,6 +4071,10 @@ class Bar:
         n = max(1, min(4, len(wins)))
         rw = RING_W * sc
         r = d / 2 - rw / 2
+        if e in GUESTS:                  # 访客没有额度：整圈画成它的身份色，不画空的额度轨道
+            self.pen_style(with_alpha(self.ident(e, th), 0xC0 / 255), rw, 0)
+            gdip.GdipDrawEllipse(self.gfx, self.pen, F(cx - r), F(cy - r), F(2 * r), F(2 * r))
+            return
         gap = max(1.0, d * 0.068)
         spans = {1: [(0, 360)], 2: [(-90, 90), (90, 270)], 3: [(-60, 60), (60, 180), (180, 300)], 4: [(-90, 0), (0, 90), (90, 180), (180, 270)]}[n]
         inset = math.degrees((gap + rw) / 2 / r) if n > 1 else 0.0
@@ -4073,6 +4138,9 @@ class Bar:
         （小家伙-眼睛.json 里没有这种小动物的眼睛位置时，改用自带眼睛的那一张）。这种小动物还没有头像图时画彩色圆点加首字母。"""
         sprite = self.member(e)['sprite']
         fb = self.figure_box(sprite)
+        crop = HEAD_CROPS.get(sprite) if fb and e in GUESTS else None
+        if crop:                                       # 访客的羊驼：图标位太小，全身是根细脖子；只取脑袋，放大到填满圆环
+            fb, box = (*crop, *fb[4:]), box * 1.12
         spec = self.eyes.get(sprite) if (eyes and isinstance(self.eyes, dict)) else None
         if eyes and not (isinstance(spec, dict) and isinstance(spec.get('eyeSize'), dict) and spec.get('eyes')):
             spec, face = None, 'normal'
@@ -4088,7 +4156,11 @@ class Bar:
             bmp, spec = self.bitmap(f'小家伙-{sprite}-normal', pw_, ph_), None
         if not bmp:
             return self.monogram(e, cx, cy, box * 0.8, th, alpha)
-        self.image(bmp, x, y, pw_, alpha, ph_)
+        if crop:
+            self.image_part(bmp, (round(x + bx0 * k), round(y + by0 * k), round((bx1 - bx0) * k), round((by1 - by0) * k)),
+                            (round(bx0 * k), round(by0 * k), round((bx1 - bx0) * k), round((by1 - by0) * k)), alpha)
+        else:
+            self.image(bmp, x, y, pw_, alpha, ph_)
         if not spec:
             return True
         ek = k * iw / float(spec.get('size') or iw)     # 眼睛坐标按原图像素记；带 size 字段时按那个画布大小换算
@@ -4543,12 +4615,13 @@ class Bar:
             return
         r = sec['current']
         history = sec.get('timeline') or ()
+        guests = [] if info.get('data_error') else list((info.get('guests') or {}).values())
         if r:
             if self.hit_rect(L, bx - 6*s, cy - 2*s, bw + 12*s, 26*s, ('open', '#job=' + r['id']), origin):
                 self.fill_round(bx - 6*s, cy - 2*s, bw + 12*s, 26*s, 8*s, A(th['hover']))
             state = r.get('state')
             if info.get('data_error') or state in ('queued', 'running'):
-                label, color = self.card_status([r], now, th)
+                label, color = self.card_status([r], now, th, len(guests))
             else:
                 label, color = result_word(state), self.text_tone(th, self.state_tone(state))
             sw = min(bw*.42, self.measure(label, 11*s) + 3*s)
@@ -4570,6 +4643,20 @@ class Bar:
                 partial = as_dict(r.get('progress_detail')).get('stage') == 'partial'
                 status = job_line(r, self.wall_time(now)) if not terminal or partial else result_word(state)
                 self.text(status, bx, cy, bw, 20*s, 12*s, A(th['ink2']))
+        elif guests:                 # 只有访客在干活：话题名当标题，写「进行中 N 项」，第二行是它的名字和用时
+            g = guests[0]
+            if record_id_ok(g.get('job')) and self.hit_rect(L, bx - 6*s, cy - 2*s, bw + 12*s, 26*s, ('open', '#job=' + g['job']), origin):
+                self.fill_round(bx - 6*s, cy - 2*s, bw + 12*s, 26*s, 8*s, A(th['hover']))
+            label, color = self.card_status([], now, th, len(guests))
+            sw = min(bw*.42, self.measure(label, 11*s) + 3*s)
+            sx = bx + bw - 16*s - sw
+            self.text(g['topic'] or name_of(g['id']), bx, cy, sx - bx - 14*s, 24*s, 14*s, A(th['ink']), 'ui', True)
+            self.dot(sx - 6*s, cy + 12*s, 5*s, A(color))
+            self.text(label, sx, cy, sw, 24*s, 11*s, A(color), 'ui', False, 2)
+            if record_id_ok(g.get('job')):
+                self.chevron(bx + bw - 7*s, cy + 12*s, 5*s, A(th['ink2']), s)
+            cy += 25*s
+            self.text(f"{name_of(g['id'])} · {clock_text(self.wall_time(now) - g['since'])}", bx, cy, bw, 20*s, 12*s, A(th['ink2']))
         else:
             status, col = self.card_status(run, now, th)
             if run:
@@ -4651,26 +4738,30 @@ class Bar:
             x += w + 6*s
         self.text(tr('live.' + k) + (' · ' + label if label else ''), x, y, max(1, edge-x), 18*s, 11*s, ink)
 
-    def card_status(self, tasks, now, th):
+    def card_status(self, tasks, now, th, extra=0):
         if self.info.get('data_error'):
             return tr('data.failed'), th['text_bad']
         queued = sum(j.get('state') == 'queued' for j in tasks)
-        counts = [tr(key, n=n) for key, n in (('card.running', len(tasks) - queued), ('card.queued', queued)) if n]
+        counts = [tr(key, n=n) for key, n in (('card.running', len(tasks) - queued + extra), ('card.queued', queued)) if n]
         if counts:
-            return ' · '.join(counts), th['text_ok'] if len(tasks) > queued else th['text_warn']
+            return ' · '.join(counts), th['text_ok'] if len(tasks) > queued or extra else th['text_warn']
         if self.ag_start_label('antigravity'):
             if self.info['S']['antigravity'] == 'wait':
                 return tr('live.handoff'), th['text_warn']
             return state_word('error'), th['text_bad']
         return (tr('card.just'), th['text_ok']) if self.results and now < self.done_until else (tr('card.idle'), th['ink3'])
 
-    def state_label(self, e, S):
+    def state_label(self, e, S, now=None):
         """这一位此刻在做什么（卡片右上角那几个字）和它的颜色档。"""
         st = S.get(e, 'idle')
         if label := self.ag_start_label(e):
             return label, self.state_tone(st)
         if e in self.activities:
             return tr('live.' + self.activities[e]), 'ok'
+        guest = (self.info.get('guests') or {}).get(e)
+        if guest and st in WORKING:        # 访客：话题名和已用时间，没有话题名就只写时间
+            wall = self.wall_time(time.time() if now is None else now)
+            return ' · '.join(filter(None, (guest['topic'], clock_text(wall - guest['since'])))), 'ok'
         word = ((self.info.get('say') or {}).get(e) if st not in (*RESULT_WORDS, 'idle', 'sleep', 'off', 'unavailable') else None) or state_word(st)
         if st == 'wait' and is_queue_word(word):
             word = tr('say.queued')
@@ -4714,8 +4805,8 @@ class Bar:
             nw = min(self.measure(name, 13*s, 'numb') + 3*s, bw*.35)
             self.text(name, left, ry, nw, rh, 13*s, A(th['ink']), 'numb')
             left += nw + 10*s
-            if hovered and sec.get('quota_detail', True):
-                rows = self.engine_rows(e)
+            rows = [] if e in GUESTS else self.engine_rows(e) if hovered else None    # 访客没有额度：悬停时照样写它在做什么，不写「未知」
+            if hovered and sec.get('quota_detail', True) and rows:
                 cols = (len(rows) + 1) // 2
                 cw = (right - left) / cols
                 for n, row in enumerate(rows):
@@ -4744,7 +4835,7 @@ class Bar:
                     if reset:
                         self.text(reset, xx+cw-rw+3*s, yy, rw-3*s, hh, 10.5*s, A(th['ink2']), 'ui', False, 2)
             else:
-                word, tone = self.state_label(e, S)
+                word, tone = self.state_label(e, S, now)
                 why = (self.info.get('avail') or {}).get(e)
                 if why and S.get(e, 'idle') in ('off', 'sleep', 'idle'):
                     word = why
@@ -6253,7 +6344,8 @@ def snap_states(directory, scale=1.0, lang=None):
     encoder = ctypes.create_string_buffer(UUID('557cf406-1a04-11d3-9a73-0000f81ef32e').bytes_le)
     bar = Bar(offscreen=True)
     cases = ('idle', 'working', 'peek', 'card', 'done-toast', 'error-toast', 'toast-hover',
-             'envelope', 'envelope-hover', 'wait', 'error', 'interrupted', 'unknown', 'done', 'queued', 'alert-envelope', 'reply-notice')
+             'envelope', 'envelope-hover', 'wait', 'error', 'interrupted', 'unknown', 'done', 'queued', 'alert-envelope', 'reply-notice',
+             'muse', 'muse-peek', 'muse-card')
     now = 1_780_000_000
     samples = {}
     for position in ('taskbar', 'right'):
@@ -6329,21 +6421,37 @@ def snap_states(directory, scale=1.0, lang=None):
                     else:
                         bar.toast_a = 1.
                         bar.zone = 'toast' if case == 'toast-hover' else None
+                elif case.startswith('muse'):
+                    # 访客 Muse 在干活：第四个图标（Muse 的羊驼、梅紫色），悬停条和卡片写话题名与用时，最近交接里有它
+                    guest = dict(id='muse', count=1, since=now - 300, topic={'zh': '引言的论证顺序', 'en': 'Introduction argument order',
+                                 'ko': '서론의 논증 순서'}[LANG])
+                    info.update(agents=(*ENGINES, 'muse'), guests={'muse': guest}, say={'muse': guest['topic']},
+                                members={m['id']: m for m in (*roster(ENGINES), guest_member('muse', {'crab', 'jellyfish', 'rabbit'}))})
+                    states['muse'] = 'run'
+                    topic_flow = [dict(id='topic-demo:1', t=now - 300, k='handoff', l='', **{'from': 'claude', 'to': 'muse'})]
+                    earlier = [dict(id='topic-old:1', t=now - 40, k='return', l='', **{'from': 'muse', 'to': 'codex'})]
+                    bar.live_activity.update({'topic-demo': {'id': 'topic-demo', 'v': 1, 't': now, 'act': {}, 'flow': topic_flow, 'seats': {}},
+                                              'topic-old': {'id': 'topic-old', 'v': 1, 't': now, 'act': {}, 'flow': earlier, 'seats': {}}}, [], now)
+                    bar.activities = {}
+                    if case == 'muse-peek':
+                        bar.peek_eng, bar.peek_a, bar.peek_on = 'muse', 1., True
+                    elif case == 'muse-card':
+                        bar.peek_eng, bar.card, bar.card_on = 'muse', 1., True
                 elif case != 'idle':
                     states['claude'] = case
                 info['S'], bar.info = states, info
-                L = bar.layout(slot, now, states, with_card=case in ('card', 'queued'))
+                L = bar.layout(slot, now, states, with_card=case in ('card', 'queued', 'muse-card'))
                 if bar.flights.active:
                     expand_flight_window(L, bar.flights.active)
                 x, y, w, h = L['win']
                 bar.ensure_surface(w, h)
                 bg = '#E1E3E7' if th['light'] else '#282B30'
                 gdip.GdipGraphicsClear(bar.gfx, argb(bg))
-                if case == 'card':
+                if case in ('card', 'muse-card'):
                     # 第一次绘制取得实际成员命中框，然后用同一路径绘制指向该成员的卡片。
                     bar.draw_layers(L, states, th, now, x, y)
                     bar.zone = next((f'card:{i}' for i, (_, act) in enumerate(L['hits'])
-                                     if act == ('member', 'claude')), None)
+                                     if act == ('member', 'muse' if case == 'muse-card' else 'claude')), None)
                     gdip.GdipGraphicsClear(bar.gfx, argb(bg))
                 bar.draw_layers(L, states, th, now, x, y)
                 path = out / f'state-{case}-{position}-{theme}.png'
@@ -6361,7 +6469,8 @@ def snap_states(directory, scale=1.0, lang=None):
         ('未读信封', 'Unread envelope', '읽지 않은 결과'), ('待查看项数', 'Review count', '확인할 결과 수'),
         ('等待', 'Waiting', '대기 중'), ('出错', 'Failed', '오류'), ('已中断', 'Interrupted', '중단됨'),
         ('未知', 'Unknown', '알 수 없음'), ('完成', 'Done', '완료'), ('排队', 'Queued', '대기열'),
-        ('异常未读', 'Unread errors', '읽지 않은 오류'), ('回信与提示', 'Reply and notice', '회신과 알림'))))
+        ('异常未读', 'Unread errors', '읽지 않은 오류'), ('回信与提示', 'Reply and notice', '회신과 알림'),
+        ('Muse 工作中', 'Muse working', 'Muse 작업 중'), ('Muse 悬停条', 'Muse hover', 'Muse 정보'), ('Muse 卡片', 'Muse card', 'Muse 카드'))))
     sheet = Image.new('RGB', (124+sum(widths), 58+sum(heights)), '#EDF0F1')
     pen = ImageDraw.Draw(sheet)
     fonts = [ImageFont.truetype(f, 13) for f in ('msyh.ttc', 'segoeui.ttf', 'malgun.ttf')]

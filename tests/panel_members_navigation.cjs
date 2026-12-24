@@ -57,6 +57,32 @@ test('member avatars use the assigned sprite or initials', () => {
   assert.ok(M.avatar('zz-x').startsWith('data:image/svg+xml') || M.hasAvatar('zz-x'));
 });
 
+test('Muse is a guest: known by name, with its own avatar and colour, but never in the roster', () => {
+  const {Members:M, Palette:P} = roster();
+  assert.equal(M.get('Muse').id, 'muse');
+  assert.equal(M.name('muse'), 'Muse');
+  assert.ok(M.get('muse').guest);
+  assert.equal(M.match('Muse'), 'muse');
+  assert.deepEqual(Array.from(M.ids()), ['claude','codex','antigravity']);
+  assert.ok(!M.has('muse'));
+  assert.equal(M.KNOWN.length, 17);
+  M.sync(['claude','muse','codex','antigravity']);   // 后端名单里即使有它，也不能坐进席位
+  assert.deepEqual(Array.from(M.ids()), ['claude','codex','antigravity']);
+  assert.ok(M.hasAvatar('muse'));
+  assert.ok(M.avatar('muse','happy').endsWith('标志/muse.svg'));
+  assert.ok(fs.existsSync(path.join(__dirname,'..','面板素材','标志','muse.svg')));
+  const light = [], dark = [];
+  for (const id of ['claude','codex','antigravity','muse']) { P.setMode('light'); light.push(P.agent(id)); P.setMode('dark'); dark.push(P.agent(id)); }
+  assert.equal(new Set(light).size, 4);
+  assert.equal(new Set(dark).size, 4);
+  assert.equal(light[3], '#8f3470');
+  assert.equal(dark[3], '#d98fd3');
+  P.setMode('obsidian');
+  assert.equal(P.agent('muse'), '#d98fd3');
+  P.setMode('glass');
+  assert.equal(P.agent('muse'), '#8f3470');
+});
+
 test('custom members shift to an unused species and match widget roster order', () => {
   const {Members:M, Palette:P} = roster();
   for (const [names, expected] of rosters) {

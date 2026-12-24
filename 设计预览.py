@@ -427,6 +427,68 @@ DEMO_SCENES = {
 }
 
 
+# 交给 Muse 并带回的演示话题（全是虚构内容）：设了 COUNCIL_PREVIEW_MUSE_DEMO=1 才叠加在预览数据上，只在内存里，不写盘。
+MUSE_DEMO_TOPIC = '阅览区采光复测（Muse 演示）'
+_MUSE_T0 = int(time.time())
+
+
+def muse_demo(now=None):
+    """一条话题：Claude 答完 → 交给 Muse → Muse 带回。返回 (记录摘要, 话题摘要, 话题视图, 记录视图)。"""
+    import council
+    now = _MUSE_T0 if now is None else now   # 编号和时间在进程内固定，几次请求拿到的是同一条记录
+    key = council.thread_key(MUSE_DEMO_TOPIC)
+    stamp = lambda t: datetime.fromtimestamp(t).strftime('%Y-%m-%d %H:%M:%S')
+    asked, answered, handed, returned = now - 3600, now - 3420, now - 1800, now - 420
+    rid = datetime.fromtimestamp(asked).strftime('%Y%m%d-%H%M%S') + '-问-阅览区采光'
+    question = '阅览区窗边的照度应该怎么复测？'
+    answer = '沿同一条测线取三个点：窗边、桌面中央、内侧。记录高度、时间和百叶角度，下次在相同位置复测。'
+    topic_job = 'topic-' + key
+    flow = [{'id': f'{topic_job}:1', 't': handed, 'k': 'handoff', 'from': 'claude', 'to': 'muse'},
+            {'id': f'{topic_job}:2', 't': returned, 'k': 'return', 'from': 'muse', 'to': 'claude', 'handoff_id': f'{topic_job}:1'}]
+    origin = {'app': 'Codex', 'id': 'muse-demo', 'title': '采光研究', 'v': 2}
+    row = {'id': rid, 'kind': 'ask', 'source': 'Codex', 'started': stamp(asked), 'origin': origin, 'project': '采光研究',
+           'title': question, 'engines': ['claude'], 'labels': ['Claude'], 'thread': MUSE_DEMO_TOPIC, 'thread_key': key, 'files': 0,
+           'state': 'done', 'progress': council.STATE_ZH['done'], 'updated': stamp(answered), 'finished': stamp(answered),
+           'seconds': int(answered - asked), 'result_version': 'demo-1', 'u': 0}
+    turn = f'## {stamp(answered)} · Codex → Claude\n\n{question}\n\n### 回复\n\n{answer}\n'
+    note = (f'\n## {stamp(returned)} · 带回 · Muse\n\n测线上的三个点我都复核了：窗边 820 lx，桌面中央 540 lx，内侧 310 lx。'
+            '百叶角度记为 35°。建议下周同一时段再测一次。\n\n改过的文件：\n- 测量表/午后照度.md\n')
+    topic = {'name': MUSE_DEMO_TOPIC, 'key': key, 'turns': 1, 'updated': stamp(returned),
+             'file': f'话题/{key}.view.js', 'flow': flow}
+    thread = {'name': MUSE_DEMO_TOPIC, 'md': note + '\n' + turn, 'updated': stamp(returned),
+              'turns': [{'id': rid, 'at': stamp(answered), 'from': 'codex', 'to': 'claude'}], 'flow': flow}
+    view = dict(row, question=question, answer=answer, flow=[])
+    return row, topic, thread, view
+
+
+def muse_demo_enabled():
+    return os.environ.get('COUNCIL_PREVIEW_MUSE_DEMO') == '1'
+
+
+def muse_demo_body(path, base=None):
+    """给 /面板数据.js、/面板索引.js、话题视图、记录视图叠上演示话题；不是这几个路径返回 None。"""
+    if not muse_demo_enabled():
+        return None
+    row, topic, thread, view = muse_demo()
+    js = lambda var, key, obj: ('(window.%s = window.%s || {})[%s] = %s;\n'
+                                % (var, var, json.dumps(key), json.dumps(obj, ensure_ascii=False))).encode('utf-8')
+    if path == f"/话题/{topic['key']}.view.js":
+        return js('COUNCIL_THREAD', topic['key'], thread)
+    if path == f"/会商记录/{row['id']}/view.js":
+        return js('COUNCIL_VIEW', row['id'], view)
+    if base is None or path not in ('/面板数据.js', '/面板索引.js'):
+        return None
+    var, rows, topics = (('COUNCIL_DATA', 'jobs', 'threads') if path == '/面板数据.js' else ('COUNCIL_INDEX', 'records', 'topics'))
+    try:
+        text = base.decode('utf-8')
+        data = json.loads(text[text.index('=') + 1:].strip().rstrip(';'))
+    except ValueError:
+        return None
+    data[rows] = [r for r in data.get(rows, []) if r.get('id') != row['id']] + [row]
+    data[topics] = [t for t in data.get(topics, []) if t.get('key') != topic['key']] + [topic]
+    return (f'window.{var} = ' + json.dumps(data, ensure_ascii=False) + ';\n').encode('utf-8')
+
+
 def demo_frame(scene, started, now=None):
     """实时接口、面板摘要和索引由同一幕同一时钟产生；循环开始时换任务编号。"""
     import council
@@ -813,7 +875,17 @@ class Preview(BaseHTTPRequestHandler):
                     return self.send(200, TYPES['.js'], body.encode())
                 return self.send(404, 'text/plain', b'')
             if path == '/api/live':
-                return self.send(200, 'application/json', json.dumps(real_live_snapshot(), allow_nan=False).encode('ascii'))
+                snap = dict(real_live_snapshot())
+                snap.setdefault('guests', [])   # 预览只读，没有待收回的交接；演示模式下给一位在干活的 Muse
+                if muse_demo_enabled():
+                    import council
+                    snap['guests'] = [{'id': 'muse', 'state': 'working', 'topic': MUSE_DEMO_TOPIC, 'job': 'topic-' + council.thread_key(MUSE_DEMO_TOPIC),
+                                       'since': int(time.time()) - 90, 'handoff': 'demo', 'from': 'claude'}]
+                if muse_demo_enabled():   # 演示话题的交接 / 带回也要出现在实时传递里（工作室、对话线）
+                    flow = muse_demo()[2]['flow']
+                    snap.setdefault('jobs', {})[flow[0]['id'].rsplit(':', 1)[0]] = {
+                        'v': 1, 'id': flow[0]['id'].rsplit(':', 1)[0], 'seats': {}, 'act': {}, 'flow': flow, 't': flow[-1]['t']}
+                return self.send(200, 'application/json', json.dumps(snap, allow_nan=False).encode('ascii'))
         if path == '/面板统计.js':
             try:
                 body, age = stats_js()
@@ -823,7 +895,7 @@ class Preview(BaseHTTPRequestHandler):
         if path == '/api/weather':
             return self.send(200, 'application/json; charset=utf-8', json.dumps(preview_weather(), ensure_ascii=False).encode('utf-8'))
         if path == '/api/handoff':      # 交接卡查目标能不能用：预览里一律当作能用，真正交出去（POST）仍然拒绝
-            targets = [{'id': e, 'ok': True} for e in ('claude', 'codex', 'antigravity')]
+            targets = [{'id': e, 'ok': True} for e in ('claude', 'codex', 'antigravity', 'muse')]
             return self.send(200, 'application/json; charset=utf-8', json.dumps({'targets': targets, 'preview': True, 'can_deliver': False}).encode('utf-8'))
         if path == '/api/options':      # 设置页的选项和当前值：只读（保存仍然拒绝）
             try:
@@ -831,6 +903,9 @@ class Preview(BaseHTTPRequestHandler):
             except Exception as error:
                 return self.send(500, 'application/json; charset=utf-8', json.dumps({'error': f'设置选项没读出来：{type(error).__name__}'},
                                                                                       ensure_ascii=False).encode('utf-8'))
+        demo = muse_demo_body(path)
+        if demo is not None:
+            return self.send(200, TYPES['.js'], demo)
         f = data_file(path)
         if f is not None:
             if f.name == 'view.js' and hasattr(council, 'record_view_current'):
@@ -851,6 +926,7 @@ class Preview(BaseHTTPRequestHandler):
                 return self.send(404, 'text/plain', b'')
             except OSError:
                 return self.send(503, 'text/plain', b'', {'Retry-After': '2'})
+            body = muse_demo_body(path, body) or body
             if path == '/面板数据.js':
                 body = with_unread(with_agents(body), 'jobs', 'COUNCIL_DATA', (', ', ': '), from_live=True)
             elif path == '/面板索引.js':

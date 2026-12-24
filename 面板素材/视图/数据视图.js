@@ -240,6 +240,29 @@
     prepared = {stats, members:M, offset:sourceOffset, records};
     return records;
   }
+  /** Muse 的交接：面板统计里的 handoffs 变成一条条「记录」，只给流向、星图、时间线画（总览按成员的那一档单独加）。
+      会话数、额度、节奏轨道不用它。状态：done 已带回 · running 还在等（不到 60 分钟）· unanswered 超过 60 分钟没带回（不当作进行中）。 */
+  const HANDOFF_WAIT = 3600;
+  function prepH(stats) {
+    const hs = stats.handoffs, M = Mem();
+    if (!Array.isArray(hs) || !hs.length || !M.get('muse')) return [];
+    const recs = prep(stats), common = new Map();
+    for (const r of recs) if (r.tp != null && r.proj) { const m = common.get(r.tp) || new Map(); m.set(r.proj, (m.get(r.proj) || 0) + 1); common.set(r.tp, m); }
+    const nowS = Date.now() / 1000;
+    return hs.filter((h) => h && Number.isFinite(h.s)).map((h) => {
+      const tp = stats.topics.findIndex((x) => x.key === h.k), topic = tp >= 0 ? stats.topics[tp] : { key: h.k, name: h.n || h.k, n: 0 };
+      const m = common.get(tp), top = m ? [...m].sort((a, b) => b[1] - a[1])[0][0] : null;
+      const who = M.get(h.f), proj = top || { key: 'from:' + (h.f || 'user'), app: '', title: who ? who.name : t('dv.rh.you') };
+      const tt = new Date(h.s * 1000), state = h.r != null ? 'done' : nowS - h.s <= HANDOFF_WAIT ? 'running' : 'unanswered';
+      return { i: 'handoff:' + h.i, k: 'ask', ho: true, hs: state, s: state === 'done' ? 'done' : state, e: ['muse'], real: ['muse'], cls: 'muse', np: 1, ts: String(h.s), t: tt, day: dayKey(tt), hour: tt.getHours(),
+        proj, topic, slug: topic.name, sec: h.r != null ? Math.max(0, h.r - h.s) : 0, bad: false, from: h.f, end: h.r != null ? new Date(h.r * 1000) : null };
+    });
+  }
+  /** 画图用的全部记录：没有 Muse 交接时就是 prep() 本身（同一个数组） */
+  /** 交接那一条的「用时」：带回了写用时，还在等写进行中，超过一小时没带回写未带回 */
+  const durOf = (r) => (r.ho ? (r.hs === 'done' ? fmtDur(r.sec) : r.hs === 'running' ? t('dv.rh.live') : t('dv.ho.none')) : fmtDur(r.sec));
+  const kindOf = (r) => (r.ho ? t('dv.ho.kind') : r.k === 'debate' ? t('dv.kind.debate') : t('dv.kind.ask'));
+  function prepAll(stats) { const a = prep(stats), h = prepH(stats); return h.length ? a.concat(h) : a; }
   function titleOf(r, opts) { const x = opts && opts.lookup && opts.lookup(r.i); return (x && x.title) || r.slug || r.i; }
   function span(recs) {
     const ext = d3.extent(recs, (r) => r.t);
@@ -537,6 +560,44 @@
 .dv4-rh .rh-node{fill:var(--s1);stroke:var(--trace);stroke-width:1.5}
 .dv4-rh .rh-note.active .rh-node{stroke:var(--lit);stroke-width:2.5}
 .dv4-rh .rh-note.active .rh-halo{fill:var(--member);fill-opacity:.18}
+/* Muse 交接在时间线上的卡片：等待中 = 虚线边框 + 呼吸的色条；超过一小时没带回 = 虚线边框 + 空心淡色条 */
+.dv-time .it.ho-run rect.bg,.dv-time .it.ho-none rect.bg{stroke-dasharray:4 3}
+.dv-time .it.ho-run rect.bar{animation:hoBreath 1.6s ease-in-out infinite}
+.dv-time .it.ho-none rect.bar{fill-opacity:.3}
+@keyframes hoBreath{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.dv-time .it.ho-run rect.bar{animation:none;fill-opacity:.55}}
+/* 实况的三种状态：已完成 = 实线 + 空心实圈；进行中 = 流动的点线 + 往前长的圆点 + 旋转的虚圈和实心核；没开始 = 淡虚线 + 小点圈。 */
+.dv4-rh:has(.rh-note.active) .rh-note.rh-run .rh-node{stroke-opacity:1}
+.dv4-rh .rh-run-base{stroke:var(--member);stroke-opacity:.28;stroke-width:1.5;stroke-dasharray:2 5;stroke-linecap:round}
+.dv4-rh .rh-run-trail{stroke:var(--member);stroke-opacity:.85;stroke-width:4;stroke-linecap:round}
+.dv4-rh .rh-run-flow{stroke:var(--s1);stroke-opacity:.95;stroke-width:2.2;stroke-linecap:round;stroke-dasharray:.1 9;animation:rhFlow .9s linear infinite}
+.dv4-rh.night .rh-run-flow{stroke:#fff;stroke-opacity:.9}
+.dv4-rh .rh-run-head{pointer-events:none}
+.dv4-rh .rh-run-core{fill:var(--member);stroke:var(--s1);stroke-width:2}
+.dv4-rh .rh-run-pulse{fill:var(--member);fill-opacity:.3;transform-box:fill-box;transform-origin:center;animation:rhBreath 1.6s ease-in-out infinite}
+.dv4-rh .rh-note.rh-run .rh-node{fill:color-mix(in srgb,var(--member) 16%,var(--s1));stroke:var(--lit);stroke-width:2;stroke-dasharray:3.2 2.6;transform-box:fill-box;transform-origin:center;animation:rhSpin 3.2s linear infinite}
+.dv4-rh .rh-core{fill:var(--lit);pointer-events:none}
+.dv4-rh .rh-note.rh-done:not(.rh-conclusion) .rh-node{fill:color-mix(in srgb,var(--member) 34%,var(--s1));stroke:var(--lit);stroke-width:2}
+.dv4-rh .rh-ping{fill:none;stroke:var(--member);stroke-width:1.5;transform-box:fill-box;transform-origin:center;animation:rhPing 1.8s ease-out infinite;pointer-events:none}
+.dv4-rh .rh-note.rh-run .rh-lab{fill:var(--lit);font-weight:700}
+.dv4-rh .rh-todo{fill:none;stroke:var(--ink3);stroke-opacity:.55;stroke-width:1.3;stroke-dasharray:1.2 3;stroke-linecap:round}
+.dv4-rh .rh-col-todo{opacity:.45}
+.dv4-rh .rh-col-run{fill:var(--ink1);font-weight:700}
+.dv4-rh .rh-col-dot{fill:var(--accent,var(--ink1));transform-box:fill-box;transform-origin:center;animation:rhBreath 1.4s ease-in-out infinite}
+@keyframes rhFlow{to{stroke-dashoffset:-9.1}}
+@keyframes rhBreath{0%,100%{transform:scale(.7);opacity:.55}50%{transform:scale(1.45);opacity:1}}
+@keyframes rhSpin{to{transform:rotate(360deg)}}
+@keyframes rhPing{0%{transform:scale(.8);opacity:.7}100%{transform:scale(2.1);opacity:0}}
+/* 切到后台标签页：动画停掉；减少动态效果：不动，但仍然分得清（空心点、虚线、虚圈） */
+.dv-rhythm.rh-paused .dv4-rh :is(.rh-run-flow,.rh-run-pulse,.rh-note.rh-run .rh-node,.rh-ping,.rh-col-dot){animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){
+  .dv4-rh :is(.rh-run-flow,.rh-run-pulse,.rh-note.rh-run .rh-node,.rh-ping,.rh-col-dot){animation:none}
+  .dv4-rh .rh-ping{display:none}
+  .dv4-rh .rh-run-flow{stroke-dasharray:3 5;stroke:var(--member);stroke-opacity:.9;stroke-width:1.8}
+  .dv4-rh .rh-run-core{fill:var(--s1);stroke:var(--member);stroke-width:2;stroke-dasharray:2 2}
+  .dv4-rh .rh-run-pulse{display:none}
+  .dv4-rh .rh-col-dot{fill:none;stroke:var(--ink1);stroke-width:1.4;transform:none;opacity:1}
+}
 .dv4-rh .rh-conclusion .rh-node{fill:var(--lit);stroke:var(--lit)}
 .dv4-rh .rh-conclusion .rh-lab{font-weight:700}
 .rh-events{margin:0 24px 24px;border-top:1px solid var(--hair);font:500 12.5px/1.55 var(--font);font-variant-numeric:tabular-nums;color:var(--ink2)}
@@ -618,7 +679,7 @@
   const rangeSaved = () => { try { const v = localStorage.getItem(RANGE_KEY); return v === '7' || v === '30' ? +v : 0; } catch (e) { return 0; } };
   const rangeSave = (k) => { try { localStorage.setItem(RANGE_KEY, k); } catch (e) {} };
   function flow(host, stats, opts) {
-    let ST = stats, ALL = prep(ST), SP = span(ALL);
+    let ST = stats, ALL = prepAll(ST), SP = span(ALL);
     host.innerHTML = ''; host.classList.add('dv-flow');
     const main = div('dv4-flow-main', host);
     const scroller = div('dv-scroll dv4-hfade', main);   // 手机上图比屏幕宽、要横着滚：两端按能滚的方向渐隐
@@ -677,7 +738,7 @@
         const tp = node(2, 't:' + tk, tk === '~' ? tn('dv.flow.moreTopics', restT) : tk === '-' ? t('dv.flow.noTopic') : r.topic.name, '');
         if (tk !== '~' && tk !== '-') tp.topicKey = r.topic.key;
         if (projTop.has(pk) && r.proj) p.projKey = r.proj.key;
-        const ok = r.bad ? 'err' : r.s === 'done' ? 'ok' : 'etc';
+        const ok = r.bad ? 'err' : r.s === 'done' ? 'ok' : r.hs === 'unanswered' ? 'none' : 'etc';
         const o = node(3, 'o:' + ok, t('dv.flow.res.' + ok), '');
         const path = [p, c, tp, o];
         for (const x of path) { x.recs.push(r); x.value++; }
@@ -691,7 +752,7 @@
       stages[0].sort((a, b) => tail(a) - tail(b) || bary(a) - bary(b) || b.value - a.value);
       stages[1].sort((a, b) => ci(a.key.slice(2)) - ci(b.key.slice(2)));
       stages[2].sort((a, b) => tail(a) - tail(b) || bary(a) - bary(b) || b.value - a.value);
-      const oo = ['o:ok', 'o:err', 'o:etc'];
+      const oo = ['o:ok', 'o:err', 'o:etc', 'o:none'];
       stages[3].sort((a, b) => oo.indexOf(a.key) - oo.indexOf(b.key));
       const links = new Map();
       for (const r of recs) for (let i = 0; i < 3; i++) {
@@ -700,7 +761,7 @@
         if (!l) { links.set(k, (l = { key: k, a, b, ck: r._ck, cls: r.cls, value: 0, recs: [] })); a.outs.push(l); b.ins.push(l); }
         l.value++; l.recs.push(r);
       }
-      return { stages, links: [...links.values()], n: recs.length, order1, wins: projN.size };
+      return { stages, links: [...links.values()], n: recs.length, nh: recs.filter((r) => r.ho).length, order1, wins: [...projN.keys()].filter((k) => !String(k).startsWith('from:')).length };
     }
     /** 第二层的顺序：成员（成员表顺序）→ 辩论（按方数）→ 其他 */
     function clsKeys(recs) {
@@ -884,7 +945,7 @@
       if (pin || !model) return;
       const m = model, errN = (m.stages[3].find((x) => x.key === 'o:err') || {}).value || 0;
       opts.inspect(inspBlock(t('dv.legend.who'), legendHTML(legendRows(filtered())))
-        + inspBlock(sel ? t('dv.flow.inRange') : t('dv.flow.inAll'), (sel ? `<div class="dv4-range">${esc(rangeText(sel))}</div>` : '') + bigHTML([[num(m.n), tn('dv.unit.councils', m.n)], [num(m.wins), tn('dv.unit.windows', m.wins)], [num(errN), tn('dv.unit.errors', errN)]])));
+        + inspBlock(sel ? t('dv.flow.inRange') : t('dv.flow.inAll'), (sel ? `<div class="dv4-range">${esc(rangeText(sel))}</div>` : '') + bigHTML([[num(m.n - m.nh), tn('dv.unit.councils', m.n - m.nh)], [num(m.wins), tn('dv.unit.windows', m.wins)], [num(errN), tn('dv.unit.errors', errN)]])));
     }
 
     /* —— 底部时间刷：每天一根小柱；拖动选一段，点柱子选那一天，双击回到全部（这些说明在 aria-label 里，界面上不写） ——
@@ -1047,14 +1108,14 @@
     drawBrush(); draw(true);
     return {
       destroy() { alive = false; cancelAnimationFrame(raf); cancelAnimationFrame(liveRaf); ro.disconnect(); offInsp(); tools.destroy(); host.innerHTML = ''; host.classList.remove('dv-flow'); delete host.dataset.align; },
-      update(st) { ST = st; ALL = prep(ST); SP = span(ALL);
+      update(st) { ST = st; ALL = prepAll(ST); SP = span(ALL);
         if (range === '7' || range === '30') sel = lastDays(+range);
         else if (sel) {
           sel = [d3.max([sel[0], SP.d0]), d3.min([sel[1], SP.d1])];
           if (+sel[1] <= +sel[0]) { sel = null; range = 'all'; }
         }
         drawBrush(); draw(true); tools.refresh(); },
-      remodel() { ALL = prep(ST); },
+      remodel() { ALL = prepAll(ST); },
       retheme() { tools.refresh(); drawBrush(); draw(false); },
       check() { return model ? check(model) : -1; },
       select(a, b) { setSel(a ? [d3.timeDay.floor(calendarDay(a)), d3.timeDay.offset(d3.timeDay.floor(calendarDay(b || a)), 1)] : null); },
@@ -1110,7 +1171,7 @@
   }
 
   function stars(host, stats, opts) {
-    let ST = stats, ALL = prep(ST), range = 'all', alive = true;
+    let ST = stats, ALL = prepAll(ST), range = 'all', alive = true;
     host.innerHTML = ''; host.classList.add('dv-stars');
     const box = div('dv-canvas dv4-stage', host);
     const key = div('dv4-key', host);   // 图例在左下角（不再用面板旧的 .dv-key 横条样式）
@@ -1532,7 +1593,7 @@
         if (hoverD !== d) { hoverD = d; drawHi(); }
         setFocus(d.a); svg.classed('hand', true);
         const r = d.r;
-        tip.show(tipHTML({ title: clip(titleOf(r, opts), 46), value: `<b>${esc(fmtDur(r.sec))}</b>${esc(r.t ? dMD(r.t) + ' ' + dHM(r.t) : '')}`, rows: [[colorOf(r.cls), clsName(r.cls, r.np), esc(r.k === 'debate' ? t('dv.kind.debate') : t('dv.kind.ask'))]], sub: d.a.label, warn: r.bad ? t('dv.err') : '' }), ev);
+        tip.show(tipHTML({ title: clip(titleOf(r, opts), 46), value: `<b>${esc(durOf(r))}</b>${esc(r.t ? dMD(r.t) + ' ' + dHM(r.t) : '')}`, rows: [[colorOf(r.cls), clsName(r.cls, r.np), esc(kindOf(r))]], sub: d.a.label, warn: r.bad ? t('dv.err') : '' }), ev);
         return;
       }
       if (hoverD) { hoverD = null; drawHi(); }
@@ -1621,8 +1682,8 @@
     build(true);
     return {
       destroy() { alive = false; cancelAnimationFrame(glintRaf); cancelAnimationFrame(paintRaf); ro.disconnect(); offInsp(); tools.destroy(); host.innerHTML = ''; host.classList.remove('dv-stars'); },
-      update(st) { ST = st; ALL = prep(ST); build(false); },
-      remodel() { ALL = prep(ST); if (Lay) build(false); },
+      update(st) { ST = st; ALL = prepAll(ST); build(false); },
+      remodel() { ALL = prepAll(ST); if (Lay) build(false); },
       retheme() { tools.refresh(); renderKey(); if (!Lay) return; buildDots(); renderLabels(); drawHi(); schedulePaint(); inspect(); },
       fit() { fit(true); },
     };
@@ -1651,7 +1712,7 @@
       else svg.call(zoom.scaleBy, z.dataset.z === 'in' ? 1.8 : 1 / 1.8, [BW / 2, BH / 2]);
     });
     function remodel() {
-      ALL = prep(ST).filter((r) => r.t).sort((a, b) => a.t - b.t);
+      ALL = prepAll(ST).filter((r) => r.t).sort((a, b) => a.t - b.t);
       byDay = d3.group(ALL, (r) => r.day);
       maxN = d3.max(byDay.values(), (v) => v.length) || 1;
       peakKey = ([...byDay].sort((a, b) => b[1].length - a[1].length)[0] || [''])[0];
@@ -1778,7 +1839,8 @@
         g.select('rect.bg').attr('x', x).attr('y', -ch / 2).attr('width', cw).attr('height', ch).attr('rx', 10).attr('fill', tk.s2).attr('stroke', r.bad ? stat('critical') : tk.hair2).attr('stroke-width', r.bad ? 1.2 : 1);
         g.select('rect.bar').attr('x', x + 6).attr('y', -ch / 2 + 8).attr('width', 3).attr('height', ch - 16).attr('rx', 1.5).attr('fill', colorOf(r.cls));
         g.select('text.t').attr('x', x + 16).attr('y', -2.5).attr('fill', tk.ink1).text(fitText(titleOf(r, opts), cw - 26, 11.5, 600));
-        const meta = `${dHM(r.t)} · ${clsName(r.cls, r.np)} · ${fmtDur(r.sec)}`;
+        const meta = `${dHM(r.t)} · ${clsName(r.cls, r.np)} · ${durOf(r)}`;
+        g.classed('ho-run', r.hs === 'running').classed('ho-none', r.hs === 'unanswered');
         const mt = g.select('text.m').attr('x', x + 16).attr('y', 12).attr('fill', tk.ink3); mt.selectAll('tspan').remove();
         mt.append('tspan').text(fitText(meta, cw - 26 - (r.bad ? textW(' · ⚠ ' + t('dv.err'), 10.5, 600) : 0), 10.5, 500));
         if (r.bad) mt.append('tspan').attr('fill', stat('critical')).attr('font-weight', 650).text(` · ⚠ ${t('dv.err')}`);
@@ -1794,7 +1856,7 @@
       mg.call(graphButton, (o) => `${o.day} · ${t('dv.time.more', { n: num(o.n) })}`, moreDay).on('click', moreDay);
     }
     function recTip(r) {
-      return tipHTML({ title: clip(titleOf(r, opts), 46), value: `<b>${esc(fmtDur(r.sec))}</b>${esc(dMD(r.t) + ' ' + dHM(r.t))}`, rows: [[colorOf(r.cls), clsName(r.cls, r.np), esc(r.k === 'debate' ? t('dv.kind.debate') : t('dv.kind.ask'))]], sub: r.topic ? r.topic.name : r.proj ? r.proj.title : '', warn: r.bad ? t('dv.err') : '' });
+      return tipHTML({ title: clip(titleOf(r, opts), 46), value: `<b>${esc(durOf(r))}</b>${esc(dMD(r.t) + ' ' + dHM(r.t))}`, rows: [[colorOf(r.cls), clsName(r.cls, r.np), esc(kindOf(r))]], sub: r.topic ? r.topic.name : r.proj ? r.proj.title : '', warn: r.bad ? t('dv.err') : '' });
     }
     function dayTip(day, list) {
       const d = calendarDay(day), by = d3.rollups(list, (v) => v.length, (r) => r.cls), order = [...memberOrder(list.map((r) => r.cls)), 'debate', 'other'];
@@ -1844,10 +1906,11 @@
       selectedDay = ''; dayOpener = null;
       const by = d3.rollups(ALL, (v) => v.length, (r) => r.cls), order = [...memberOrder(ALL.map((r) => r.cls)), 'debate', 'other'];
       by.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
-      const nd = byDay.size, pk = peakKey ? calendarDay(peakKey) : null;
+      const real = ALL.filter((r) => !r.ho), dayN = d3.rollup(real, (v) => v.length, (r) => r.day), nd = dayN.size, peakN = d3.max(dayN.values()) || 0, peakD = [...dayN].find((x) => x[1] === peakN);
+      const pk = peakD ? calendarDay(peakD[0]) : null;
       const errN = ALL.filter((r) => r.bad).length;
       opts.inspect(inspBlock(t('dv.legend.who'), legendHTML([...by.map(([c, n]) => [cssColor(c), c === 'debate' ? t('dv.debate') : clsName(c), num(n)]), ...(errN ? [[tok().ink4, t('dv.err'), num(errN), 'err']] : [])], 'dot'))
-        + inspBlock(t('dv.time.pace'), bigHTML([[num(nd), t('dv.time.daysOn')], [num(ALL.length / Math.max(1, nd), { maximumFractionDigits: 1 }), t('dv.time.perDay')], [num(maxN), pk ? t('dv.time.peakDay', { d: dMD(pk) }) : '']])));
+        + inspBlock(t('dv.time.pace'), bigHTML([[num(nd), t('dv.time.daysOn')], [num(real.length / Math.max(1, nd), { maximumFractionDigits: 1 }), t('dv.time.perDay')], [num(peakN), pk ? t('dv.time.peakDay', { d: dMD(pk) }) : '']])));
     }
     const offInsp = inspClicks((e) => { if (e.target.closest('[data-dv-back]')) inspectDefault(); });
     let firstRO = true;
@@ -1889,7 +1952,10 @@
     for (const ev of ['pointerdown', 'wheel', 'touchstart']) box.addEventListener(ev, () => { follow = false; }, { passive: true });
     const av = (e) => Mem().avatar(e, 'normal');
     /** 可选的场次：进行中的在前；最近的记录里去掉正在进行的那几场（同一场不出现两枚芯片） */
-    function choices() { const live = (opts.live && opts.live()) || [], ids = new Set(live.map((x) => x.id)); return { live, recent: ALL.filter((r) => r.real.length && !ids.has(r.i)).slice(0, 14) }; }
+    function choices() {
+      // 流水暂时读不到时「谁答完了」不能倒退：同一阶段里答完的人一直算答完
+      const prev = cur && cur.live, live = ((opts.live && opts.live()) || []).map((x) => prev && prev.id === x.id && prev.step === x.step && prev.seatDone?.length && x.seatDone?.length
+        ? { ...x, seatDone: x.seatDone.map((d, i) => d || !!prev.seatDone[i]) } : x), ids = new Set(live.map((x) => x.id)); return { live, recent: ALL.filter((r) => r.real.length && !ids.has(r.i)).slice(0, 14) }; }
     /** 芯片上的身份记号：选中的芯片是强调色底，辩论的空心圈不写颜色、跟着字色（--on-accent）走，否则和底色几乎一样；成员的实心点保持身份色 */
     function chipDot(cls, on) { return isDebate(cls) ? `<i class="db"${on ? '' : ` style="color:${cssColor('debate')}"`}></i>` : `<i style="background:${cssColor(cls)}"></i>`; }
     /** 芯片行：截到 20 个字宽，完整标题和时间写在 title / aria-label；截短后一样的几枚在尾部加一小段 --ink3 的区分：
@@ -1901,7 +1967,7 @@
       if (cur?.live && !live.some(x => x.id === cur.id) && !recent.some(r => r.i === cur.id))
         items.push({ id:cur.id, label:cur.live.title, cls:liveCls(cur.live), on:true });
       if (cur && cur.rec && !recent.includes(cur.rec)) items.push({ id: cur.rec.i, label: titleOf(cur.rec, opts), cls: cur.rec.cls, np: cur.rec.np, on: true, at: cur.rec.t });
-      for (const x of live) items.push({ id: 'live:' + x.id, label: x.title, cls: liveCls(x), on: !!cur && cur.id === x.id, at: x.started ? new Date(x.started) : null, live: true, queued:x.state === 'queued', np:x.engines?.length });
+      for (const x of live) items.push({ id: 'live:' + x.id, label: x.title, cls: liveCls(x), on: !!cur && cur.id === x.id, at: x.started ? new Date(x.started) : null, live: true, queued:x.state === 'queued', returned:!!x.returned, np:x.engines?.length });
       for (const r of recent) items.push({ id: r.i, label: titleOf(r, opts), cls: r.cls, np: r.np, on: !!cur && cur.id === r.i, at: r.t });
       for (const it of items) it.short = clip(it.label, 20);
       for (const g of d3.group(items, (it) => it.short).values()) {
@@ -1914,7 +1980,7 @@
         for (const it of g) it.tm = tag(it);
       }
       const chip = (it) => { const full = it.label + (it.at ? ` · ${dMD(it.at)} ${dHM(it.at)}` : '');
-        return `<button type="button" class="rh-chip${it.on ? ' on' : ''}" data-id="${esc(it.id)}" aria-pressed="${it.on}" title="${esc(full)}" aria-label="${esc(full)}">${chipDot(it.cls, it.on)}${it.live ? `<b class="rh-live">${esc(t(it.queued ? 'dv.rh.queued' : 'dv.rh.live'))}</b>` : ''}${esc(it.short)}${it.tm ? `<span class="tm">${esc(it.tm)}</span>` : ''}</button>`; };
+        return `<button type="button" class="rh-chip${it.on ? ' on' : ''}" data-id="${esc(it.id)}" aria-pressed="${it.on}" title="${esc(full)}" aria-label="${esc(full)}">${chipDot(it.cls, it.on)}${it.live ? `<b class="rh-live">${esc(t(it.queued ? 'dv.rh.queued' : it.returned ? 'dv.rh.back' : 'dv.rh.live'))}</b>` : ''}${esc(it.short)}${it.tm ? `<span class="tm">${esc(it.tm)}</span>` : ''}</button>`; };
       const keep = bar.querySelector('.rh-chips'), sl = keep ? keep.scrollLeft : 0;
       const playingFocus = document.activeElement === bar.querySelector('.rh-play');
       paintControls(bar, `<div class="rh-chips dv4-hfade" role="group" aria-label="${esc(t('dv.rh.pick'))}">${items.map(chip).join('')}</div><button type="button" class="ibtn lbl rh-play">${ICON.play}${esc(t('dv.rh.replay'))}</button>`);
@@ -1957,16 +2023,34 @@
         const rounds = atSummary && rec?.al?.length ? rec.al.length - 1 : x.rounds ?? 1;
         const cols = debate ? [t('dv.rh.c.indep'), ...d3.range(1, rounds + 1).map((i) => t('dv.rh.c.cross', { n: i })), ...(mod ? [t('dv.rh.c.sum')] : [])] : [t('dv.rh.c.ask'), t('dv.rh.c.answer'), t('dv.rh.c.back')];
         const phase = livePhase(x), summarizing = atSummary && phase !== 'verify';
+        if (x.handoff) { cols[0] = t('dv.rh.h.give'); cols[1] = t('dv.rh.h.work'); cols[2] = t('dv.rh.back'); lanes[0].role = t('dv.rh.h.from'); lanes[1].role = t('dv.rh.h.guest'); }
         if (atSummary && phase === 'verify') cols.push(t('dv.rh.c.verify'));
-        const curCol = atSummary ? cols.length - 1 : Math.min(cols.length - 1, x.step || 0), notes = [];
-        if (x.state === 'queued') {
+        const curCol = atSummary ? cols.length - 1 : Math.min(cols.length - 1, x.step || 0), notes = [], todo = [];
+        // 只有真在运行才有「进行中」：排队、已结束（实况已消失、统计还没到）都是静态的；已结束但读得到出错 / 中断原因的，落成对应的节点
+        const queued = x.state === 'queued', ended = !!x.ended, going = !queued && !ended && !x.returned, gone = ended && (opts.lookup && opts.lookup(x.id)) || null;
+        const since = (li) => x.seatSince?.[li] ?? x.stageSince ?? x.started;
+        if (queued) {
           cols[0] = t('dv.rh.queued');
-          if (!debate) notes.push({ li:0, c:0, len:rec?.ql });
+          if (!debate) { notes.push({ li:0, c:0, len:rec?.ql, done: true }); todo.push({ li:1, c:1 }, { li:0, c:2 }); }
+          else es.forEach((_, li) => todo.push({ li, c:0 }));
         } else if (debate) {
-          for (let c = 0; c <= Math.min(curCol, rounds); c++) es.forEach((_, li) => { const len = rec?.al?.[c]?.[li]; notes.push({ li, c, len, ds: rec?.ds?.[c]?.[li], live: c === curCol, unknown: len == null }); });
-          if (atSummary) notes.push({ li: lanes.length - 1, c: rounds + 1, len: rec?.ml, ms: rec?.ms, live: summarizing, unknown: rec?.ml == null, conclusion: true });
-        } else { notes.push({ li: 0, c: 0, len: rec?.ql }); if (curCol >= 1) notes.push({ li: 1, c: 1, len: rec?.al, live: curCol === 1, unknown: rec?.al == null }); }
-        return { title: x.title, lanes, cols, notes, playhead: curCol, live: true, debate, phase, vr: rec?.vr || [], queued: x.state === 'queued' };
+          for (let c = 0; c <= Math.min(curCol, rounds); c++) es.forEach((_, li) => {
+            const len = rec?.al?.[c]?.[li], answered = c < curCol || len != null || !!x.seatDone?.[li];
+            notes.push({ li, c, len, ds: rec?.ds?.[c]?.[li], live: c === curCol, unknown: len == null, done: answered, run: going && c === curCol && !answered, since: since(li) });
+          });
+          if (atSummary) notes.push({ li: lanes.length - 1, c: rounds + 1, len: rec?.ml, ms: rec?.ms, live: summarizing, unknown: rec?.ml == null, conclusion: true, done: !summarizing || rec?.ml != null, run: going && summarizing && rec?.ml == null, since: x.stageSince ?? x.started });
+          for (let c = curCol + 1; c <= rounds; c++) es.forEach((_, li) => todo.push({ li, c }));
+          if (mod && !atSummary) todo.push({ li: lanes.length - 1, c: rounds + 1 });
+        } else {
+          notes.push({ li: 0, c: 0, len: rec?.ql, done: true, give: !!x.handoff });
+          if (curCol >= 1) notes.push({ li: 1, c: 1, len: rec?.al, live: curCol === 1, unknown: rec?.al == null, done: rec?.al != null || !!x.returned, run: going && curCol === 1 && rec?.al == null, since: x.started });
+          if (x.returned) notes.push({ li: 0, c: 2, back: true, done: true }); else todo.push({ li: 0, c: 2 });
+        }
+        if (gone && (gone.sr || gone.state === 'error')) {   // 实况没了、统计还没到：先把中断 / 出错落在正在干活的那一格上
+          const at = notes.find(n => n.live && !n.done) || notes.find(n => n.live);
+          if (at) { notes.splice(notes.indexOf(at), 1, { li: at.li, c: at.c, fail: true, interrupted: !!gone.sr, exited: gone.sr === 'exited', why: String(gone.error || '').replace(/\s+/g, ' ').trim().slice(0, 240) }); todo.length = 0; }
+        }
+        return { title: x.title, lanes, cols, notes, todo, playhead: curCol, live: true, going, debate, phase, vr: rec?.vr || [], queued };
       }
       const r = cur.rec, debate = r.k === 'debate';
       if (debate) {
@@ -2066,7 +2150,7 @@
         if (back) connect(a, back);
       }
       if (verify) {
-        const check = { li: concl.li, c: concl.c + 1, verify: true, live: m.live };
+        const check = { li: concl.li, c: concl.c + 1, verify: true, live: m.live, ...('going' in m ? { run: m.going, done: !m.going } : {}) };
         m.notes.push(check);
         const error = paths.find(p => p.from === concl && p.to.fail);
         if (error) error.from = check;
@@ -2085,7 +2169,10 @@
       for (const n of m.notes) {
         n.label = n.fail ? t(n.exited ? 'dv.rh.exit' : n.interrupted ? 'dv.rh.interrupted' : 'dv.err')
           : n.verify ? (m.vr?.length ? tn('dv.rh.sources', m.vr.length) : t('dv.rh.live'))
-          : n.back ? t('dv.rh.back') : n.len != null ? tn(n.conclusion ? 'dv.rh.conclLen' : 'dv.rh.len', n.len) : n.live ? t('dv.rh.live')
+          : n.back ? t('dv.rh.back') : n.len != null ? tn(n.conclusion ? 'dv.rh.conclLen' : 'dv.rh.len', n.len)
+          : n.give ? t('dv.rh.h.give')
+          : 'done' in n && n.done && !n.conclusion ? t('dv.rh.done')
+          : n.live ? ('run' in n && !n.run ? (n.done ? t('dv.rh.done') : '—') : t('dv.rh.live'))
           : n.conclusion ? t('dv.rh.concl') : n.c === 0 && !m.debate ? t('dv.rh.c.ask') : '—';
         n.sub = n.ds != null ? t('dv.rh.stance.' + n.ds) : '';
         n.w = Math.ceil(Math.max(54, textW(n.label, 13, n.conclusion ? 700 : 600), n.sub ? textW(n.sub, 12, 500) + 20 : 0));
@@ -2111,13 +2198,22 @@
       laneBg.append('rect').attr('width', L).attr('height', SH).attr('fill', surface);
       laneBg.append('rect').attr('x', L).attr('width', 12).attr('height', SH).attr('fill', 'url(#rhLaneFade)');
       label(laneG, 'rh-col', pad, top / 2, t('dv.rh.member'), 'start');
+      // 实况（含排队、刚结束）：已完成的是实线，正在跑的是流动的虚线加往前长的圆点，没开始的是淡的占位。历史记录不走这条路
+      const lv = m.going !== undefined, runs = [];
       m.lanes.forEach((l, i) => {
         const y = ly(i), lg = laneG.append('g').attr('transform', `translate(${pad},${y})`);
         const last = d3.max(m.notes.filter(n => n.li === i), n => n.c);
         const end = m.live || last == null ? m.cols.length - 1 : last;
-        const track = (a, b, pending) => g.append('line').attr('x1', a).attr('x2', b).attr('y1', y).attr('y2', y)
-          .attr('stroke', inkA(l.mod ? .32 : .14)).attr('stroke-dasharray', pending ? '4 4' : null);
-        if (l.mod && concl) {
+        const track = (a, b, pending, alpha) => g.append('line').attr('x1', a).attr('x2', b).attr('y1', y).attr('y2', y)
+          .attr('stroke', inkA(alpha ?? (l.mod ? .32 : .14))).attr('stroke-dasharray', pending ? '4 4' : null);
+        if (lv) {
+          const done = d3.max(m.notes.filter(n => n.li === i && !n.run && !n.fail), n => n.c), run = m.notes.find(n => n.li === i && n.run);
+          const xd = done == null ? L : cx(done), xr = run ? cx(run.c) : xd, x0 = run ? (done != null ? xd : run.c > 0 ? cx(run.c - 1) : L) : xd;
+          const stop = m.notes.find(n => n.li === i && n.fail), xe = stop ? cx(stop.c) : cx(m.cols.length - 1);
+          if (xe > xd) track(xd, xe, true, .17);
+          if (xd > L) track(L, xd, false, .42);
+          if (run) runs.push({ li: i, y, x0, x1: xr, e: l.e, since: run.since });
+        } else if (l.mod && concl) {
           const start = cx(concl.c) - colW / 2;
           track(L, start, true); track(start, cx(end), false);
         } else track(L, cx(end), l.mod || last == null);
@@ -2133,6 +2229,22 @@
         label(lg, 'rh-role', size + (l.mod ? 28 : 10), 10, l.role, 'start');
       });
 
+      const runLayer = g.append('g').attr('class', 'rh-runs');
+      for (const rn of runs) {
+        const gg = runLayer.append('g').attr('class', 'rh-run').style('--member', colorOf(rn.e)), line = (cls, a, b) => gg.append('line').attr('class', cls).attr('x1', a).attr('x2', b).attr('y1', rn.y).attr('y2', rn.y);
+        line('rh-run-base', rn.x0, rn.x1); rn.trail = line('rh-run-trail', rn.x0, rn.x0); rn.flow = line('rh-run-flow', rn.x0, rn.x0);
+        rn.head = gg.append('g').attr('class', 'rh-run-head').attr('transform', `translate(${rn.x0},${rn.y})`);
+        rn.head.append('circle').attr('class', 'rh-run-pulse').attr('r', 8); rn.head.append('circle').attr('class', 'rh-run-core').attr('r', 4.6);
+      }
+      M.runs = runs; growTick();
+      if (lv) {
+        columns.forEach((c, i) => {
+          const state = i < m.playhead ? 'done' : i === m.playhead ? (m.going ? 'run' : 'stop') : 'todo';
+          c.classList.add('rh-col-' + state);
+          if (state === 'run') g.append('circle').attr('class', 'rh-col-dot').attr('cx', cx(i) - textW(m.cols[i], 12, 600) / 2 - 9).attr('cy', top / 2).attr('r', 3.2).style('--member', tk.ink1);
+        });
+        for (const n of m.todo || []) g.append('circle').attr('class', 'rh-todo').attr('cx', cx(n.c)).attr('cy', ly(n.li)).attr('r', 4).style('--member', colorOf(seat(n).e));
+      }
       const links = g.append('g'), nodes = g.append('g');
       // 两端按对面席位的顺序分配端口。整束线只在接收列前的同一段空白里转弯。
       for (const group of d3.group(paths, p => p.to.c).values()) {
@@ -2161,7 +2273,7 @@
             .attr('data-from', key(from)).attr('data-to', key(to)).attr('data-chars', chars ?? null)
             .attr('role', 'img').attr('aria-label', aria).attr('d', path).style('--member', col)
             .attr('stroke-width', width)
-            .attr('stroke-dasharray', to.fail || (chars == null && !to.verify) ? '4 4' : null);
+            .attr('stroke-dasharray', to.fail || (chars == null && !to.verify && !('done' in from && from.done)) ? '4 4' : null);
           line.append('title').text(aria); p.el = line.node(); p.layer = layer.node(); p.column = columns[to.c];
         });
       }
@@ -2170,14 +2282,16 @@
         const sub = n.ds != null ? t('dv.ds.' + n.ds) : n.sub;
         const aria = n.fail ? t('dv.rh.failAria', { who: name(l), col: m.cols[n.c], why: n.why || n.label })
           : [endpoint(n), n.label, sub, n.live && n.len != null ? t('dv.rh.tipLive') : ''].filter(Boolean).join(' · ');
-        const gg = nodes.append('g').attr('class', 'rh-note' + (n.fail ? ' rh-fail' : n.conclusion ? ' rh-conclusion' : ''))
+        const gg = nodes.append('g').attr('class', 'rh-note' + (n.fail ? ' rh-fail' : n.conclusion ? ' rh-conclusion' : '') + (n.run ? ' rh-run' : n.done && !n.fail ? ' rh-done' : ''))
           .attr('transform', `translate(${x},${y})`).attr('data-key', key(n))
           .style('--member', colorOf(l.e));
         n.el = gg.node();
         gg.append('rect').attr('class', 'rh-hit').attr('x', -n.w / 2 - 6).attr('width', n.w + 12).attr('y', -32).attr('height', 64).attr('rx', 8);
         gg.append('circle').attr('class', 'rh-halo').attr('r', 11).attr('fill', 'none');
-        gg.append('circle').attr('class', 'rh-node').attr('r', n.conclusion ? 8 : n.fail || n.verify || n.back ? 7 : 5)
-          .attr('stroke-dasharray', n.unknown && !n.conclusion ? '3 2' : null);
+        if (n.run) { gg.append('circle').attr('class', 'rh-ping').attr('r', 8); }
+        gg.append('circle').attr('class', 'rh-node').attr('r', n.run ? 6.5 : n.conclusion ? 8 : n.fail || n.verify || n.back ? 7 : 5)
+          .attr('stroke-dasharray', n.run ? null : n.unknown && !n.conclusion && !n.done ? '3 2' : null);
+        if (n.run) gg.append('circle').attr('class', 'rh-core').attr('r', 2.4);
         if (n.fail || n.back || n.verify) gg.append('path').attr('d', n.fail ? 'M-2.5 -2.5L2.5 2.5M-2.5 2.5L2.5 -2.5' : n.live ? 'M0 -4V0L3 1' : n.verify ? 'M-2.5 -3.5H1L3 -1.5V3.5H-2.5ZM-1 0H1M-1 2H1' : 'M-3 0L-1 2L3 -2')
           .attr('stroke', n.fail ? stat('critical') : tk.ink1).attr('stroke-width', 1.5).attr('stroke-linecap', 'round').attr('fill', 'none');
         label(gg, 'rh-lab', 0, n.conclusion ? 23 : -20, n.label);
@@ -2204,7 +2318,7 @@
           .on('pointermove', ev => tip.move(ev)).on('pointerleave', () => tip.hide());
       }
 
-      const liveNote = m.live && !m.queued && (m.notes.find(n => n.live && n.unknown) || m.notes.find(n => n.live));
+      const liveNote = m.live && !m.queued && m.going !== false && (m.notes.find(n => n.run) || m.notes.find(n => n.live && n.unknown) || m.notes.find(n => n.live));
       const current = liveNote ? paths.find(p => p.to === liveNote) || { to: liveNote, column: columns[m.playhead] } : null;
       // 打开实况直接定位到当前阶段。只有跨入下一阶段才播新到的线路，手动回放才从头走。
       const advanced = same && m.live && m.playhead > lastPhase;
@@ -2331,6 +2445,16 @@
       queueTrickle();
     }
     function inspectNone() { opts.inspect(inspBlock(t('dv.rh.thisOne'), `<p class="insp-note">${esc(t('dv.rh.none'))}</p>`)); }
+    /** 进行中的段往前长：越久越慢、永远到不了头（不知道还要多久），前端的圆点跟着走 */
+    function growTick() {
+      const runs = M && M.runs;
+      if (!runs || !runs.length) return;
+      const now = Date.now();
+      for (const rn of runs) {
+        const age = rn.since ? Math.max(0, now - rn.since) : 0, xh = rn.x0 + (rn.x1 - rn.x0) * (.06 + .84 * (1 - Math.exp(-age / 60000)));
+        rn.trail.attr('x2', xh); rn.flow.attr('x2', xh); rn.head.attr('transform', `translate(${xh},${rn.y})`);
+      }
+    }
     function inspect(m) {
       const r = m.rec;
       const evRow = (name, ev) => (d3.sum(ev) ? `<div class="jr-evrow"><span>${esc(name)}</span>${evBarHTML(ev)}</div>` : '');
@@ -2353,12 +2477,15 @@
       if (!x && cur.live) {
         const r = ALL.find(y => y.i === cur.id);
         if (r && (r.sr || !['running','queued'].includes(r.s))) pick(cur.id, false);
-      } else if (x && (!cur.live || x.state !== cur.live.state || x.step !== cur.live.step || x.mod !== cur.live.mod || livePhase(x) !== M.phase)) {
+        else if (!cur.live.ended) { cur.live = { ...cur.live, ended: true }; draw(false); }   // 实况没了、统计还没到：先停下，不能接着转
+      } else if (x && (!cur.live || cur.live.ended || x.state !== cur.live.state || x.step !== cur.live.step || x.mod !== cur.live.mod || livePhase(x) !== M.phase
+        || (x.seatDone || []).join() !== (cur.live.seatDone || []).join())) {
         pick(x.id, false);
-      }
+      } else growTick();
     }
     let timer = 0;
     function syncRhythm(event) {
+      host.classList[document.hidden ? 'add' : 'remove']('rh-paused');
       if (document.hidden) {
         if (raf) {
           cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
@@ -2372,7 +2499,7 @@
           PL.t0 += gap; layoutAfter += gap; PL.paused = null;
           if (layoutTimer || PL.relayout) scheduleLayout();
         }
-        timer = setInterval(refreshRhythm, 3000);
+        timer = setInterval(refreshRhythm, 1000);
         if (event) refreshRhythm();
         queueTrickle();
       }
@@ -2413,7 +2540,7 @@
     for (const k of keys) { const d = calendarDay(k); run = prev && (d - prev) / 864e5 < 1.5 ? run + 1 : 1; best = Math.max(best, run); prev = d; }
     let cur = 0; { let d = new Date(); if (!days.has(dayKey(d))) d = new Date(Date.now() - 864e5); while (days.has(dayKey(d))) { cur++; d = new Date(d.getTime() - 864e5); } }
     const kind = (stats.counts && stats.counts.kind) || { ask: recs.filter((r) => r.k !== 'debate').length, debate: recs.filter((r) => r.k === 'debate').length };
-    const who = new Set(recs.flatMap((r) => r.real.concat(r.m ? [(Mem().get(r.m) || {}).id].filter(Boolean) : []))).size;
+    const who = new Set(recs.flatMap((r) => r.real.concat(r.m ? [(Mem().get(r.m) || {}).id].filter(Boolean) : [])).concat(prepH(stats).length ? ['muse'] : [])).size;
     const big = [
       [recs.length, 0, t('dv.ov.councils'), [tn('dv.ov.nAsk', kind.ask || 0), tn('dv.ov.nDebate', kind.debate || 0)].join(' · ')],
       [(stats.topics || []).length, 0, t('dv.ov.topics'), tn('dv.ov.topicsSub', (stats.projects || []).length)],
@@ -2435,15 +2562,16 @@
   function overviewMount(root, stats) {
     subscribe(); ensureDict();
     const ov = (root && root.querySelector('[data-dv-ov]')) || root; if (!ov) return;
-    const recs = prep(stats);
-    const draw = (anim) => { drawIso(ov, recs, anim); drawClock(ov, recs, anim); };
+    const recs = prep(stats), all = prepAll(stats);   // 「按成员」的日历里加上 Muse 的交接；会话数、钟面不算它
+    const isoRecs = () => (ISO_MODE === 'who' ? all : recs);
+    const draw = (anim) => { drawIso(ov, isoRecs(), anim); drawClock(ov, recs, anim); };
     draw(true); countUp(ov);
     const seg = ov.querySelector('.ov4-cal .seg');
     if (seg) seg.addEventListener('click', (e) => {
       const b = e.target.closest('[data-isomode]'); if (!b || b.dataset.isomode === ISO_MODE) return;
       ISO_MODE = b.dataset.isomode; try { localStorage.setItem('council.dv.isoMode', ISO_MODE); } catch (err) {}
       seg.querySelectorAll('[data-isomode]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      drawIso(ov, recs, true);
+      drawIso(ov, isoRecs(), true);
     });
     // 主题、配色变了就在原地重画；页面换掉以后自己退场
     for (const f of [...OVERVIEWS]) if (f.root === ov || !f.root.isConnected) { OVERVIEWS.delete(f); if (f.ro) f.ro.disconnect(); }

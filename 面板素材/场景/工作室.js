@@ -2216,6 +2216,20 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
     plan.antigravity = { spot: 'seat', act: card.st === 'starting' ? 'wait' : 'error', look: 'desk', tag: card.say };
     says.antigravity = { text: card.say, prio: 3 };
   } else if (agOff) plan.antigravity = { spot: 'away', act: 'away', look: 'none', icon: '', tag: tr('studio.act.away') };
+  // 访客（Muse）：干活时坐在桌前忙，交出它的成员先做交接、再等它回复；带回时它站起来递回结论，交出方收下
+  for (const g of st.guests || []) {
+    const id = Mem.canon(g.id), from = g.from ? Mem.canon(g.from) : null, back = g.state === 'returned', fresh = !back && now - g.since < 6, name = Mem.name(id);
+    if (!has(id)) continue;
+    const tag = back ? tr('studio.act.guestBack') : tr('studio.act.guestWork');
+    Object.assign(plan[id], back ? { spot: 'seat', act: 'present', look: 'audience', stand: true, tag } : { spot: 'seat', act: 'ponder', look: 'desk', tag });
+    says[id] = { text: tag, prio: 5 };
+    if (from && from !== id && has(from) && !taken.has(from) && !(from === 'antigravity' && (ag.offline || startup))) {
+      const mine = back ? tr('studio.act.gotBack', { name }) : fresh ? tr('studio.act.handoffTo', { name }) : tr('studio.act.waitFor', { name });
+      Object.assign(plan[from], back ? { act: 'listen', look: id, tag: mine } : fresh ? { act: 'argue', eventKind: 'assign', look: id, tag: mine } : { act: 'wait', look: id, tag: mine });
+      says[from] = { text: mine, prio: 5 }; taken.add(from);
+      if (!links.some((l) => l.from === from && l.to === id || l.from === id && l.to === from)) links.push(back ? { from: id, to: from, kind: 'answer', both: false } : { from, to: id, kind: 'assign', both: false });
+    }
+  }
   for (const e of ids) if (owner[e] != null) plan[e].jobId = owner[e];
   if (shelfSlots.size > 1) for (const e of searchers) plan[e].climb = false;
   return { plan, owner, waiting, ag, board, lamps, focus: focusId, folder, lead, hostLight, tabs, recentKind, jobs, roundBeat, speaker: speaker || roundBeat?.speaker, reserved, verifyCrew, says, links,
@@ -2657,9 +2671,17 @@ export function mount(host, getState, opts = {}) {
     if (typeof c.radius !== 'number') { const s = 0.72; c.root.scale.setScalar(s); c.radius = 0.36; c.height = (c.topY || 1) * s; c._legacy = true; }
     if (typeof c.height !== 'number') c.height = c.topY || 1;
   }
+  // 访客（Muse）用羊驼；Llama 也在场时，访客换成现有备用物种里没人用的第一只（顺序同 成员.js 的 ALL_SPECIES），不出现两只一样的
+  const SPARE = ['whale', 'bear', 'owl', 'fox', 'penguin', 'cat'];
+  function speciesFor(id) {
+    const sp = Mem.species(id), m = Mem.get(id);
+    if (!m || !m.guest) return sp;
+    const used = new Set(Object.keys(C).filter((o) => o !== id).map((o) => Mem.species(o)));
+    return used.has(sp) ? SPARE.find((s) => !used.has(s)) || sp : sp;
+  }
   function addCritter(id) {
     let c;
-    try { c = createCritter(id, { color: Pal.agent(id), species: Mem.species(id) }); } catch (e) { c = createCritter('claude'); }
+    try { c = createCritter(id, { color: Pal.agent(id), species: speciesFor(id) }); } catch (e) { c = createCritter('claude'); }
     normalizeCritter(c);
     c.root.traverse((o) => { if (o.isMesh) o.castShadow = false; });
     scene.add(c.root);

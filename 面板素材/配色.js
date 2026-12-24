@@ -64,6 +64,9 @@
     { id: 'llama', light: '#a8602e', dark: '#c4784a' },
     { id: 'opencode', light: '#178581', dark: '#3e9c98' },
   ];
+  // 访客（成员.js 的 GUESTS，目前只有 Muse）：不占槽位，颜色固定、亮 / 暗各一套。梅紫色和前三位（橙、蓝、青绿）拉开：
+  // 四种配色方案、四种色觉模拟下与它们的最小 CIEDE2000 色差 ≥ 9.7；亮色在 #F4F3F0 / #E9EAF0 上对比度 ≥ 6，暗色在 #0B0B0D / #141922 上 ≥ 7.4。
+  const GUESTS = { muse: { light: '#8f3470', dark: '#d98fd3' } };
   const TOTAL = SLOTS + EXTRA.length;
   // 状态色：固定（好 / 警告 / 严重 / 出错），永远配图标或文字
   const STATUS = { good: '#22a06b', warning: '#d99a1e', serious: '#e0763c', critical: '#d8432f' };
@@ -95,6 +98,7 @@
     agent(id) {
       if (override[id] && /^#[0-9a-f]{6}$/i.test(override[id])) return isDark() ? mix(override[id], '#ffffff', 0.08) : override[id];
       const m = window.Members && window.Members.get(id);
+      if (m && GUESTS[m.id]) return GUESTS[m.id][modeKey()];
       return api.slot(m ? m.slot : -1);
     },
     agentSoft(id, a = 0.14) { return rgba(api.agent(id), a); },

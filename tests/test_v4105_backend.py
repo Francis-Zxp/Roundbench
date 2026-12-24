@@ -235,7 +235,7 @@ class StartupTests(StartupEnv, unittest.TestCase):
         self.assertEqual(C.load_cfg()['antigravity']['exe'], str(self.component))
         with self.assertRaisesRegex(C.CouncilError, '没有打开'):
             C.call_antigravity('q', 'pro')
-        self.assertEqual(C.handoff_targets_info()['targets'][-1]['why'], 'closed')
+        self.assertEqual(next(t for t in C.handoff_targets_info()['targets'] if t['id'] == 'antigravity')['why'], 'closed')
         self.popen.assert_not_called()
 
     def test_background_probes_and_handoff_availability_never_start(self):
@@ -245,7 +245,7 @@ class StartupTests(StartupEnv, unittest.TestCase):
         panel_info(True)
         C.write_panel()
         C.model_options()
-        info = C.handoff_targets_info()['targets'][-1]
+        info = next(t for t in C.handoff_targets_info()['targets'] if t['id'] == 'antigravity')
         self.assertTrue(info['ok'] and info['needs_start'])
         self.assertEqual(info['startup_timeout_seconds'], 90)
         self.popen.assert_not_called()

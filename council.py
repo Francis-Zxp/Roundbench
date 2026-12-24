@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -46,7 +47,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = '4.10.8'   # 版本历史见 更新日志.md
+VERSION = '4.11.1'   # 版本历史见 更新日志.md
 HOME = os.path.dirname(os.path.realpath(__file__))
 REC_DIR = os.path.join(HOME, '会商记录')
 TOPIC_DIR = os.path.join(HOME, '话题')
@@ -102,7 +103,7 @@ VERBOSE = False
 
 DEFAULTS = {
     'codex': {'model': 'auto', 'effort': 'auto', 'strong_model': 'auto', 'strong_effort': 'max'},
-    'claude': {'backend': 'sub', 'model': 'auto', 'effort': 'auto', 'strong_model': 'claude-opus-5-5',
+    'claude': {'backend': 'sub', 'model': 'auto', 'effort': 'auto', 'strong_model': 'claude-opus-5-6',
                'strong_effort': 'max', 'config_dir': ''},
     'antigravity': {'model': 'auto', 'effort': 'auto', 'strong_model': 'gemini-4-hydrogen', 'strong_effort': 'high',
                     'idle_timeout_seconds': 900, 'auto_start': True, 'startup_timeout_seconds': 90,
@@ -380,10 +381,39 @@ def write_atomic(path, text):
                 time.sleep(0.1)
         return False
     finally:
+        for _ in range(5):   # Windows：杀毒或索引程序可能刚好占着文件，短暂重试，不然临时文件会残留
+            try:
+                os.unlink(tmp)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                time.sleep(0.05)
+
+
+_TMP_NAME = re.compile(r'tmp[a-z0-9_]{8}\.tmp')   # tempfile.mkstemp 的命名；只清这种
+
+
+def sweep_atomic_temps(max_age=3600):
+    """清掉 write_atomic 被打断后留下的临时文件：HOME 根目录、话题、交接里超过 max_age 秒的 tmp????????.tmp。返回删了几个。"""
+    removed, now_t = 0, time.time()
+    for folder in (HOME, TOPIC_DIR, HANDOFF_DIR):
         try:
-            os.unlink(tmp)
+            names = os.listdir(folder)
         except OSError:
-            pass
+            continue
+        for name in names:
+            if not _TMP_NAME.fullmatch(name):
+                continue
+            path = os.path.join(folder, name)
+            try:
+                st = os.lstat(path)
+                if stat.S_ISREG(st.st_mode) and now_t - st.st_mtime > max_age:
+                    os.unlink(path)
+                    removed += 1
+            except OSError:
+                pass
+    return removed
 
 
 def wjson(path, obj):
@@ -3593,13 +3623,46 @@ def _save_topic_answer(jp, mp, name, info, turn):
     if 'turns' not in info:
         info.setdefault('legacy_bytes', os.path.getsize(mp) if os.path.isfile(mp) else 0)
     turns = info.setdefault('turns', [])
+    _repair_topic_md(mp, info)   # 先补上次缺的，再记这一条
     turn.update(at=now(), seq=len(turns) + len(info.get('notes') or []))
     turns.append(turn)
     info['updated'] = turn['at']
     save_topic(jp, info)
-    q, a = (_NOTE_HEAD.sub(r' \1', s) for s in (turn['question'], turn['answer']))
-    append(mp, f'\n## {turn["at"]} · {turn["from"]} → {turn["to"]}\n\n{q}\n\n### 回复\n\n{a}\n')
+    _append_topic_md(jp, mp, info, _turn_markdown(turn))
     write_thread_view(name)
+
+
+def _turn_markdown(turn):
+    q, a = (_NOTE_HEAD.sub(r' \1', s) for s in (turn['question'], turn['answer']))
+    return f'\n## {turn["at"]} · {turn["from"]} → {turn["to"]}\n\n{q}\n\n### 回复\n\n{a}\n'
+
+
+def _append_topic_md(jp, mp, info, text):
+    """JSON 已保存后追加 Markdown。追加失败不能让调用方重试（会重复记一条）：在 JSON 里记下缺口，下次写这个话题时补上。"""
+    try:
+        append(mp, text)
+    except OSError:
+        info['md_gap'] = True
+        save_topic(jp, info)
+
+
+def _repair_topic_md(mp, info):
+    """上次 Markdown 追加失败（md_gap）：把 JSON 里有、Markdown 里找不到的问答和带回补到末尾。只改 info，由调用方保存。"""
+    if not info.get('md_gap'):
+        return
+    try:
+        text = _return_text(_read(mp)) if os.path.isfile(mp) else ''
+    except (OSError, UnicodeError):
+        return
+    missing = [block for block in (*(_turn_markdown(t) for t in info.get('turns') or [] if isinstance(t, dict)),
+                                   *(_note_markdown(n) for n in info.get('notes') or [] if isinstance(n, dict) and n.get('text')))
+               if _return_text(block).strip() not in text]
+    try:
+        if missing:
+            append(mp, ''.join(missing))
+    except OSError:
+        return   # 还写不进去：保留标记，下次再补
+    info.pop('md_gap')
 
 
 def _archive_ag_answer(jp, mp, name, session, hub, lang):
@@ -4645,24 +4708,68 @@ def _runner_claim(d, pid=None):
             raise
 
 
+# 中间进程：启动执行进程后立刻退出，执行进程的父进程就不在了。宿主关窗时按进程树结束（taskkill /T），
+# DETACHED_PROCESS 仍是发起方的子进程会被一起杀；断开父子关系才不会连带。CREATE_BREAKAWAY_FROM_JOB 在这台机器上被拒绝，不能用。
+_DETACH_LAUNCHER = (
+    'import subprocess,sys\n'
+    'log,cwd,flags=sys.argv[1],sys.argv[2],int(sys.argv[3])\n'
+    'kw=dict(stdin=subprocess.DEVNULL,cwd=cwd,close_fds=True)\n'
+    "kw.update(creationflags=flags) if flags else kw.update(start_new_session=True)\n"
+    "with open(log,'ab') as f:\n"
+    '    p=subprocess.Popen(sys.argv[4:],stdout=f,stderr=f,**kw)\n'
+    "sys.stdout.write(str(p.pid)+'\\n')\n"
+    'sys.stdout.flush()\n')
+
+
+def start_detached(argv, cwd, log_path=os.devnull, flags=DETACHED):
+    """起一个不属于本进程后代的后台进程，输出写进 log_path，返回它的 pid。"""
+    with open(log_path, 'ab') as log:
+        mid = subprocess.Popen([sys.executable, '-S', '-c', _DETACH_LAUNCHER, log_path, cwd, str(flags), *argv],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, close_fds=True,
+                               creationflags=NO_WINDOW if IS_WIN else 0)
+    try:
+        line = mid.stdout.readline()
+        mid.wait(timeout=10)
+    except Exception:
+        mid.kill()
+        raise
+    finally:
+        mid.stdout.close()
+    try:
+        return int(line)
+    except (TypeError, ValueError):
+        raise OSError(ui_text('启动进程没有返回进程号', 'The launcher did not return a process ID', '실행기가 프로세스 ID를 반환하지 않았습니다')) from None
+
+
+def _wait_pid_exit(pid, timeout):
+    """等 pid 退出，最多 timeout 秒；返回它是否已退出。"""
+    end = time.monotonic() + timeout
+    while pid_alive(pid):
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def _kill_pid(pid):
+    try:
+        os.kill(pid, signal.SIGTERM)   # Windows 上等同 TerminateProcess
+    except OSError:
+        pass
+
+
 def spawn_runner(d):
-    kw = dict(stdin=subprocess.DEVNULL, cwd=HOME, close_fds=True)
-    if IS_WIN:
-        kw['creationflags'] = DETACHED
-    else:
-        kw['start_new_session'] = True
     with _runner_claim(d) as before:
         try:
-            with open(os.path.join(d, 'runner.log'), 'ab') as log:
-                proc = subprocess.Popen([sys.executable, '-X', 'utf8', os.path.abspath(__file__), 'run', d],
-                                        stdout=log, stderr=log, **kw)
-                try:
-                    set_status(d, publish=False, state='queued', pid=proc.pid, pid_birth=pid_birth(proc.pid), runner_claimed=False,
-                               new_attempt=before.get('stale_reason') == 'exited')
-                except (OSError, CouncilError):
-                    if proc.poll() is None:
-                        proc.terminate()
-                    raise
+            pid = start_detached([sys.executable, '-X', 'utf8', os.path.abspath(__file__), 'run', d], HOME,
+                                 os.path.join(d, 'runner.log'))
+            try:
+                set_status(d, publish=False, state='queued', pid=pid, pid_birth=pid_birth(pid), runner_claimed=False,
+                           new_attempt=before.get('stale_reason') == 'exited')
+            except (OSError, CouncilError):
+                if pid_alive(pid):
+                    _kill_pid(pid)
+                raise
         except (CouncilError, OSError) as e:
             msg = ui_text('后台任务启动失败', 'Runner launch failed', '작업 실행 실패') + f' · {e}'
             try:
@@ -4676,9 +4783,7 @@ def spawn_runner(d):
     if launch_error:
         refresh(d)
         raise launch_error
-    try:
-        proc.wait(timeout=.3)
-    except subprocess.TimeoutExpired:
+    if not _wait_pid_exit(pid, .3):
         return
     st = read_job_status(d)
     if st.get('runner_claimed') is False and st['state'] == 'error':
@@ -5768,12 +5873,13 @@ def add_topic_note(topic, text, source, files=None, engine=None, client=None, re
         if prior is None:
             if request_id:
                 entry.update(request_id=request_id, tagged=True)
+            _repair_topic_md(mp, info)
             info.update(notes=notes + [entry], updated=at)
             save_topic(jp, info)
         if request_id:
             _return_markdown(mp, prior or entry, repair=True)
         else:
-            append(mp, _note_markdown(entry))
+            _append_topic_md(jp, mp, info, _note_markdown(entry))
         sender = prior or entry
         topic_flow(topic, 'return', flow_member(sender.get('engine') or sender['from']), info.get('asker') or 'user',
                    request_id=request_id)
@@ -5945,10 +6051,13 @@ def notes_preamble(tinfo, engine):
 # 交出去：简报存成文件（话题绑定）→ 在 Codex 的新终端 / Antigravity 的新对话里打开；带回：mode=return 或面板里手动带回，记下是谁做的；
 # 接回来：council_topic 读话题时间线（提问、回答、带回，都带来源）。设计预览里只存文件、绝不启动任何程序。
 HANDOFF_DIR = os.path.join(HOME, '交接')
-HANDOFF_TARGETS = ('claude', 'codex', 'antigravity')
+HANDOFF_TARGETS = ('claude', 'codex', 'antigravity', 'muse')
 HANDOFF_BRIEF_MAX = 200000
 FILES_LABEL = '改过的文件：'
-_HO_NAMES = {'claude': 'Claude', 'codex': 'Codex', 'antigravity': 'Antigravity'}
+_HO_NAMES = {'claude': 'Claude', 'codex': 'Codex', 'antigravity': 'Antigravity', 'muse': 'Muse'}
+# Muse 只在交接和带回里出现：不是提问、辩论的席位，所以不在 MEMBERS 里（那份名单要和面板、小窗逐项对得上）。
+VISITORS = {'muse': 'Muse'}
+VISITOR_ALIASES = {'meta muse': 'muse', 'muse code': 'muse', 'muse-code': 'muse', 'meta-muse': 'muse'}
 
 
 def is_preview():
@@ -5960,8 +6069,8 @@ def member_of(name):
     """带回来源的名字 → 成员编号（Claude Code → claude、Gemini → antigravity）；认不出是 ''。"""
     n = re.sub(r'\s+', ' ', str(name or '')).strip().lower()
     ids = [m['id'] for m in MEMBERS if not m.get('preset')]
-    a = MEMBER_ALIASES.get(n) or ENGINE_ALIASES.get(n) or n
-    if a in ids:
+    a = MEMBER_ALIASES.get(n) or ENGINE_ALIASES.get(n) or VISITOR_ALIASES.get(n) or n
+    if a in ids or a in VISITORS:
         return a
     return next((i for i in ids if n.startswith(i)), '')
 
@@ -6130,12 +6239,22 @@ def handoff_targets_info():
                         'needs_start': closed, 'startup_timeout_seconds': ag_start_timeout(cfg) if auto else 0})
     except CouncilError:
         out.append({'id': 'antigravity', 'ok': False, 'why': 'missing'})
+    out.append({'id': 'muse', 'ok': True} if muse_aumid() else {'id': 'muse', 'ok': False, 'why': 'missing'})
     return {'targets': out, 'preview': is_preview()}
 
 
-def handoff_footer(target, topic, has_tool):
+def muse_reply_note(reply):
+    """给 Muse 的回写要求（它读写本机文件，但不能调用 Roundbench）。"""
+    return ui_text(f'把完整回答（新结论、改过的文件、待定问题）写进文件 {reply}，UTF-8 编码；写完后最后一行单独写“{MUSE_END}”。写不了文件就把回答直接发在聊天里。',
+                   f'Write your complete answer (findings, changed files, open questions) to {reply} as UTF-8, and put \"{MUSE_END}\" alone on the last line when done. If you cannot write files, send the answer in the chat.',
+                   f'전체 답변(새 결론, 수정한 파일, 남은 질문)을 UTF-8로 {reply}에 쓰고, 끝나면 마지막 줄에 “{MUSE_END}”만 따로 적으세요. 파일을 쓸 수 없으면 답변을 채팅에 그대로 보내세요.')
+
+
+def handoff_footer(target, topic, has_tool, reply=None):
     heading = ui_text(f'做完以后（Roundbench 话题：{topic}）', f'When you finish (Roundbench topic: {topic})',
                       f'작업을 마치면 (라운드벤치 주제: {topic})')
+    if reply:
+        return f'\n\n---\n## {heading}\n{muse_reply_note(reply)}\n'
     if has_tool:
         arg = 'topic=' + json.dumps(topic, ensure_ascii=False)
         way = ui_text(f'用 Roundbench 的 council_handoff 工具带回：mode="return"，{arg}，brief 里写新结论和待定问题，files 里列出改过的文件。',
@@ -6156,8 +6275,8 @@ def handoff_read_line(topic):
                    f'먼저 {call}을 호출해 주제 타임라인을 읽은 뒤 인계 작업을 시작하세요.')
 
 
-def handoff_brief(brief, target, topic, info, md, has_tool, *, history_in_brief=False):
-    footer = handoff_footer(target, topic, has_tool)
+def handoff_brief(brief, target, topic, info, md, has_tool, *, history_in_brief=False, reply=None):
+    footer = handoff_footer(target, topic, has_tool, reply)
     if brief.rstrip().endswith(footer.rstrip()):
         brief = brief.rstrip().removesuffix(footer.rstrip())
     context = ''
@@ -6218,26 +6337,36 @@ def claude_handoff_draft(brief, topic=None, title=None, source='user', *, create
     return name, draft
 
 
-def save_handoff_file(topic, target, text):
+def _reserve_handoff_file(topic, target):
+    """在交接文件夹里占一个新的简报文件名（建出空文件）。"""
     os.makedirs(HANDOFF_DIR, exist_ok=True)
     base = f'{dt.datetime.now():%Y%m%d-%H%M%S}-{target}-{slug(topic, 24).replace(";", "_")}'
     path, n = os.path.join(HANDOFF_DIR, base + '.md'), 2
     while True:
         try:
-            f = open(path, 'x', encoding='utf-8')
+            open(path, 'x', encoding='utf-8').close()
         except FileExistsError:
             path, n = os.path.join(HANDOFF_DIR, f'{base}-{n}.md'), n + 1
             continue
-        try:
-            with f:
-                f.write(text)
-        except OSError:
-            os.remove(path)
-            raise
         return path
 
 
-def note_handoff(topic, target, path, folder, request_id=None):
+def _write_handoff_file(path, text):
+    try:
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+    except OSError:
+        os.remove(path)
+        raise
+
+
+def save_handoff_file(topic, target, text):
+    path = _reserve_handoff_file(topic, target)
+    _write_handoff_file(path, text)
+    return path
+
+
+def note_handoff(topic, target, path, folder, request_id=None, extra=None):
     """话题 json 里记一笔：什么时候、交给了谁、简报文件在哪。"""
     jp, _, _ = thread_paths(topic)
     with topic_meta_lock(jp):
@@ -6246,6 +6375,8 @@ def note_handoff(topic, target, path, folder, request_id=None):
         entry = {'at': now(), 'to': target, 'file': path, 'dir': folder or ''}
         if request_id:
             entry['request_id'] = request_id
+        if extra:
+            entry.update(extra)
         info['handoffs'] = (hs + [entry])[-50:]
         save_topic(jp, info)
 
@@ -6390,10 +6521,10 @@ def handoff_to(target, brief, project_dir=None, topic=None, title=None, source='
     target、topic、file、launched（真的打开了对方）、how（wt / console / sent / clipboard / opened / preview）、conv、note。"""
     guard()
     target = norm_engine(target) or 'claude'
-    if target not in ('codex', 'antigravity'):
-        raise CouncilError(ui_text('target 只能是 codex 或 antigravity（claude 走“在 Claude 继续”）。',
-                               'target must be codex or antigravity (use "Continue in Claude" for claude).',
-                               'target은 codex 또는 antigravity만 가능합니다 (claude는 "Claude에서 계속"을 사용).'))
+    if target not in ('codex', 'antigravity', 'muse'):
+        raise CouncilError(ui_text('target 只能是 codex、antigravity 或 muse（claude 走“在 Claude 继续”）。',
+                               'target must be codex, antigravity or muse (use "Continue in Claude" for claude).',
+                               'target은 codex, antigravity 또는 muse만 가능합니다 (claude는 "Claude에서 계속"을 사용).'))
     if not isinstance(brief, str) or not brief.strip():
         raise CouncilError(ui_text('请提供交接简报。', 'Provide a handoff brief.', '인계 브리핑을 입력하세요.'))
     brief = brief.strip()
@@ -6412,6 +6543,8 @@ def handoff_to(target, brief, project_dir=None, topic=None, title=None, source='
                                    'Use a directory without a semicolon for this terminal.',
                                    '터미널에서 사용할 디렉터리 경로에는 세미콜론을 넣을 수 없습니다.'))
     sender = flow_member(source)
+    if target == 'muse':
+        return _handoff_muse(brief, topic, title, sender, request_id, before_effect)
     if target == 'antigravity' and not (str(topic or '').strip() or str(title or '').strip()):
         title = ui_text('交接', 'Handoff', '인계') + ' ' + uuid.uuid4().hex[:12]
     name = ensure_topic(topic, title or brief, asker=sender, fresh=not str(topic or '').strip())
@@ -6461,6 +6594,8 @@ def handoff_to(target, brief, project_dir=None, topic=None, title=None, source='
 def handoff_result_text(r):
     n = _HO_NAMES.get(r['target'], r['target'])
     how = r['how']
+    if r['target'] == 'muse':
+        return muse_result_text(r)
     messages = {
         'wt': (f'已在新终端窗口里启动 {n}，它会先读简报。', f'Started {n} in a new terminal to read the brief.', f'새 터미널에서 {n}을 시작해 인계문을 읽도록 했습니다.'),
         'console': (f'已在新的控制台窗口里启动 {n}，它会先读简报。', f'Started {n} in a new console to read the brief.', f'새 콘솔에서 {n}을 시작해 인계문을 읽도록 했습니다.'),
@@ -6475,6 +6610,333 @@ def handoff_result_text(r):
     return '\n'.join(filter(None, [ui_text(*messages[how]), handoff_context_text(r.get('context')),
                                    ui_text('话题：', 'Topic: ', '주제: ') + r['topic'],
                                    ui_text('简报文件：', 'Brief file: ', '인계 파일: ') + r['file'], tool]))
+
+
+# ---------------------------------------------------------------- v4.11 Muse（Meta 的桌面应用）
+# Muse 没有命令行也没有本机接口，不能被调用。半自动交接：简报复制给用户，Muse 被打开；用户在 Muse 里粘贴发送，
+# Muse 把回答写进约定的回答文件，serve 进程发现后按「带回」写回原话题。交给 Muse 的内容会发到 Meta。
+MUSE_END = '【完】'
+MUSE_PACKAGES_KEY = r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages'
+MUSE_INLINE_MAX = 30000          # 超过就让 Muse 先读简报文件
+MUSE_REPLY_MAX = 200000          # 回答文件字数上限
+MUSE_QUIET_SECONDS = 10          # 没有「【完】」时，文件这么久没变化也算写完
+MUSE_WAIT_DAYS = 14
+MUSE_GUEST_SECONDS = 3600   # 面板上最多显示「在干活」这么久：不知道用户有没有粘贴
+_MUSE_CACHE = [None, 0.0]
+_MUSE_STABLE = {}                # 交接编号 → (大小, 修改时间, 首次看到的时刻)；只在内存里，重启后重新计时
+
+
+def muse_aumid():
+    """装了 Muse 就返回它的 AppUserModelId（Facebook.Muse_<发布者标识>!App），否则 ''。读注册表，缓存 30 秒。"""
+    if not IS_WIN:
+        return ''
+    if _MUSE_CACHE[0] is not None and time.monotonic() - _MUSE_CACHE[1] < 30:
+        return _MUSE_CACHE[0]
+    found = ''
+    try:
+        import winreg
+        names, i = [], 0
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, MUSE_PACKAGES_KEY) as key:
+            while True:
+                try:
+                    names.append(winreg.EnumKey(key, i))
+                except OSError:
+                    break
+                i += 1
+        def version(name):
+            return tuple(int(p) if p.isdigit() else 0 for p in name.split('_')[1].split('.'))
+        # 资源包的发布者位置写着 ~，只认主包
+        mains = [n for n in names if n.startswith('Facebook.Muse_') and n.count('_') >= 4 and n.rsplit('_', 1)[-1] not in ('', '~')]
+        if mains:
+            best = max(mains, key=version)
+            found = f"Facebook.Muse_{best.rsplit('_', 1)[-1]}!App"
+    except (OSError, ImportError, IndexError):
+        found = ''
+    _MUSE_CACHE[:] = [found, time.monotonic()]
+    return found
+
+
+def launch_muse():
+    """打开 Muse 桌面版。只是打开，不操作它的界面。"""
+    aumid = muse_aumid()
+    if not aumid:
+        raise CouncilError(ui_text('没有找到 Muse。请先安装 Muse 桌面版。', 'Muse was not found. Install the Muse desktop app first.',
+                                   'Muse를 찾을 수 없습니다. 먼저 Muse 데스크톱 앱을 설치하세요.'))
+    spawn_window(['explorer.exe', 'shell:AppsFolder\\' + aumid], os.path.expanduser('~'), False)
+
+
+def copy_to_clipboard(text):
+    """把文字放进 Windows 剪贴板，返回是否成功。剪贴板被别的程序占着就重试一会儿。
+    由后台来写：Muse 一打开就抢走焦点，这时浏览器不让面板写剪贴板。"""
+    if not IS_WIN:
+        return False
+    import ctypes as c
+    import ctypes.wintypes as w
+    user, kernel = c.WinDLL('user32', use_last_error=True), c.WinDLL('kernel32', use_last_error=True)
+    user.OpenClipboard.argtypes, user.SetClipboardData.argtypes = (w.HWND,), (w.UINT, w.HANDLE)
+    user.SetClipboardData.restype = kernel.GlobalAlloc.restype = kernel.GlobalLock.restype = c.c_void_p
+    kernel.GlobalAlloc.argtypes = (w.UINT, c.c_size_t)
+    kernel.GlobalLock.argtypes = kernel.GlobalUnlock.argtypes = kernel.GlobalFree.argtypes = (c.c_void_p,)
+    data = text.replace('\r\n', '\n').replace('\n', '\r\n').encode('utf-16-le', 'surrogatepass') + b'\0\0'
+    for _ in range(20):
+        if user.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return False
+    try:
+        block = kernel.GlobalAlloc(0x0002, len(data))   # GMEM_MOVEABLE
+        if not block:
+            return False
+        c.memmove(kernel.GlobalLock(block), data, len(data))
+        kernel.GlobalUnlock(block)
+        if user.EmptyClipboard() and user.SetClipboardData(13, block):   # CF_UNICODETEXT；成功后内存归系统
+            return True
+        kernel.GlobalFree(block)
+        return False
+    finally:
+        user.CloseClipboard()
+
+
+def muse_reply_path(brief_path):
+    return (brief_path[:-3] if brief_path.endswith('.md') else brief_path) + '.回答.md'
+
+
+def muse_copy_text(text, path, reply, topic):
+    """要复制给用户的全文；太长就改成让 Muse 先读简报文件。"""
+    if len(text) <= MUSE_INLINE_MAX:
+        return text
+    return (ui_text(f'请先阅读 Roundbench 交接简报：{path}，按里面的要求处理。', f'Read the Roundbench handoff brief at {path} first and follow it.',
+                    f'먼저 라운드벤치 인계문 {path}을 읽고 그 지시를 따르세요.') + '\n\n' + muse_reply_note(reply))
+
+
+def _handoff_muse(brief, topic, title, sender, request_id, before_effect):
+    name = ensure_topic(topic, title or brief, asker=sender, fresh=not str(topic or '').strip())
+    jp, md, _ = thread_paths(name)
+    path = _reserve_handoff_file(name, 'muse')
+    reply = muse_reply_path(path)
+    try:
+        text, context = handoff_brief(brief, 'muse', name, require_topic(jp), md, False, reply=reply)
+        _write_handoff_file(path, text)
+    except Exception:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise
+    r = {'target': 'muse', 'topic': name, 'file': path, 'reply_file': reply, 'launched': False, 'opened': False, 'copied': False, 'how': 'muse',
+         'conv': '', 'mcp': False, 'context': context, 'state': 'draft', 'text': muse_copy_text(text, path, reply, name)}
+    if is_preview():
+        return r
+    if before_effect:
+        before_effect()
+    try:
+        r['copied'] = copy_to_clipboard(r['text'])   # 要在打开 Muse 之前
+    except Exception:
+        pass
+    try:
+        launch_muse()
+        r['opened'] = True
+    except Exception as exc:   # 没能打开不影响交接：文字照样可以复制
+        r['open_error'] = str(exc)
+    r.update(launched=True, state='delivered')
+    handoff_id = uuid.uuid4().hex[:12]
+    flow_id = ''
+    try:
+        note_handoff(name, 'muse', path, '', request_id=request_id, extra={'id': handoff_id, 'reply_file': reply})
+    except Exception as exc:
+        _publish_failed(path, exc)
+    try:
+        flow_id = topic_flow(name, 'handoff', sender, 'muse', request_id=request_id) or ''
+    except Exception as exc:
+        _publish_failed(path, exc)
+    try:
+        muse_register({'id': handoff_id, 'topic': name, 'brief_file': path, 'reply_file': reply, 'at': now(),
+                       'ts': time.time(), 'flow_id': flow_id, 'from': sender})
+    except Exception as exc:
+        _publish_failed(path, exc)
+        r['reply_watch'] = False
+    return r
+
+
+def muse_result_text(r):
+    head = (ui_text('已复制并打开 Muse。在 Muse 里粘贴、发送就行，内容如下。', 'Copied, and opened Muse. Paste and send it there. The text is below.',
+                    '복사하고 Muse를 열었습니다. Muse에 붙여 넣고 보내면 됩니다. 내용은 아래와 같습니다.') if r.get('opened') and r.get('copied') else
+            ui_text('已打开 Muse。请把下面的文字粘贴到 Muse 里发送。', 'Opened Muse. Paste the text below into Muse and send it.',
+                    'Muse를 열었습니다. 아래 글을 Muse에 붙여 넣고 보내세요.') if r.get('opened') else
+            ui_text('没能打开 Muse。请自己打开它，再粘贴下面的文字。', 'Could not open Muse. Open it yourself and paste the text below.',
+                    'Muse를 열지 못했습니다. 직접 열고 아래 글을 붙여 넣으세요.'))
+    return '\n'.join([head, ui_text('话题：', 'Topic: ', '주제: ') + r['topic'],
+                      ui_text('回答文件：', 'Reply file: ', '답변 파일: ') + r['reply_file'],
+                      ui_text('内容会发到 Meta。', 'The text is sent to Meta.', '내용은 Meta로 전송됩니다.'), '', r['text']])
+
+
+def _muse_registry():
+    return os.path.join(HANDOFF_DIR, 'muse待收回.json')
+
+
+def _muse_items():
+    data = rjson(_muse_registry())
+    items = data.get('items') if isinstance(data, dict) else None
+    return [i for i in items if isinstance(i, dict) and isinstance(i.get('id'), str)] if isinstance(items, list) else []
+
+
+def _muse_save(items):
+    if items:
+        save_json(_muse_registry(), {'v': 1, 'items': items})
+    else:
+        try:
+            os.remove(_muse_registry())
+        except OSError:
+            pass
+
+
+def muse_register(item):
+    os.makedirs(HANDOFF_DIR, exist_ok=True)
+    with file_lock(_muse_registry() + '.lock'):
+        _muse_save([i for i in _muse_items() if i['id'] != item['id']] + [item])
+    _muse_guests_changed()
+
+
+def muse_guests(at=None):
+    """正在替我们干活的外来成员（目前只有 Muse）：登记着还没收回的交接。超过 60 分钟没回答就不再列出（仍照常等待收回）。"""
+    at = time.time() if at is None else at
+    out = []
+    for item in _muse_items():
+        since = item.get('ts')
+        if type(since) not in (int, float) or not 0 <= at - since <= MUSE_GUEST_SECONDS or not isinstance(item.get('topic'), str):
+            continue
+        guest = {'id': 'muse', 'state': 'working', 'topic': item['topic'], 'job': 'topic-' + thread_key(item['topic']),
+                 'since': int(since), 'handoff': item['id']}
+        if isinstance(item.get('from'), str) and item['from']:
+            guest['from'] = item['from']   # 交出方（成员编号或 user）：小屋里让它做交接、等待的动作
+        out.append(guest)
+    return out
+
+
+def _muse_guests_changed():
+    """交出或收回后马上补发一次面板数据（小窗、面板读的都是它），不等下个周期。"""
+    if is_preview():
+        return
+    try:
+        write_panel()
+    except Exception as exc:
+        _publish_failed(PANEL_DATA, exc)
+
+
+def _muse_read_reply(item):
+    """('wait', '') 还没写完；('done', 正文)；('fail', 原因)。只读登记的那个确切文件。"""
+    path = item.get('reply_file')
+    if (not isinstance(path, str) or not path.endswith('.回答.md')
+            or os.path.normcase(os.path.dirname(os.path.abspath(path))) != os.path.normcase(os.path.abspath(HANDOFF_DIR))):
+        return 'fail', ui_text('回答文件位置无效', 'Invalid reply file location', '답변 파일 위치가 올바르지 않습니다')
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return 'wait', ''
+    except OSError:
+        return 'wait', ''
+    if stat.S_ISLNK(st.st_mode) or getattr(st, 'st_file_attributes', 0) & 0x400 or not stat.S_ISREG(st.st_mode):
+        return 'fail', ui_text('回答文件是链接或特殊文件，没有读取', 'The reply file is a link or special file and was not read',
+                               '답변 파일이 링크 또는 특수 파일이라 읽지 않았습니다')
+    if st.st_size == 0:
+        return 'wait', ''
+    if st.st_size > MUSE_REPLY_MAX * 4:
+        return 'fail', ui_text(f'回答文件超过 {MUSE_REPLY_MAX} 字，没有读取', f'The reply file is over {MUSE_REPLY_MAX} characters and was not read',
+                               f'답변 파일이 {MUSE_REPLY_MAX}자를 넘어 읽지 않았습니다')
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return 'wait', ''
+    key = (st.st_size, st.st_mtime_ns)
+    seen = _MUSE_STABLE.get(item['id'])
+    if not seen or seen[:2] != key:
+        seen = _MUSE_STABLE[item['id']] = (*key, time.monotonic())
+    try:
+        text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        text = None
+    quiet = time.monotonic() - seen[2] >= MUSE_QUIET_SECONDS
+    if text is not None and len(text) > MUSE_REPLY_MAX:
+        return 'fail', ui_text(f'回答文件超过 {MUSE_REPLY_MAX} 字，没有读取', f'The reply file is over {MUSE_REPLY_MAX} characters and was not read',
+                               f'답변 파일이 {MUSE_REPLY_MAX}자를 넘어 읽지 않았습니다')
+    if text is not None and text.rstrip().endswith(MUSE_END):
+        return 'done', text.rstrip()[:-len(MUSE_END)].strip()
+    if not quiet:
+        return 'wait', ''
+    if text is None:
+        return 'fail', ui_text('回答文件不是 UTF-8 编码', 'The reply file is not UTF-8', '답변 파일이 UTF-8이 아닙니다')
+    return ('done', text.strip()) if text.strip() else ('wait', '')
+
+
+def _muse_already_returned(item, info, items):
+    """用户已经手动带回过这次交接：流水里有指向它的带回，或只有这一份待收回时话题里已有交接之后的 Muse 带回。"""
+    key = 'topic-' + thread_key(item['topic'])
+    try:
+        flow = (rjson(record_file(record_file(REC_DIR, key), 'live.json')) or {}).get('flow') or []
+    except CouncilError:
+        flow = []
+    if item.get('flow_id') and any(isinstance(e, dict) and e.get('k') == 'return' and e.get('handoff_id') == item['flow_id'] for e in flow):
+        return True
+    alone = sum(1 for i in items if i.get('topic') == item['topic']) == 1
+    # 自动收回的带回（编号以 muse- 开头）属于别的交接，不能算成这一次的
+    return alone and any(isinstance(n, dict) and n.get('engine') == 'muse' and not str(n.get('request_id') or '').startswith('muse-')
+                         and str(n.get('at') or '') >= str(item.get('at') or '~') for n in info.get('notes') or [])
+
+
+def _muse_note(item, text, failure=False):
+    source = 'Roundbench' if failure else 'Muse'
+    rid = ('muse-fail-' if failure else 'muse-') + item['id']
+    if len(text) > NOTE_MAX:
+        tail = '\n\n' + ui_text(f'…（回答较长，完整内容在 {item["reply_file"]}）', f'… (long reply; full text in {item["reply_file"]})',
+                                f'… (긴 답변입니다. 전체 내용은 {item["reply_file"]})')
+        text = text[:NOTE_MAX - len(tail)].rstrip() + tail
+    add_topic_note(item['topic'], text, source, engine=None if failure else 'muse', request_id=rid)
+
+
+def collect_muse_replies():
+    """serve 的周期任务：收回 Muse 写好的回答。没有待收回的交接就什么也不读。返回收回（含失败留言）的条数。"""
+    if is_preview() or not os.path.exists(_muse_registry()):
+        return 0
+    try:
+        lock = file_lock(_muse_registry() + '.lock', wait=False)
+        with lock:
+            items = _muse_items()
+            keep, done = [], 0
+            for item in items:
+                try:
+                    verdict = _muse_collect_one(item, items)
+                except (CouncilError, OSError, ValueError):
+                    verdict = 'wait'   # 暂时写不进话题（被占用等）：保留，下个周期再试
+                if verdict == 'wait':
+                    keep.append(item)
+                else:
+                    _MUSE_STABLE.pop(item['id'], None)
+                    done += verdict == 'done'
+            if keep != items:
+                _muse_save(keep)
+                _muse_guests_changed()
+            return done
+    except TopicBusy:
+        return 0
+
+
+def _muse_collect_one(item, items):
+    """'done'：已收回；'gone'：不用再等（话题没了、已手动带回、超时）；'wait'：继续等。失败原因已留言也算 'done'。"""
+    jp = thread_paths(item['topic'])[0]
+    info = read_topic(jp) if os.path.exists(jp) else None
+    if info is None:
+        return 'gone'
+    if _muse_already_returned(item, info, items):
+        return 'gone'
+    kind, body = _muse_read_reply(item)
+    if kind == 'wait':
+        return 'gone' if time.time() - float(item.get('ts') or 0) > MUSE_WAIT_DAYS * 86400 else 'wait'
+    if kind == 'fail':
+        _muse_note(item, ui_text('Muse 的回答没有收回：', 'Muse reply was not collected: ', 'Muse 답변을 가져오지 못했습니다: ') + body, failure=True)
+    else:
+        _muse_note(item, body)
+    return 'done'
 
 
 def _legacy_topic_hints():
@@ -7002,6 +7464,7 @@ def topic_flow(topic, k, sender, target, request_id=None):
             if not topic:
                 data['anonymous'] = True
             data['t'] = data['flow'][-1]['t']
+            event_id = data['flow'][-1]['id']
             save_json(path, data)
             committed = {'state': 'done', 'finished': now(), 'flow': data['flow']}
             if data['flow'][-1].get('request_id'):
@@ -7013,6 +7476,7 @@ def topic_flow(topic, k, sender, target, request_id=None):
             if not write_thread_view(topic, required=required, flow=data['flow']) and required:
                 raise CouncilError(ui_text('话题视图尚未写入', 'The topic view was not saved', '주제 보기를 저장하지 못했습니다'))
     ensure_taskbar()
+    return event_id
 
 
 def record_fetched(d, by, source=None, version=None):
@@ -7138,7 +7602,7 @@ def live_snapshot(rec_dir=None):
     stamp, jobs = time.time(), {}
     root = _record_root_path(rec_dir or REC_DIR)
     if os.path.normcase(os.path.realpath(root)) != os.path.normcase(root):
-        return {'t': stamp, 'jobs': jobs}
+        return {'t': stamp, 'jobs': jobs, 'guests': _safe_guests(stamp)}
     with _LIVE_SCAN_LOCK:
         cache = _live_candidates(root)
         if time.monotonic() - cache['last'] > 20:
@@ -7185,7 +7649,14 @@ def live_snapshot(rec_dir=None):
                 jobs[key] = checked_live_snapshot(path, key, st, not active)
             except (ValueError, OverflowError, RecursionError, CouncilError):
                 continue
-    return {'t': stamp, 'jobs': jobs}
+    return {'t': stamp, 'jobs': jobs, 'guests': _safe_guests(stamp)}
+
+
+def _safe_guests(at=None):
+    try:
+        return muse_guests(at)
+    except Exception:
+        return []
 
 
 def unread_count():
@@ -7373,6 +7844,7 @@ def write_panel():
                 'claude_live': {k: v for k, v in (cl or {}).items() if k != 'ts'},
                 'claude_quota': claude_plan_usage(),
                 'panel': panel_prefs(cfg), 'moderator': (cfg.get('debate') or {}).get('moderator'),
+                'guests': _safe_guests(),   # v4.11.1：正在干活的外来成员；没有时是 []
                 'agents': agents_list(),   # v4.1：当前接入的成员（按界面顺序）；旧面板不认这个字段，照样能读
                 'nav': ps.get('nav'),
                 'defaults': {'codex': f"{cfg['codex']['model']} · {cfg['codex']['effort']}",
@@ -8373,6 +8845,60 @@ def _stats_assemble(rows, aux, skipped):
             'projects': plist, 'topics': tlist, 'codes': STATS_CODES, 'records': recs}
 
 
+_HANDOFF_MEM = {}   # 话题流水目录 -> (签名, 这个话题里的 Muse 交接)；只有 live.json 变了才重读
+
+
+def _stats_handoffs(rec_dir):
+    """面板统计里的 Muse 交接：[{i, k: 话题键, n: 话题名, f: 交出方, s: 交出时间, r: 带回时间或 None}]，按时间。
+    读话题流水（会商记录\\topic-*\\live.json）里的 handoff / return 事件；先看文件签名，没变就用缓存，几百个话题也只多几百次 stat。
+    没用过 Muse 就是空列表（调用方据此不加字段）。"""
+    out, seen = [], set()
+    try:
+        entries = [e for e in os.scandir(rec_dir) if e.name.startswith('topic-') and e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return out
+    for e in entries:
+        path = os.path.join(e.path, 'live.json')
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        sig = (st.st_mtime_ns, st.st_size)
+        hit = _HANDOFF_MEM.get(e.path)
+        if hit and hit[0] == sig:
+            items = hit[1]
+        else:
+            items = []
+            flow = (rjson(path) or {}).get('flow')
+            if isinstance(flow, list):
+                open_ids, key = [], e.name[len('topic-'):]
+                for ev in flow:
+                    if not isinstance(ev, dict) or type(ev.get('t')) not in (int, float):
+                        continue
+                    if ev.get('k') == 'handoff' and ev.get('to') == 'muse':
+                        items.append({'i': str(ev.get('id') or ''), 'k': key, 'f': str(ev.get('from') or ''), 's': int(ev['t']), 'r': None})
+                        open_ids.append(items[-1])
+                    elif ev.get('k') == 'return' and ev.get('from') == 'muse' and open_ids:
+                        want = next((x for x in open_ids if x['i'] == ev.get('handoff_id')), open_ids[0])
+                        want['r'] = int(ev['t'])
+                        open_ids.remove(want)
+                if items:
+                    try:
+                        name = (rjson(os.path.join(TOPIC_DIR, key + '.json')) or {}).get('name')
+                    except Exception:
+                        name = None
+                    for x in items:
+                        x['n'] = name if isinstance(name, str) and name else key
+            if len(_HANDOFF_MEM) > 2000:
+                _HANDOFF_MEM.clear()
+            _HANDOFF_MEM[e.path] = (sig, items)
+        out.extend(items)
+        seen.add(e.path)
+    for k in [k for k in _HANDOFF_MEM if k not in seen]:
+        _HANDOFF_MEM.pop(k, None)
+    return sorted(out, key=lambda x: (x['s'], x['i']))
+
+
 def _stats_cache_load(path, root):
     sig = _sig(path)[0]
     hit = _STATS_MEM.get(path)
@@ -8488,6 +9014,9 @@ def build_stats(rec_dir=None, out=True, cache=None, cfg=None, *, memory_cache=No
             recs.pop(n)
             dirty = True
         data = _stats_assemble(rows, aux, skipped)
+        handoffs = _stats_handoffs(physical_root)
+        if handoffs:
+            data['handoffs'] = handoffs   # 没用过 Muse 就没有这个字段，输出和以前逐字节一样
         if cache and dirty:
             os.makedirs(os.path.dirname(os.path.abspath(cache)), exist_ok=True)
             if write_atomic(cache, json.dumps(store, ensure_ascii=False, separators=(',', ':'))):
@@ -9687,7 +10216,8 @@ def cleanup_old(days, purge=True, permanent=False):
 CFG_PATH = os.path.join(HOME, 'config.json')
 _HELD_LOCKS = threading.local()
 EFFORTS = {'codex': EFFORT_ORDER, 'claude': EFFORT_ORDER[1:6], 'antigravity': EFFORT_ORDER[1:6]}
-CLAUDE_MODELS = [('opus', '5-5'), ('sonnet', '5-5'), ('haiku', '5-5'), ('fable', '5-2')]
+# 每个别名下可选的完整版本（新的在前）；用户配置里写着的旧版本编号照常可用。
+CLAUDE_MODELS = [('opus', '5-6'), ('opus', '5-5'), ('sonnet', '5-5'), ('haiku', '5-5'), ('fable', '5-2')]
 AG_FAMILIES = [('Gemini 4 Neon', 4), ('Gemini 4 Hydrogen', 4), ('Gemini 4 Carbon', 3),
                ('Orchestrator (Neon)', 0), ('Orchestrator (Carbon)', 0), ('Orchestrator (Argon)', 0),
                ('Claude Opus 5.5', 3), ('Claude Sonnet 5.5', 3)]
@@ -9988,8 +10518,11 @@ def model_capabilities(engine, persist=True):
     if engine == 'antigravity':
         return ag_catalog(persist)
     if engine == 'claude':
-        return [capability(model, label, EFFORTS[engine]) for alias, version in CLAUDE_MODELS
-                for model, label in ((alias, alias.title()), (f'claude-{alias}-{version}', alias.title() + ' ' + version.replace('-', '.')))]
+        rows = {}
+        for alias, version in CLAUDE_MODELS:
+            for model, label in ((alias, alias.title()), (f'claude-{alias}-{version}', alias.title() + ' ' + version.replace('-', '.'))):
+                rows.setdefault(model, capability(model, label, EFFORTS[engine]))
+        return list(rows.values())
     path = os.path.join(codex_home(), 'models_cache.json')
     cache = rjson(path)
     if not isinstance(cache, dict) or not isinstance(cache.get('models'), list):
@@ -10618,8 +11151,7 @@ def ensure_taskbar():
                 and time.time() - os.path.getmtime(TASKBAR_STATE) < 6 * 3600):
             return True
         exe, _ = launcher_command()          # 就算判断错了也没关系：小窗自己有互斥，第二个会马上退出
-        subprocess.Popen([exe, '-X', 'utf8', TASKBAR_PY], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         cwd=HOME, close_fds=True, creationflags=DETACHED | NO_WINDOW)
+        start_detached([exe, '-X', 'utf8', TASKBAR_PY], HOME, flags=DETACHED | NO_WINDOW)   # 不跟着发起的窗口一起被关掉
         return True
     except Exception:
         return False
@@ -11566,14 +12098,16 @@ def _panel_action(path, body, flag, before_effect=None):
             return {'ok': True, 'target': 'claude', 'topic': name, 'brief': draft, 'state': 'draft', 'how': 'draft', 'context': context}
         r = handoff_to(body.get('target'), body.get('brief'), body.get('project_dir'), body.get('topic'), body.get('title'),
                        request_id=rid, before_effect=before_effect, history_in_brief=body.get('history_in_brief') is True)
-        try:
-            r['text'] = handoff_result_text(r)
-        except Exception as exc:
-            _publish_failed(r['file'], exc)
+        if r['target'] != 'muse':   # Muse 的 text 是要复制的全文
+            try:
+                r['text'] = handoff_result_text(r)
+            except Exception as exc:
+                _publish_failed(r['file'], exc)
         return dict(r, ok=True)
     if path == '/api/bring':   # 手动带回：粘贴一段总结，选是谁做的，可选填改过的文件
         eng = body.get('engine')
-        src = next((m['name'] for m in MEMBERS if m['id'] == member_of(eng)), '') or str(body.get('source') or '').strip() or '其他'
+        src = (next((m['name'] for m in MEMBERS if m['id'] == member_of(eng)), '') or VISITORS.get(member_of(eng), '')
+               or str(body.get('source') or '').strip() or '其他')
         name = add_topic_note(body.get('topic'), body.get('text'), src, body.get('files'), eng,
                               request_id=rid, before_effect=before_effect)
         return {'ok': True, 'topic': name}
@@ -12363,6 +12897,10 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
         n = 0
         while not stopped.wait(10):
             n += 1
+            try:
+                collect_muse_replies()   # 只看登记过、还没收回的 Muse 交接；没有就不读任何文件
+            except Exception as exc:
+                _publish_failed(_muse_registry(), exc)
             if time.time() - max(view.values()) < 45:
                 try:
                     write_index()
@@ -12373,7 +12911,14 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
 
     def backfiller():   # 每 5 分钟：最近 2 天创建、还没有发起窗口的记录（多半是旧版本进程发起的），从对话记录里补上
         delay = 60
+        swept = time.monotonic()
         while not stopped.wait(delay):
+            if time.monotonic() - swept >= 3600:   # 每小时清一次写到一半留下的临时文件
+                swept = time.monotonic()
+                try:
+                    sweep_atomic_temps()
+                except Exception:
+                    pass
             try:
                 _expire_anonymous_flows()
                 _expire_panel_drafts()
@@ -12386,6 +12931,10 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
             delay = 300
 
     def first_index():
+        try:
+            sweep_atomic_temps()
+        except Exception:
+            pass
         try:
             stale = detect_stale_clients()
             if stale or (_aux_object(PANEL_STATE)).get('stale_clients'):
@@ -12537,12 +13086,10 @@ def panel_url(start=True):
             info = _server_info()
         if info:
             return url_of(info)
-        kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=HOME, close_fds=True)
-        if IS_WIN:
-            kw['creationflags'] = DETACHED | NO_WINDOW
-        else:
-            kw['start_new_session'] = True
-        subprocess.Popen([sys.executable, '-X', 'utf8', os.path.abspath(__file__), 'serve'], **kw)
+        try:
+            start_detached([sys.executable, '-X', 'utf8', os.path.abspath(__file__), 'serve'], HOME, flags=(DETACHED | NO_WINDOW) if IS_WIN else 0)
+        except (OSError, subprocess.SubprocessError):
+            pass   # 起不来就走下面的等待超时，给出同一句提示
         for _ in range(80):
             time.sleep(0.1)
             info = _server_info()

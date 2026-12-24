@@ -287,7 +287,7 @@ class StartupRecoveryTests(StartupEnv, unittest.TestCase):
             with self.subTest(auto=auto):
                 self.opened()
                 self.configure(auto_start=auto)
-                self.assertTrue(C.handoff_targets_info()['targets'][-1]['ok'])
+                self.assertTrue(next(t for t in C.handoff_targets_info()['targets'] if t['id'] == 'antigravity')['ok'])
                 self.assertEqual(C.ensure_ag_ready(C.load_cfg())[0]['_ag_models'], HIGH_ROWS)
                 self.hub.side_effect = C.CouncilError('closed')
                 if auto:

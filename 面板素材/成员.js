@@ -38,6 +38,11 @@
     { id: 'llama', name: 'Llama', vendor: 'Meta', slot: 15, species: 'alpaca', sprite: 'alpaca', icon: null, aliases: ['meta-ai', 'llama-cli', 'meta llama', 'llama-4'], preset: true },   // 羊驼：Llama 就是羊驼（别名里不放 meta：会误认 metadata）
     { id: 'opencode', name: 'OpenCode', vendor: 'SST', slot: 16, species: 'beaver', sprite: 'beaver', icon: null, aliases: ['open-code', 'sst-opencode'], preset: true },   // 河狸：一根一根啃代码、搭水坝的开源工具
   ];
+  // 访客：只出现在交接 / 带回里（Muse 是桌面应用，没有接口，不能被提问）。认得名字、有头像和颜色，
+  // 但不进成员名单：不坐工作室的桌子，不出现在提问、辩论、模型设置里，sync 也不会把它排进名单。头像是自己画的矢量图，颜色见 配色.js 的 GUESTS。
+  const GUESTS = [
+    { id: 'muse', name: 'Muse', vendor: 'Meta', slot: -1, species: 'alpaca', sprite: null, icon: null, image: '面板素材/标志/muse.svg', aliases: [], guest: true },
+  ];
   // 不认识的新成员：依次分到这些小动物（17 种里已经有头像图的六种排在前面）和空着的颜色槽位
   const SPARE_SPECIES = ['whale', 'bear', 'owl', 'fox', 'penguin', 'cat'];
   // 工作室里一共 17 种小家伙；同一份名单里两位撞了物种时，后来的那位按这个顺序顺延到没人用的
@@ -52,6 +57,7 @@
   const listeners = new Set();
   function index(m) { byId.set(m.id, m); alias.set(m.id, m.id); for (const a of m.aliases || []) alias.set(a.toLowerCase(), m.id); }
   KNOWN.forEach((m) => { index(Object.assign({}, m)); BASE.set(m.id, { slot: m.slot, species: m.species, sprite: m.sprite }); });
+  GUESTS.forEach((m) => index(Object.assign({}, m)));
   const xml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   /** 没有毛绒头像图时：身份色圆片 + 首字母（data: SVG，CSP 的 img-src 已放行 data:） */
   function initialAvatar(name, color) {
@@ -70,10 +76,11 @@
     name(id) { const m = api.get(id); return m ? m.name : String(id || ''); },
     color(id) { return window.Palette ? window.Palette.agent(api.get(id)?.id || id) : '#888'; },
     /** 这位有没有渲染好的毛绒头像图 */
-    hasAvatar(id) { const m = api.get(id); return !!(m && SPRITES.has(m.sprite)); },
+    hasAvatar(id) { const m = api.get(id); return !!(m && (m.image || SPRITES.has(m.sprite))); },
     /** 头像（3D 渲染的毛绒小动物）：normal / happy / closed / x / eyeless；没有图时返回首字母圆片 */
     avatar(id, face = 'normal') {
       const m = api.get(id);
+      if (m && m.image) return m.image;
       if (m && SPRITES.has(m.sprite)) return `面板素材/任务栏/小家伙-${m.sprite}-${face}.png`;
       return initialAvatar(m ? m.name : id, api.color(id));
     },
@@ -93,6 +100,7 @@
       for (const a of agents) {
         const spec = typeof a === 'string' ? { id: a } : a || {};
         const known = api.get(spec.id);
+        if (known && known.guest) continue;
         const id = known ? known.id : String(spec.id || '').trim().toLowerCase();
         if (!id || seen.has(id) || (!known && !ID_RE.test(id))) continue;
         seen.add(id); specs.push([id, spec]);
@@ -132,7 +140,7 @@
     demoExtra(n = 2) { return KNOWN.filter((m) => m.preset).slice(0, n).map((m) => m.id); },
     /** 所有认得的成员（含没接入的预设和动态加入的）——给 配色.js 写 CSS 变量用 */
     all() { return [...byId.keys()]; },
-    KNOWN, SPARE_SPECIES, ALL_SPECIES, SLOT_COUNT, MAX,
+    KNOWN, GUESTS, SPARE_SPECIES, ALL_SPECIES, SLOT_COUNT, MAX,
   };
   window.Members = api;
 })();

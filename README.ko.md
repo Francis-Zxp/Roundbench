@@ -79,7 +79,7 @@ Claude에서 Codex에게 묻거나 반대로 질문할 수 있고, 같은 주제
 
 ## 세 단계로 시작하기
 
-1. **다운로드** · [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.10.8-windows.zip`을 받으세요. GitHub가 자동으로 만든 Source code 압축 파일은 건너뛰세요. 별도 제공되는 `.sha256.txt`로 무결성을 확인할 수 있습니다.
+1. **다운로드** · [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.11.1-windows.zip`을 받으세요. GitHub가 자동으로 만든 Source code 압축 파일은 건너뛰세요. 별도 제공되는 `.sha256.txt`로 무결성을 확인할 수 있습니다.
 2. **설치** · 계속 사용할 쓰기 가능한 폴더에 압축을 모두 풀고 `安装.cmd`를 두 번 클릭하세요. 변경 목록을 확인하고 진행하세요. Claude 데스크톱 채팅을 사용하려면 **5/7**단계에서 **Y**를 선택하세요. 설치 후 안내에 나온 앱을 완전히 종료한 뒤 다시 여세요.
 3. **첫 질문** · Codex CLI를 설치하고 로그인한 뒤 단독으로 답할 수 있는지 확인하세요. Claude에서 “이 방법에서 놓친 점이 있는지 Codex에 물어봐 줘.”라고 요청하세요.
 
@@ -108,6 +108,19 @@ Claude에서 Codex에게 묻거나 반대로 질문할 수 있고, 같은 주제
 > Antigravity는 데스크톱 앱의 내부 로컬 인터페이스를 사용합니다. Agent HUD README는 Google 지원팀이 제3자 앱의 사용을 허용하지 않는다고 안내했으며 약관 위반 시 이용이 정지될 수 있다고 전합니다. [해당 issue 댓글](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)과 [Google 약관](https://antigravity.google/terms)을 읽고 사용 여부를 결정하세요. 이 내용은 해당 문서를 인용한 것으로, 인터페이스와 정책은 바뀔 수 있습니다.
 
 Antigravity 없이도 Claude와 Codex 기능을 사용할 수 있습니다. 자동 토론은 모델을 여러 번 호출해 각 서비스의 사용 한도를 소모합니다. 결론이 틀릴 수 있으므로 사실과 인용은 직접 확인하세요.
+
+<details>
+<summary><strong>Muse에 작업 넘기기</strong></summary>
+
+Muse 데스크톱 앱에는 다른 프로그램이 호출할 수 있는 인터페이스가 없어 질문이나 토론에는 참여할 수 없습니다. 작업을 넘기고 결과를 가져올 수만 있습니다.
+
+1. 주제에서 다른 AI로 계속하기를 선택하고 Muse를 고릅니다. 라운드벤치가 작업과 이전 내용을 복사하고 Muse를 엽니다.
+2. Muse에 붙여 넣고 보냅니다.
+3. Muse가 정해진 파일에 답변을 쓰면 라운드벤치가 원래 주제로 가져옵니다. 파일을 쓸 수 없으면 답변을 주제에 직접 붙여 넣으세요.
+
+기다리는 동안 작업실, 리듬 트랙, 타임라인, 작업 표시줄 위젯에 Muse가 표시됩니다. Meta의 Muse 데스크톱 앱이 필요합니다. 넘긴 내용은 Meta로 전송되며 Meta 약관에 따라 처리됩니다.
+
+</details>
 
 <details>
 <summary><strong>자주 묻는 질문</strong></summary>

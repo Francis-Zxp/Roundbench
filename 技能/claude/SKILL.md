@@ -42,6 +42,8 @@ description: Roundbench（原名白宫、会商台、White House、백악관）�
 
 收到交接请求时，把本窗口可见的目标、约束、文件、已验证事项和下一步写入 `council_handoff` 的 `brief`；有项目时附绝对 `project_dir`。仅需简报时用默认预览，用户明确要打开桌面端继续时传 `open_desktop=true`，由用户在 Claude Code 中核对并发送。若简报过长、桌面端未响应或当前 MCP 缺少此工具，给出完整可复制简报和当前状态。若用户发来已准备好的交接简报，直接按其中的任务与约束继续。
 
+用户要交给 Muse（Meta 的桌面应用）时，`council_handoff` 传 `target=muse`：它会打开 Muse 并返回要粘贴的文字，请原样交给用户，并提醒内容会发到 Meta；Muse 把回答写进回答文件后，Roundbench 自动带回。Muse 不能被提问，也不能辩论。 / For Muse (Meta's desktop app) use `target=muse`: it opens Muse and returns the text to paste; give it to the user as is and note it is sent to Meta. Roundbench brings the reply file back automatically. Muse cannot be asked or debate. / Muse(Meta 데스크톱 앱)에는 `target=muse`를 사용하세요. Muse를 열고 붙여 넣을 글을 반환하며, 내용은 Meta로 전송됩니다. 답변 파일은 라운드벤치가 자동으로 가져옵니다. Muse는 질문·토론에 참여할 수 없습니다.
+
 ## 规则
 
 - 同一话题里各家都能看到之前的问答。想取得独立意见，请省略话题名，或使用不同的话题名。 / Members see earlier questions and answers in the same topic. For independent opinions, omit the topic name or use different names. / 같은 주제에서는 모든 멤버가 앞선 질문과 답변을 볼 수 있습니다. 독립적인 의견이 필요하면 주제명을 생략하거나 서로 다른 이름을 쓰세요.

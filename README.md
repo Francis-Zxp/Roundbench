@@ -79,7 +79,7 @@
 
 ## 三步开始
 
-1. **下载。** 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 选择 `Roundbench-v4.10.8-windows.zip`，跳过 GitHub 自动生成的 Source code 压缩包。可用随附的 `.sha256.txt` 核对文件。
+1. **下载。** 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 选择 `Roundbench-v4.11.1-windows.zip`，跳过 GitHub 自动生成的 Source code 压缩包。可用随附的 `.sha256.txt` 核对文件。
 2. **安装。** 完整解压到长期使用的可写目录，双击 `安装.cmd`。安装器会列出修改，等你确认。用 Claude Desktop 聊天时，在第 **5/7** 步选 **Y**。安装后完全退出并重开安装器列出的客户端。
 3. **问一句。** 确认 Codex CLI 已安装、已登录且能独立回答，然后在 Claude 里说「问问 Codex，这个方法漏掉了什么？」
 
@@ -92,7 +92,7 @@
 - **PowerShell**。安装时优先用 7（`pwsh`），其次用 Windows PowerShell 5.1。两者都缺少时，按提示运行 `winget install Microsoft.PowerShell` 后重试。
 - **Claude**。从 Claude Code 发问需安装该客户端，桌面聊天需 Claude Desktop 并启用第 5 步。让 Claude 回答还需 Claude CLI 和专用登录。
 - **Codex**。回答或接收终端交接需已登录的 Codex CLI。作为 MCP 宿主时须能找到 `codex`。安装器检测到 Codex 时需要 `tomllib`（Python 3.11+ 自带）、已有的 `tomli` 或 pip 内置的 TOML 解析器，不会自动下载。
-- **按需启用**。Gemini 功能需要 Antigravity 桌面端和自己的 Google 登录。仅手机远程查看需要在电脑和手机上自行安装、登录并开启 Tailscale。
+- **按需启用**。Gemini 功能需要 Antigravity 桌面端和自己的 Google 登录。交给 Muse 需要 Meta 的 Muse 桌面版。仅手机远程查看需要在电脑和手机上自行安装、登录并开启 Tailscale。
 
 ## 数据与隐私
 
@@ -108,6 +108,19 @@
 > Roundbench 通过 Antigravity 桌面应用的本机内部接口通信。Agent HUD README 转述过 Google 支持人员关于第三方应用不应调用该接口的说法，并指出 Google 的条款允许暂停违规账号的 Antigravity 访问；参见其引用的 [Google issue 评论](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602) 和 [Google 条款](https://antigravity.google/terms)。这是对所用参考文档的转述，接口与政策可能变化。
 
 是否使用 Antigravity 由你自己决定。不用它时，Claude 与 Codex 功能不受影响。自动辩论会多次调用模型并消耗各家额度，结论也可能出错。需要核实的事实和引用仍由你判断。
+
+<details>
+<summary><strong>怎样把任务交给 Muse</strong></summary>
+
+Muse 桌面版没有供其他程序调用的接口，所以它不能被提问，也不参加辩论，只能「交出去、带回来」。
+
+1. 在话题里点「换个 AI 继续」，选 Muse。Roundbench 会复制好任务和前情，并打开 Muse。
+2. 在 Muse 里粘贴、发送。
+3. Muse 把回答写进约定的文件，Roundbench 自动收回原话题。写不了文件时，在话题里点「带回」粘贴它的回答。
+
+等待期间，工作室、节奏轨道、时间线和任务栏小窗都会显示 Muse。交给它的内容会发送到 Meta，按 Meta 的条款处理。
+
+</details>
 
 <details>
 <summary><strong>常见问题</strong></summary>

@@ -541,7 +541,8 @@ widget.save_prefs({'lang':'ko'})
               patch.object(sys, 'argv', [widget.__file__, '--snap-states', str(output)])):
             self.assertEqual(widget.main(), 0)
         cases = ('idle', 'working', 'peek', 'card', 'done-toast', 'error-toast', 'toast-hover',
-                 'envelope', 'envelope-hover', 'wait', 'error', 'interrupted', 'unknown', 'done', 'queued', 'alert-envelope', 'reply-notice')
+                 'envelope', 'envelope-hover', 'wait', 'error', 'interrupted', 'unknown', 'done', 'queued', 'alert-envelope', 'reply-notice',
+                 'muse', 'muse-peek', 'muse-card')
         self.assertEqual({p.name for p in output.glob('*.png')}, {'states-overview.png'} | {
             f'state-{case}-{pos}-{theme}.png' for case in cases for pos in ('taskbar', 'right') for theme in ('light', 'dark')})
         for pos in ('taskbar', 'right'):

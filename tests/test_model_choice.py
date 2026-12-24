@@ -211,7 +211,7 @@ class ModelChoiceTests(CouncilEnv, unittest.TestCase):
         self.assertEqual([r['id'] for r in rows['codex']], ['daily', 'strong'])
         self.assertEqual(rows['codex'][1]['default_effort'], 'high')
         self.assertEqual({r['id'] for r in rows['claude']},
-                         {'opus','sonnet','haiku','fable','claude-fable-5-2','claude-opus-5-5','claude-sonnet-5-5','claude-haiku-5-5'})
+                         {'opus','sonnet','haiku','fable','claude-fable-5-2','claude-opus-5-6','claude-opus-5-5','claude-sonnet-5-5','claude-haiku-5-5'})
         ag = {r['id']: r for r in rows['antigravity']}
         self.assertEqual(len(ag), 8)
         self.assertNotIn('gemini-4-argon', ag)

@@ -287,9 +287,7 @@ class JobLifecycleTests(unittest.TestCase):
 
     def test_parent_records_runner_claim_without_republishing_queued_state(self):
         d = C.create_ask_job('mock', '慢刷新')
-        with patch.object(C.subprocess, 'Popen') as popen, patch.object(C, 'refresh') as publish:
-            popen.return_value.pid = os.getpid()
-            popen.return_value.wait.side_effect = subprocess.TimeoutExpired('test', .3)
+        with patch.object(C, 'start_detached', return_value=os.getpid()), patch.object(C, 'refresh') as publish:
             C.spawn_runner(d)
             publish.assert_not_called()
         with C.file_lock(os.path.join(d, 'flow.lock'), wait=False):
@@ -299,8 +297,7 @@ class JobLifecycleTests(unittest.TestCase):
 
     def test_unclaimed_runner_exit_is_persisted_and_can_be_deleted(self):
         d = C.create_ask_job('mock', '退出')
-        with patch.object(C.subprocess, 'Popen') as popen, patch.object(C, 'pid_alive', side_effect=lambda pid: pid != 42):
-            popen.return_value.pid = 42
+        with patch.object(C, 'start_detached', return_value=42), patch.object(C, 'pid_alive', side_effect=lambda pid: pid != 42):
             with self.assertRaises(C.CouncilError):
                 C.spawn_runner(d)
         st = C.rjson(Path(d, 'status.json'))
@@ -314,13 +311,12 @@ class JobLifecycleTests(unittest.TestCase):
         d = C.create_ask_job('mock', '登记失败')
         def held(path, obj):
             return False if Path(path).name == 'status.json' else original(path, obj)
-        with patch.object(C.subprocess, 'Popen') as popen, patch.object(C, 'wjson', side_effect=held):
-            popen.return_value.pid = 42
-            popen.return_value.poll.return_value = None
+        with patch.object(C, 'start_detached', return_value=42) as start, patch.object(C, 'wjson', side_effect=held), \
+                patch.object(C, 'pid_alive', return_value=True), patch.object(C, '_kill_pid') as kill:
             with self.assertRaisesRegex(C.CouncilError, '启动失败'):
                 C.spawn_runner(d)
-        popen.assert_called_once()
-        popen.return_value.terminate.assert_called_once()
+        start.assert_called_once()
+        kill.assert_called_once_with(42)
         self.assertEqual(C.rjson(Path(d, 'status.json'))['state'], 'queued')
         self.assertEqual(C.read_job_status(d)['state'], 'error')
         self.assertEqual(C.rjson(Path(d, 'status.json'))['state'], 'error')
@@ -665,6 +661,24 @@ class ModelProcessTests(unittest.TestCase):
         while any(C.pid_alive(pid) for pid in pids) and time.monotonic() < until:
             time.sleep(.02)
         self.assertFalse(any(C.pid_alive(pid) for pid in pids))
+
+    @unittest.skipUnless(os.name == 'nt', 'taskkill /T')
+    @integration
+    def test_runner_outlives_a_killed_launcher_tree(self):
+        # 后台提问由某个窗口的 MCP 进程发起；宿主关窗时按进程树结束它，执行进程不能被连带杀掉。
+        parent = ("import council, os, sys, tempfile, time; "
+                  "pid = council.start_detached([sys.executable,'-c','import time; time.sleep(30)'], os.getcwd(), os.path.join(tempfile.gettempdir(),'runner-test.log')); "
+                  "print('pids', os.getpid(), pid, flush=True); time.sleep(30)")
+        with observed_process([sys.executable, '-B', '-c', parent], cwd=Path(C.__file__).parent) as (proc, wait_line, _):
+            owner, runner = map(int, wait_line('pids ').split()[1:])
+            self.addCleanup(lambda: (C._kill_pid(runner), C._wait_pid_exit(runner, 3)))
+            self.assertTrue(C.pid_alive(runner))
+            killed = subprocess.run(['taskkill', '/T', '/F', '/PID', str(owner)], capture_output=True, creationflags=C.NO_WINDOW)
+            self.assertEqual(killed.returncode, 0)
+            proc.wait(timeout=4)
+        time.sleep(.5)
+        self.assertFalse(C.pid_alive(owner))
+        self.assertTrue(C.pid_alive(runner))
 
     @unittest.skipUnless(os.name == 'nt', 'Windows job object')
     def test_unconfirmed_termination_reports_bounded_wait(self):

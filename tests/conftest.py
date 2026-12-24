@@ -90,11 +90,12 @@ def isolated_council(request, monkeypatch):
 
     monkeypatch.setattr(subprocess, 'Popen', Mock(side_effect=launch))
     monkeypatch.setattr(C, '_WindowsModelProcess', Mock(side_effect=native))
+    monkeypatch.setattr(C, 'copy_to_clipboard', Mock(return_value=False))   # 测试绝不改用户的剪贴板
     monkeypatch.setattr(C, 'focus_antigravity', Mock(side_effect=lambda *a, **kw: reject('focus_antigravity')))
 
     # 仅可在本次调用实际选择的派发路径上替换下层入口。预览标志不是派发入口。
     dispatch = {'call_codex': ('run_proc',), 'call_claude': ('run_proc',),
-                'call_antigravity': ('ag_cli', 'run_proc'), 'launch_codex': ('spawn_window',),
+                'call_antigravity': ('ag_cli', 'run_proc'), 'launch_codex': ('spawn_window',), 'launch_muse': ('spawn_window',),
                 'launch_antigravity': ('ag_cli', 'run_proc')}
 
     def guard(entry, dependencies):
@@ -105,7 +106,7 @@ def isolated_council(request, monkeypatch):
             path = dependencies
             if entry == 'handoff_to':
                 target = C.norm_engine(args[0] if args else kwargs.get('target'))
-                launcher = 'launch_antigravity' if target == 'antigravity' else 'launch_codex'
+                launcher = {'antigravity': 'launch_antigravity', 'muse': 'launch_muse'}.get(target, 'launch_codex')
                 path = (launcher, *dispatch[launcher])
             if all(getattr(C, dep) is original[dep] for dep in path):
                 reject(entry)
@@ -114,7 +115,7 @@ def isolated_council(request, monkeypatch):
 
     for entry, dependencies in dispatch.items():
         guard(entry, dependencies)
-    guard('handoff_to', ('launch_codex', 'launch_antigravity', 'spawn_window', 'ag_cli', 'run_proc'))
+    guard('handoff_to', ('launch_codex', 'launch_antigravity', 'launch_muse', 'spawn_window', 'ag_cli', 'run_proc'))
     yield denied
     # 即使产品代码捕获了异常，未登记的启动或联网尝试仍会使测试失败。
     if (root / 'rejected').is_file():

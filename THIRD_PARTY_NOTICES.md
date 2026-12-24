@@ -1,7 +1,7 @@
 # 第三方声明 / Third-party notices
 
-本文件说明随 Roundbench v4.10.8 公开包分发的第三方组件。各组件保留原许可；本文件不授予 Roundbench 自身的开源许可。
-This file covers third-party components bundled with Roundbench v4.10.8. Their licenses remain in force. It does not grant a license to Roundbench itself.
+本文件说明随 Roundbench v4.11.1 公开包分发的第三方组件。各组件保留原许可；本文件不授予 Roundbench 自身的开源许可。
+This file covers third-party components bundled with Roundbench v4.11.1. Their licenses remain in force. It does not grant a license to Roundbench itself.
 
 | 组件 / Component | 包内位置 / Location | 版本 / Version | 许可 / License |
 | --- | --- | --- | --- |
