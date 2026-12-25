@@ -123,7 +123,8 @@ def child_guard(root, council=None):
 
     native = subprocess.Popen
     tree = os.environ.get('ROUNDBENCH_TEST_CASE') in (
-        'test_timeout_terminates_model_and_grandchild', 'test_terminating_runner_reaps_its_model_tree')
+        'test_timeout_terminates_model_and_grandchild', 'test_terminating_runner_reaps_its_model_tree',
+        'test_stop_ends_the_real_runner_and_its_engine_tree')
     launcher = os.environ.get('ROUNDBENCH_TEST_CASE') == 'test_runner_outlives_a_killed_launcher_tree'
 
     def popen(argv, *args, **kwargs):

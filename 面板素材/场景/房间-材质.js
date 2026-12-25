@@ -138,10 +138,14 @@ export function bookGeometry() {
   uv.needsUpdate = true;
   return geo;
 }
-export function patchSpineMaterial(mat) {
+// light：层板灯的颜色 × 亮度（全黑 = 没开）。row = [第一层书底的高度, 每层多高]：越靠近上面那条灯带越亮，往下渐渐暗
+export function patchSpineMaterial(mat, light, row) {
   mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aSpine;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_MAP\n vMapUv = vMapUv * aSpine.zw + aSpine.xy;\n#endif');
+    sh.uniforms.uShelf = { value: light };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aSpine;\nvarying float vRow;')
+      .replace('#include <uv_vertex>', `#include <uv_vertex>\n#ifdef USE_MAP\n vMapUv = vMapUv * aSpine.zw + aSpine.xy;\n#endif\n vRow = ((instanceMatrix * vec4(position, 1.0)).y - ${row[0].toFixed(3)}) / ${row[1].toFixed(3)};`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uShelf;\nvarying float vRow;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n float lit = fract(vRow); totalEmissiveRadiance += diffuseColor.rgb * uShelf * (0.22 + 0.78 * lit * lit);');
   };
   mat.customProgramCacheKey = () => 'spine-atlas';
   return mat;

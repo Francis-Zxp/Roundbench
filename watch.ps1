@@ -44,6 +44,7 @@ $pos = 0; $last = ''; $lastNote = ''; $color = 'Gray'
     else { Write-Host "`n$($ui.error) · $($st.error)" -ForegroundColor Red }
   }
   elseif ($st.state -eq 'interrupted' -or $st.stale_reason -eq 'exited') { Write-Host "`n$($ui.interrupted)" -ForegroundColor Yellow }
+  elseif ($st.state -eq 'stopped') { Write-Host "`n$($st.progress)" -ForegroundColor Yellow }
   elseif ($st.watch_note -and $st.watch_note -ne $lastNote) { Write-Host $st.watch_note -ForegroundColor Yellow }
   if ($st.resume) { Write-Host $st.resume }
   $lastNote = $st.watch_note

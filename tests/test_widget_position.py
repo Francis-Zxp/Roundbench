@@ -650,9 +650,9 @@ class WidgetDataTests(unittest.TestCase):
         ask = {'kind': 'ask', 'state': 'running', 'engines': ['claude'], 'origin': {'app': 'Codex'}, 'started': started}
         self.assertEqual(widget.job_line(ask, now), 'Codex 问 Claude · 2:05')
         deb = {'kind': 'debate', 'state': 'running', 'engines': ['claude', 'codex'], 'started': started}
-        for progress, phase in (('第 0 轮作答', '开场陈述'), ('第 2 轮质询', '交叉质询 第 2 轮'), ('主持人总结', '主持总结')):
+        for progress, phase in (('第 0 轮作答', '独立作答'), ('第 2 轮质询', '质询 2'), ('主持人总结', '总结')):
             self.assertEqual(widget.job_line(dict(deb, progress=progress), now), f'{phase} · 2:05')
-        self.assertEqual(widget.job_line(dict(deb, progress='核验文献 3/9'), now), '核验文献 3/9')
+        self.assertEqual(widget.job_line(dict(deb, progress='核验文献 3/9'), now), '核验 3/9')
         self.assertTrue(widget.job_line(dict(ask, state='queued'), now).startswith('排队中'))
 
     def test_stage_words_match_the_panel(self):
@@ -663,7 +663,7 @@ class WidgetDataTests(unittest.TestCase):
             S, running, _ = widget.stage({'jobs': [{'id': 'b', 'kind': 'debate', 'state': 'running', 'engines': ['claude', 'codex'],
                                                     'moderator_engine': 'antigravity', 'progress': '第 2 轮质询'}]}, say)
         self.assertEqual((S['claude'], S['antigravity']), ('think', 'wait'))
-        self.assertEqual((say['claude'], say['antigravity']), ('第 2 轮质询', '等候主持'))
+        self.assertEqual((say['claude'], say['antigravity']), ('质询 2', '等候主持'))
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows 原生小窗')

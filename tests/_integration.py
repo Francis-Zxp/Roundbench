@@ -30,9 +30,12 @@ WORKERS = {
     'test_kernel_lock_survives_age_and_releases_on_process_exit',
     'test_killed_owner_and_killed_waiter_release_the_third_runner',
     'test_simultaneous_claims_of_the_head_run_it_only_once',
+    'test_stop_ends_the_real_runner_and_its_engine_tree',
+    'test_a_reused_process_number_is_never_ended',
+    'test_stopping_the_head_lets_the_next_question_run',
 }
 PROCESS_TREE = {'test_streams_before_exit_and_preserves_log', 'test_timeout_terminates_model_and_grandchild',
-                'test_terminating_runner_reaps_its_model_tree'}
+                'test_terminating_runner_reaps_its_model_tree', 'test_stop_ends_the_real_runner_and_its_engine_tree'}
 
 
 def allowed_command(case, argv, env, root, *, native=False):

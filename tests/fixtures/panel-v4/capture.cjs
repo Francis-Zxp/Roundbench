@@ -26,13 +26,13 @@ module.exports = async function capture({run, open, root, tmp}) {
       };
       if (mobile) await page.click('#goHome');
       await save('总览', '.ov-recent .it');
-      await page.$eval('#homeStats', el => { el.open = true; el.scrollIntoView({block:'start'}); });
+      await page.click('[data-ov=stats]');
       await save('统计', '.ov4-hero');
       const topic = await page.evaluate(() => [...M.topics.values()].find(t => t.name === '小车装配实验').key);
       await page.evaluate(key => select({type:'topic', key, pk:''}, true), topic);
       await page.waitForSelector('.turn .msg-ai .bubble-body');
       await save('话题', '#pbd .turn');
-      await page.locator('.turn:last-child .msg-ai .bubble-foot .ask-again').click();
+      await page.locator('.turn:not(:has(~ .turn)) .msg-ai .bubble-foot .ask-again').click();
       await save('再问一次', '#askMaterials .material-chip');
       await page.click('#mCancel');
       const id = await page.evaluate(() => [...M.recs.values()].find(r => r.title.startsWith('小车试装时')).id);

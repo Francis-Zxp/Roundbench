@@ -343,7 +343,7 @@ Install-McpConfig codex (Join-Path $env:CODEX_HOME 'config.toml')
             replies = [json.loads(line)['result'] for line in completed.stdout.splitlines()]
             self.assertEqual(replies[0]['serverInfo']['name'], 'ai-council')
             tools = {tool['name']: tool for tool in replies[1]['tools']}
-            self.assertEqual(len(tools), 8)
+            self.assertEqual(len(tools), 9)
             self.assertIn('quote', tools['council_ask']['inputSchema']['properties'])
 
     def test_missing_config_creates_both_registrations(self):

@@ -323,7 +323,7 @@ class PanelApiTests(CouncilEnv, unittest.TestCase):
         self.assertEqual(preview, dict(ok=True, model='original-model', effort='high', files=['notes.md', 'removed.md'], dirs=['papers'], thread='context',
                                        target='claude', backend='sub', web=True, missing=['removed-dir']))
         vanished.unlink()  # preview is advisory; submission checks again
-        body = {'again': True, 'ref': source.name, 'target': 'codex', 'web': False, 'prompt': 'edited',
+        body = {'again': True, 'ref': source.name, 'target': 'claude', 'web': False, 'prompt': 'edited',
                 'request_id': 'repeat-question'}
         original = self.post('/api/ask', body)
         self.assertEqual((original[0], original[1]['missing']), (200, ['removed.md', 'removed-dir']))
@@ -531,6 +531,21 @@ class PanelApiTests(CouncilEnv, unittest.TestCase):
                 self.assertEqual(self.post('/api/handoff', body)[0], 410)
                 self.assertEqual(self.post('/api/handoff', dict(body, brief='another'))[0], 409)
                 self.assertIn('retained brief', self.lookup('retained-draft')['result']['brief'])
+
+    def test_muse_receipt_records_its_topic_and_is_retired_when_looked_up_after_deletion(self):
+        council.ensure_topic('交给 Muse 的话题')
+        done = {'target': 'muse', 'topic': '交给 Muse 的话题', 'text': 'full brief for muse', 'file': 'x'}
+        body = {'target': 'muse', 'topic': '交给 Muse 的话题', 'brief': 'b', 'request_id': 'muse-receipt'}
+        with patch.object(council, 'handoff_to', return_value=done):
+            self.assertEqual(self.post('/api/handoff', body)[0], 200)
+        file = Path(council._panel_request_file('muse-receipt'))
+        key = council.thread_key('交给 Muse 的话题')
+        self.assertEqual(council.rjson(file)['topic_key'], key)
+        self.assertEqual(self.lookup('muse-receipt')['status'], 200)
+        for name in list(Path(council.TOPIC_DIR).glob(key + '.*')):
+            name.unlink()
+        self.assertEqual(self.lookup('muse-receipt')['status'], 410)
+        self.assertNotIn('full brief for muse', file.read_text(encoding='utf-8'))
 
     def test_legacy_draft_is_retired_with_its_topic_and_survives_unrelated_deletion(self):
         source = self.record('old-source')

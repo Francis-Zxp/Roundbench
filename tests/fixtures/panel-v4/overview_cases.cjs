@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 module.exports = async function overviewCases({run, open}){
   await run('两百个活跃日共用一个 Tab 入口，方向键更新日期、成员数和异常数', async () => {
     const {page} = await open();
+    await page.waitForSelector('[data-ov=stats]');
+    await page.click('[data-ov=stats]');
     await page.waitForSelector('.ov4-cal .tw[tabindex]');
     await page.evaluate(() => {
       const records = Array.from({length:200}, (_, i) => {
@@ -57,20 +59,34 @@ module.exports = async function overviewCases({run, open}){
     await page.goBack();
     await page.waitForFunction(()=>!location.hash && !document.querySelector('#pane').classList.contains('show'));
   });
-  await run('U2 总览最近八项在前，未知额度一行，手机统计可展开，日历触摸与聚焦读同一数据', async () => {
+  await run('U2 手机总览先是一行额度和动态，滚到底接着加载，统计在另一页，日历触摸与聚焦读同一数据', async () => {
     const {page} = await open('', {mobile:true});
     await page.click('#goHome');
-    await page.waitForSelector('#homeStats [data-iso] .tw[tabindex]');
+    await page.waitForSelector('#ovDays .it');
+    const total = await page.evaluate(() => M.plist.flatMap(p => p.items.filter(it => !it.run).map(it => p.key + '|' + it.key)).length);
+    const rows = () => page.evaluate(() => [document.querySelectorAll('#ovNeed .rowlist>*').length + (+document.querySelector('#ovMore:not([hidden])')?.textContent.match(/\d+/)?.[0] || 0), document.querySelectorAll('#ovDays .it').length]);
+    const [need, first] = await rows();
     assert.deepEqual(await page.evaluate(() => [
       document.querySelector('#pbd').firstElementChild.id === 'homeQuota',
-      document.querySelectorAll('.ov-recent .it').length, document.querySelector('#homeStats').open,
-      document.querySelectorAll('#homeQuota [data-quota-chip][aria-expanded=false]').length
-    ]), [true,8,false,3]);
+      document.querySelectorAll('#homeQuota [data-quota-chip][aria-expanded=false]').length,
+      document.querySelector('#homeStats').getClientRects().length, document.querySelectorAll('.cz,.ov-a').length
+    ]), [true,3,0,0], '额度一行在最前，统计不挤在同一页，手机上没有操作');
+    assert.equal(first, 20); assert.ok(need + first < total, '固定样本多于一屏');
+    const times = await page.evaluate(() => { const at = new Map(M.plist.flatMap(p => p.items.map(it => [it.key, it.last]))); return [...document.querySelectorAll('#ovDays .it')].map(b => at.get(b.dataset.key)); });
+    assert.deepEqual(times, [...times].sort().reverse(), '最近的在前');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#pane')).transform === 'none');
+    for (let i = 0; i < 6 && (await rows())[1] < total - need; i++){
+      await page.$eval('#pbd', el => { el.scrollTop = el.scrollHeight; });
+      await new Promise(done => setTimeout(done, 300));
+    }
+    assert.equal((await rows())[1], total - need, '一条不少，也不和「需要你」重复');
+    await page.$eval('#pbd', el => { el.scrollTop = 0; });
+    await page.waitForFunction(() => !document.querySelector('#pane').classList.contains('mini'));
     await page.waitForFunction(() => getComputedStyle(document.querySelector('#pane')).transform === 'none' && document.body.classList.contains('sheet'));
     await page.click('#homeQuota [data-quota-chip=claude]');
     assert.equal(await page.$$eval('#homeQuota [data-quota=claude][aria-expanded=true]', els => els.length), 1);
-    await page.click('#homeStats>summary');
-    await page.waitForFunction(() => document.querySelector('#homeStats').open);
+    await page.click('[data-ov=stats]');
+    await page.waitForSelector('#homeStats [data-iso] .tw[tabindex]');
     const bar = '.ov4-cal .tw[tabindex]', tip = '.ov4-cal .dv-tip:not([hidden])';
     await page.waitForFunction(() => {
       const host = document.querySelector('[data-iso]');
@@ -80,7 +96,7 @@ module.exports = async function overviewCases({run, open}){
     assert.equal(await page.evaluate(()=>{
       const group=document.querySelector('#homeStats'), focused=document.activeElement;
       paneHome();
-      return group.open && group===document.querySelector('#homeStats') && document.activeElement===focused;
+      return group.getClientRects().length>0 && group===document.querySelector('#homeStats') && document.activeElement===focused;
     }),true);
     await page.waitForSelector(tip);
     const data = await page.$eval(tip, el => el.textContent);
@@ -119,10 +135,12 @@ module.exports = async function overviewCases({run, open}){
 
   await run('U2 底栏的当前主题及实时时态完整可读，五个菜单选项有唯一勾选项', async () => {
     const {page} = await open('', {w:1280,h:800});
-    await page.setViewport({width:960, height:800});
-    await page.waitForFunction(() => !document.querySelector('#homeStats').open);
-    await page.setViewport({width:1280, height:800});
-    await page.waitForFunction(() => document.querySelector('#homeStats').open);
+    /* 换窗口宽度：检查器收起时额度挪到总览最上面，正在看的统计页不跳走 */
+    await page.waitForSelector('[data-ov=stats]'); await page.click('[data-ov=stats]');
+    const layout = quota => page.waitForFunction(on => !!document.querySelector('#homeQuota') === on && document.querySelector('.ov4-hero')?.getClientRects().length > 0, {}, quota);
+    await layout(false);
+    await page.setViewport({width:960, height:800}); await layout(true);
+    await page.setViewport({width:1280, height:800}); await layout(false);
     assert.equal(await page.$eval('#themeSeg', el => el.open), false);
     assert.equal(await page.$eval('#themeName', el => el.textContent), '白瓷');
     await page.click('#themeButton');

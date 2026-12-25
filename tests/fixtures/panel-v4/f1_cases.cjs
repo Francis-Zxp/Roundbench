@@ -98,8 +98,9 @@ module.exports = async ({run, open, json, root}) => {
     let running=false;
     const {page}=await open('#studio=1',{empty:true,init:()=>localStorage.setItem('council.studioMode','"rhythm"'),
       route:p=>p==='/面板数据.js' && running ? js('COUNCIL_DATA',{generated:rec.started,jobs:[{...rec,state:'running'}],threads:[]}) : null});
-    await page.waitForSelector('.rh-chips');running=true;await page.evaluate(()=>refreshNow());
-    await page.waitForSelector('.rh-chip.on[data-id^="live:"]',{timeout:4800});
+    await page.waitForSelector('#rhHost .et');assert.equal(await page.$('.rh-play'),null);   // 还没有会商：空桌，不画空轨道
+    running=true;await page.evaluate(()=>refreshNow());
+    await page.waitForSelector('.rh-chip.on[data-id^="live:"]',{timeout:4800});assert.equal(await page.$('.et'),null);
   });
   await run('F1 A2-15 排队只属于发起人',async()=>{
     const {page}=await open('',{expectedRecords:1,route:single({...rec,state:'queued',asker:'codex',queue:{ahead:1}}, {})});
@@ -113,9 +114,20 @@ module.exports = async ({run, open, json, root}) => {
     await page.click('#hallHost [data-mode=rhythm]');await page.waitForSelector('.rh-chips');
   });
   await run('F1 A2-21 空星图单位变换与缩放禁用',async()=>{
-    const {page}=await open('#view=stars',{empty:true});await page.waitForFunction(()=>document.querySelector('.dv4-stars g[transform]'));
-    const values=await page.evaluate(()=>[document.querySelector('.dv4-stars g').getAttribute('transform'),[...document.querySelectorAll('[data-z]')].every(x=>x.disabled)]);
-    assert.deepEqual(values,['translate(0,0) scale(1)',true]);
+    /* 一条记录都没有：和别的页一样是空桌，没有空的图，也没有缩放按钮 */
+    const first=await open('#view=stars',{empty:true});await first.page.waitForSelector('#pbd .et');
+    assert.deepEqual(await first.page.evaluate(()=>[!!document.querySelector('.dv4-stars'),document.querySelectorAll('[data-z]').length]),[false,0]);
+    const none=await first.page.evaluate(async()=>{await loadStats(true);return JSON.stringify(STATS);});
+    assert.equal(JSON.parse(none).records.length,0);
+    /* 第一场还在跑：有记录，统计里还没有点。这张空星图的坐标和缩放都要是好的 */
+    const {page,errors}=await open('#view=stars',{expectedRecords:1,route:single({...rec,state:'running'},{},p=>p==='/面板统计.js' ? {contentType:'application/javascript',body:'window.COUNCIL_STATS = '+none+';'} : null)});
+    await page.waitForFunction(()=>document.querySelector('.dv4-stars g[transform]'));
+    const values=await page.evaluate(()=>[document.querySelector('.dv4-stars g').getAttribute('transform'),document.querySelectorAll('[data-z]').length>0,[...document.querySelectorAll('[data-z]')].every(x=>x.disabled)]);
+    assert.deepEqual(values,['translate(0,0) scale(1)',true,true]);
+    /* 正看着图时记录被删光，再来新的一场：图要重新画出来 */
+    await page.evaluate(()=>{window.keep=[D.jobs,X.records];D.jobs=[];X.records=[];renderAll();});await page.waitForSelector('#pbd .et');
+    await page.evaluate(()=>{[D.jobs,X.records]=window.keep;renderAll();});await page.waitForSelector('#dvHost .dv4-stars');assert.equal(await page.$('.et'),null);
+    assert.deepEqual(errors,[]);
   });
   await run('F1 A2-25 档案柜随记录更新',async()=>{
     const {page}=await open('#studio=1',{empty:true});await page.waitForFunction(()=>HALL?.update);
@@ -124,6 +136,7 @@ module.exports = async ({run, open, json, root}) => {
   });
   await run('F1 A2-27 首个任务运行中不出现空库提示',async()=>{
     const {page}=await open('',{expectedRecords:1,route:single({...rec,state:'running'}, {})});
-    assert.ok(!(await page.$eval('.ov-recent',el=>el.textContent)).includes('还没有会商'));
+    await page.waitForSelector('#ovLive .ovl');   // 空白提示不在 .ov-recent 里了：看整页
+    assert.equal(await page.$('#pane .et'),null);assert.doesNotMatch(await page.$eval('#pane',el=>el.textContent),/还没有会商/);
   });
 };

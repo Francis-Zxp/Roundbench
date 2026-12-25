@@ -154,6 +154,7 @@ const SHARED = {
   // 档案柜顶上那摞文件夹：黄封面 · 白纸 · 蓝封面
   fileA: '#F2C14E', fileB: '#E8E3D8', fileC: '#BFD7F5',
   // v4.4 材质令牌：踢脚线、黄铜（排队立柱和扣件）、天鹅绒绳、灰泥颗粒强度、琉璃专用的微水泥地板、叶面白霜
+  shelfColor: '#FFCB8A', shelfStrip: '#FFF1D6', shelfI: 1.0, shelfPool: 0.34,   // 书架的层板灯：书脊上的光 / 灯带本身 / 亮度 / 地上的光斑
   warmColor: '#FFC784', warmI: 0.14,   // v4.5 冷暖光比：吊灯在地毯上的暖光圈（颜色 / 强度）
   skirt: '#F1ECE2', brass: '#C9A24E', brassR: 0.38, brassM: 0.7, rope: '#8C2D3B', plaster: 1, floorSoft: false, frost: 0, hostFabric: '#E9C877',
 };
@@ -165,7 +166,7 @@ const THEMES = {
     sun: '#FFF0DC', sunI: 2.3, fill: '#EAF0FF', fillI: 0.36, hemiSky: '#E8EEFF', hemiGround: '#D9CFC0', hemiI: 0.5, env: 0.42,
     boardOn: '#FFFFFF', boardOff: '#E8E5DF', ink1: '#171C2E', ink2: '#5F667E', ink3: '#9AA0B4', offInk: [23, 28, 46], boardEm: 0.3, boardEmOff: 0.04,
     glow: '#FFF1D8', glowI: 0.2, boardLight: 0.35, spot: '#FFE4B8', spotI: 7, coneI: 0.24, dustI: 0.9, poolI: 0.6, lampPool: 0.55, lampI: 1.0,
-    coneColor: '#FFC15C', coneAdd: false, dustColor: '#D9962E', poolColor: '#FFC56A',
+    coneColor: '#FFC15C', coneAdd: false, dustColor: '#D9962E', poolColor: '#FFC56A', shelfStrip: '#FFC266', shelfI: 1.15, shelfPool: 0.5,
     patch: 0.42, moonPatch: 0.0, dark: false, sky: 'day',
   },
   night: { ...SHARED,
@@ -189,7 +190,7 @@ const THEMES = {
     rim: '#EBF4FF', rimI: 0.45, rimPos: [-10, 4, -2],
     boardOn: '#FFFFFF', boardOff: '#E5ECF6', ink1: '#0F1726', ink2: '#4A5873', ink3: '#8795AE', offInk: [15, 23, 38], boardEm: 0.28, boardEmOff: 0.05, boardCardsBg: '#EEF3FA', padNone: '#B4C2D6', padTrack: '#D5DFEC', padGlow: 0.10,
     glow: '#EBF4FF', glowI: 0.24, boardLight: 0.3, spot: '#FFEAC8', spotI: 6.5, coneI: 0.24, dustI: 0.7, poolI: 0.55, lampPool: 0.4, lampI: 1.0,
-    coneColor: '#9CC0F8', coneAdd: false, dustColor: '#9AB2CE', poolColor: '#FFE2B8',
+    coneColor: '#9CC0F8', coneAdd: false, dustColor: '#9AB2CE', poolColor: '#FFE2B8', shelfStrip: '#FFC97A', shelfI: 1.15, shelfPool: 0.55,
     mailPaper: '#E2E8F0',
     patch: 0.36, moonPatch: 0.14, dark: false, sky: 'day',
   },
@@ -235,8 +236,8 @@ function wrapGreedy(g, toks, maxW, maxLines) {
   const lines = []; let cur = '';
   const last = (rest) => { const fit = fitHang(g, rest, maxW); lines.push(fit); return { lines, cut: fit !== rest }; };
   for (let i = 0; i < toks.length; i++) {
-    const tk = toks[i], next = cur + tk;
-    if (!cur.trim() || g.measureText(next.trimEnd()).width <= maxW || NO_START.test(tk)) { cur = next; continue; }
+    const tk = toks[i], next = cur + tk, w = g.measureText(next.trimEnd()).width;
+    if (!cur.trim() || w <= maxW || (NO_START.test(tk) && w <= maxW + g.measureText('？').width)) { cur = next; continue; }
     lines.push(cur.trimEnd()); cur = tk.trimStart();
     if (lines.length === maxLines - 1) return last((cur + toks.slice(i + 1).join('')).trim());
   }
@@ -254,6 +255,16 @@ function wordTokens(text) {
   for (const { segment } of SEGMENTER.segment(text)) { if (/^\s+$/.test(segment) && out.length) out[out.length - 1] += segment; else out.push(segment); }
   return out;
 }
+// 一个词比整行还宽（长文件名、哈希、网址）：先在 _ - . / 后面断，一段还放不下就在放得下的地方断，字不会画到板子外面
+function fitTokens(g, toks, maxW) {
+  const wide = (s) => g.measureText(s.trimEnd()).width > maxW;
+  return toks.flatMap((tk) => !wide(tk) ? [tk] : (tk.match(/[^_\-./\\]+[_\-./\\]*\s*|[_\-./\\]+/g) || [tk]).flatMap((part) => {
+    if (!wide(part)) return [part];
+    const out = []; let cur = '';
+    for (const ch of part) if (cur && wide(cur + ch)) { out.push(cur); cur = ch; } else cur += ch;
+    return cur ? [...out, cur] : out;
+  }));
+}
 // 断点的罚分（乘以 pen）：标点后面 0；词与词之间 0.45；挨着单字（词典不认识的词多半被切成单字，比如「选|题」）或「第 7 周」这种数字连汉字 1
 function breakPenalty(prev, next) {
   const a = prev.trimEnd(), b = next.trimStart(), single = (s) => s.length === 1 && CJK1.test(s);
@@ -267,7 +278,7 @@ const wrapMemo = new Map();
 function wrapText(g, text, maxW, maxLines = 2) {
   const key = g.font + '|' + maxW + '|' + maxLines + '|' + text;
   if (wrapMemo.has(key)) return wrapMemo.get(key);
-  const toks = wordTokens(String(text ?? ''));
+  const toks = fitTokens(g, wordTokens(String(text ?? '')), maxW);
   const first = wrapGreedy(g, toks, maxW, maxLines);
   let lines = first.lines;
   if (!first.cut && lines.length >= 2) {
@@ -290,7 +301,7 @@ function wrapText(g, text, maxW, maxLines = 2) {
   return lines;
 }
 // 和 fitText 一样，只是行尾挂着的标点（上面禁则挂上去的）不算超宽，不会因为一个问号就把整行截成省略号
-function fitHang(g, text, maxW) { let k = text.length; while (k > 1 && NO_START.test(text.slice(k - 1, k))) k--; return g.measureText(text.slice(0, k)).width <= maxW ? text : fitText(g, text, maxW); }
+function fitHang(g, text, maxW) { let k = text.length; while (k > 1 && text.length - k < 2 && NO_START.test(text.slice(k - 1, k))) k--; return g.measureText(text.slice(0, k)).width <= maxW ? text : fitText(g, text, maxW); }
 function hourOf(st) {
   if (st && st.hourOverride != null) return st.hourOverride;
   const date = new Date(st?.now || Date.now());
@@ -581,15 +592,25 @@ class Room extends Builder {
     this.boardMesh = new THREE.Mesh(new THREE.PlaneGeometry(B.w, B.h), this.boardMat);
     this.boardMesh.position.set(B.x, B.y, z + 0.051); this.add(this.boardMesh, { cast: false, dynamic: true });
     // 会商进行中的绿点（独立的小网格，跳动时不用重画整块屏幕）
-    this.liveDot = new THREE.Mesh(new THREE.CircleGeometry(0.03, 24), this.own(new THREE.MeshBasicMaterial({ color: STATUS.good, transparent: true, depthWrite: false, toneMapped: false })));
-    this.liveRing = new THREE.Mesh(new THREE.RingGeometry(0.032, 0.05, 32), this.own(new THREE.MeshBasicMaterial({ color: STATUS.good, transparent: true, opacity: 0, depthWrite: false, toneMapped: false })));
-    for (const m of [this.liveDot, this.liveRing]) { m.position.set(0, 0, z + 0.054); m.visible = false; m.userData.fx = true; this.group.add(m); }
+    // 进行中的状态记号：实心点画在贴图里，外面留一个缺口的圈是一片小网格，只有它在呼吸（形状和尺寸同 状态.js 的 mark('run')）
+    this.liveRing = new THREE.Mesh(new THREE.RingGeometry(0.0299, 0.0405, 40, 1, -4.9, 4.9), this.own(new THREE.MeshBasicMaterial({ color: STATUS.good, transparent: true, depthWrite: false, toneMapped: false })));
+    this.liveRing.position.set(0, 0, z + 0.054); this.liveRing.visible = false; this.liveRing.userData.fx = true; this.group.add(this.liveRing);
     // 笔槽和三支笔
     this.box(1.3, 0.04, 0.09, this.m('metal', 'metal', { roughness: 0.4, metalness: 0.2 }), B.x + 1.25, B.y - B.h / 2 - 0.09, z + 0.07, { cast: false, r: 0.012, seg: 2 });
     for (const [i, c] of ['#3d4458', '#9aa0b4', '#2B3042'].entries()) this.box(0.17, 0.024, 0.024, this.own(new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 })), B.x + 0.88 + i * 0.25, B.y - B.h / 2 - 0.06, z + 0.07, { cast: false, r: 0.01, seg: 2, dynamic: true });
     this.hotspot('board', [B.x, B.y + B.h / 2 + 0.14, z + 0.1], [[B.x - B.w / 2 - 0.06, B.y - B.h / 2 - 0.06, z], [B.x + B.w / 2 + 0.06, B.y + B.h / 2 + 0.06, z + 0.08]]);
   }
   // 画布坐标 → 屏幕上的世界坐标（放跳动的绿点）
+  // 书架的灯：k = 0…1
+  setShelf(k) {
+    const T = this.T; this.shelfK = k;
+    this.shelfLight.set(T.shelfColor).multiplyScalar(k * T.shelfI);
+    const back = this.m('shelfBack', 'shelfBack'); back.emissive.set(T.shelfColor); back.emissiveIntensity = k * T.shelfI * 0.14;
+    this.shelfStrip.visible = this.shelfSpill.visible = k > 0.003;
+    const s = this.shelfStrip.material, p = this.shelfSpill.material;
+    s.color.set(T.shelfStrip); s.opacity = Math.min(1, k * 1.4);
+    p.color.set(T.poolColor); p.opacity = k * T.shelfPool; p.blending = T.coneAdd ? THREE.AdditiveBlending : THREE.NormalBlending;
+  }
   boardPoint(px, py) { const B = BOARD; return [B.x - B.w / 2 + (px / 1536) * B.w, B.y + B.h / 2 - (py / 864) * B.h]; }
   buildCork() {
     const C = CORK, z = ROOM.z0 + 0.03;
@@ -662,6 +683,27 @@ class Room extends Builder {
     this.porthole.position.set(D.x, 1.68, z + 0.045); this.add(this.porthole, { cast: false, dynamic: true });
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.02, 8, 32), wh); rim.position.copy(this.porthole.position); this.add(rim);
     this.box(0.98, 0.015, 0.55, this.m('mat', 'mat', { roughness: 1 }), D.x, 0.008, z + 0.45, { cast: false, r: 0.006, seg: 1 });
+    // 交出去满一小时还没带回的人不占座位，门把手上挂一块信封牌：指着看是谁、等了多久，点了打开那个话题
+    const tag = this.late = new THREE.Group(), kx = knob.position.x; tag.name = 'late'; tag.position.set(kx, 1.03, z + 0.085); tag.visible = false; this.group.add(tag);
+    this.lateTex = this.own(canvasTex(260, 300));
+    this.lateMat = this.own(new THREE.MeshStandardMaterial({ map: this.lateTex, transparent: true, roughness: 0.85, emissive: '#ffffff', emissiveMap: this.lateTex, emissiveIntensity: this.T.noteEm * 0.5 }));
+    const cord = new THREE.Mesh(this.own(new THREE.TorusGeometry(0.05, 0.007, 8, 24)), this.m('rope', 'rope', { roughness: 1 })); cord.scale.y = 1.5; cord.position.y = -0.045;
+    const card = new THREE.Mesh(this.own(new RoundedBoxGeometry(0.27, 0.31, 0.012, 2, 0.006)), this.m('wood', 'wood')); card.position.y = -0.27;
+    const art = new THREE.Mesh(this.own(new THREE.PlaneGeometry(0.26, 0.3)), this.lateMat); art.position.set(0, -0.27, 0.0075);
+    for (const o of [cord, card, art]) { this.add(o, { parent: tag, cast: false, dynamic: true }); tag.add(o); }
+    this.hotspot('late', [kx, 1.12, z + 0.1], [[kx - 0.17, 0.58, z], [kx + 0.17, 1.12, z + 0.14]]); this.hot.late.off = true;
+  }
+  // color：交出去的那位成员（Muse）的颜色，画成封蜡和上沿的一道
+  drawLate(color) {
+    const g = this.lateTex.userData.ctx, W = 260, H = 300, x = 34, y = 84, w = 192, h = 128;
+    g.clearRect(0, 0, W, H); g.fillStyle = this.T.mailPaper; roundRect(g, 4, 4, W - 8, H - 8, 22); g.fill();
+    g.save(); g.clip(); g.fillStyle = color; g.fillRect(0, 0, W, 34); g.restore();
+    g.fillStyle = '#ffffff'; g.strokeStyle = 'rgba(70,56,40,0.62)'; g.lineWidth = 7; g.lineJoin = g.lineCap = 'round';
+    roundRect(g, x, y, w, h, 14); g.fill(); g.stroke();
+    g.beginPath(); g.moveTo(x + 8, y + 10); g.lineTo(W / 2, y + h * 0.58); g.lineTo(x + w - 8, y + 10); g.stroke();
+    dot(g, W / 2, y + h * 0.58, 21, color);
+    for (const k of [-1, 0, 1]) dot(g, W / 2 + k * 34, 254, 8, 'rgba(70,56,40,0.55)');   // 还在等
+    this.lateTex.needsUpdate = true;
   }
   buildWindow() {
     const T = this.T, W = WIN, x = ROOM.x0 + 0.005, wh = this.m('white', 'white', { roughness: 0.55 });
@@ -671,6 +713,7 @@ class Room extends Builder {
     this.glass.rotation.y = Math.PI / 2; this.glass.position.set(x + 0.012, yc, zc); this.add(this.glass, { cast: false, dynamic: true });
     this.skyPrev = this.own(canvasTex(256, 256));
     this.skyFade = new THREE.Mesh(this.glass.geometry, this.own(new THREE.MeshBasicMaterial({ map: this.skyPrev, transparent: true, depthWrite: false, toneMapped: false })));
+    this.skyFade.name = 'skyFade';
     this.skyFade.rotation.copy(this.glass.rotation); this.skyFade.position.copy(this.glass.position); this.skyFade.position.x += .001; this.skyFade.visible = false;
     this.skyFade.renderOrder = 1; this.skyFade.userData.fx = true; this.group.add(this.skyFade);
     // 雨、雪、云、平流雾共用一批窗内实例。裁剪在窗洞坐标里完成，窗框与帘布仍参与深度遮挡。
@@ -850,7 +893,8 @@ class Room extends Builder {
         z += 0.012 + (rb() < 0.3 ? 0.07 : 0);
       }
     }
-    const spineMat = RM.patchSpineMaterial(this.own(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.62, map: this.own(RM.spineAtlas()) })));
+    this.shelfLight = new THREE.Color(0, 0, 0);
+    const spineMat = RM.patchSpineMaterial(this.own(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.62, map: this.own(RM.spineAtlas()) })), this.shelfLight, [0.10, 0.55]);
     const bookGeo = this.own(RM.bookGeometry()), spineAttr = new Float32Array(books.length * 4);
     const inst = new THREE.InstancedMesh(bookGeo, spineMat, books.length);
     const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), S3 = new THREE.Vector3(), P3 = new THREE.Vector3(), C = new THREE.Color();
@@ -862,6 +906,12 @@ class Room extends Builder {
     bookGeo.setAttribute('aSpine', new THREE.InstancedBufferAttribute(spineAttr, 4));
     inst.castShadow = true; inst.receiveShadow = true; g.add(inst);
     this.books = inst; this.bookColors = cols;
+    // 层板灯：核验文献时才亮。四条细灯带嵌在层板前沿（合成一个网格），书脊和背板跟着亮，地上落一片暖光；不增加真正的灯
+    const strips = [1, 2, 3, 4].map((s) => new THREE.BoxGeometry(0.008, 0.016, z1 - z0 - 0.07).translate(SHELF.x1 + 0.003, (s < 4 ? 0.06 + s * 0.55 : h - 0.02) + 0.009, (z0 + z1) / 2));
+    this.shelfStrip = new THREE.Mesh(this.own(mergeGeometries(strips)), this.own(new THREE.MeshBasicMaterial({ transparent: true, toneMapped: false }))); strips.forEach((q) => q.dispose());
+    this.shelfSpill = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1.5, z1 - z0 + 0.7)), this.own(new THREE.MeshBasicMaterial({ map: this.tex.glow, transparent: true, depthWrite: false, toneMapped: false })));
+    this.shelfSpill.rotation.x = -Math.PI / 2; this.shelfSpill.position.set(SHELF.x1 + 0.42, 0.012, (z0 + z1) / 2);
+    for (const q of [this.shelfStrip, this.shelfSpill]) { q.visible = false; q.userData.fx = q.userData.dynamic = true; g.add(q); }
     this.rect(x, (z0 + z1) / 2, d, z1 - z0 + 0.05);
     const wood = this.m('wood', 'wood', { roughness: 0.76 }), rail = this.m('woodDark', 'woodDark');
     const a = Math.PI * 16 / 180, run = LADDER.h * Math.tan(a);
@@ -1013,6 +1063,7 @@ class Room extends Builder {
     for (const n of this.notes) n.material.emissiveIntensity = T.noteEm;
     this.shine.material.opacity = T.shine;
     this.patch.material.map = T.patchSoft ? this.patchSoftTex : this.patchTex;
+    if (this.shelfK) this.setShelf(this.shelfK);
   }
 }
 
@@ -1214,22 +1265,25 @@ class Desks extends Builder {
       this.mailSlots.push({ g: slot, mats: [paper, top], seal });
     }
   }
-  // v4.5 主持人的光：一束细而柔的暖光（加法混合的渐变锥）+ 座位周围一小圈光池 + 光里的浮尘 + 一盏真实的聚光灯，
-  // 整组跟着主持人的座位走（setHost 换人时按 Motion 的时长滑过去）。亮度 0–1 由 A 的 setHostLight 给（0 = 不画，0.5 = 平时，1 = 开场 / 总结）。
+  // v4.12 灯只照正在写的人：每位成员各有一束细而柔的暖光（渐变锥 + 脚下一小圈光池），亮度和位置由 setBeam 给，几个人同时写就各亮各的。
+  // 真正的聚光灯和光里的浮尘只有一份，只有一束光时跟着它（setSpot）。主持人平时只有皇冠和金色的椅子。
   buildHostLight() {
     const T = this.bank.T, H = 2.7, N = 22, rg = rng(41), g = (this.hostFx = new THREE.Group()); g.visible = false; this.group.add(g);
-    this.hl = { pos: new THREE.Vector3(), tgt: new THREE.Vector3(), has: false, level: this.room.hostLevel ?? 0, H, N };
+    this.hl = { level: 0, H, N };
     this.hlCone = this.own(new THREE.ShaderMaterial({
       uniforms: { uI: { value: 0 }, uColor: { value: new THREE.Color(T.coneColor) } },
       vertexShader: 'varying vec2 vUv; varying vec3 vN; void main(){ vUv = uv; vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: 'uniform float uI; uniform vec3 uColor; varying vec2 vUv; varying vec3 vN; void main(){ float h = vUv.y; float edge = smoothstep(0.05, 0.7, abs(vN.z)); float fall = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.45, 1.0, h)) * (0.4 + 0.6 * h); gl_FragColor = vec4(uColor, uI * edge * fall); }',
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     }));
-    const cone = this.hlConeMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.36, H, 40, 1, true), this.hlCone);
-    cone.position.y = RUG_TOP + H / 2; cone.userData.fx = true; cone.renderOrder = 5; g.add(cone); this.own(cone.geometry);
     this.hlPoolMat = this.own(new THREE.MeshBasicMaterial({ map: this.room.tex.pool, color: T.poolColor, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
-    const pool = new THREE.Mesh(new THREE.CircleGeometry(0.78, 48), this.hlPoolMat);
-    pool.rotation.x = -Math.PI / 2; pool.position.y = RUG_TOP + 0.006; pool.userData.fx = true; pool.renderOrder = 1; g.add(pool); this.own(pool.geometry);
+    const coneGeo = this.own(new THREE.CylinderGeometry(0.03, 0.36, H, 40, 1, true)), poolGeo = this.own(new THREE.CircleGeometry(0.78, 48).rotateX(-Math.PI / 2));
+    this.beams = {};
+    for (const [i, id] of this.L.ids.entries()) {
+      const b = new THREE.Group(), cone = new THREE.Mesh(coneGeo, i ? this.own(this.hlCone.clone()) : this.hlCone), pool = new THREE.Mesh(poolGeo, i ? this.own(this.hlPoolMat.clone()) : this.hlPoolMat);
+      cone.position.y = H / 2; cone.renderOrder = 5; pool.position.y = 0.006; pool.renderOrder = 1; cone.userData.fx = pool.userData.fx = true;
+      b.add(cone, pool); b.visible = false; this.group.add(b); this.beams[id] = { g: b, cone: cone.material, pool: pool.material, k: 0 };
+    }
     const pos = new Float32Array(N * 3), ph = new Float32Array(N);
     this.hlSeeds = Array.from({ length: N }, () => ({ a: rg() * TAU, rr: Math.sqrt(rg()) * 0.8, y: rg(), sp: 0.03 + rg() * 0.05, w: 0.6 + rg() * 1.2 }));
     for (let i = 0; i < N; i++) ph[i] = rg();
@@ -1247,22 +1301,29 @@ class Desks extends Builder {
   // 暗主题用加法混合（发光），亮主题用正常混合的暖色（白底上加法看不出来）
   applyHostTheme(T) {
     const add = !!T.coneAdd;
-    this.hlCone.uniforms.uColor.value.set(T.coneColor); this.hlDust.uniforms.uColor.value.set(T.dustColor); this.hlPoolMat.color.set(T.poolColor); this.hlSpot.color.set(T.spot);
-    for (const m of [this.hlCone, this.hlDust, this.hlPoolMat]) { m.blending = add ? THREE.AdditiveBlending : THREE.NormalBlending; m.needsUpdate = true; }
-    this.hlTheme = T; this.applyHostLevel();
+    this.hlDust.uniforms.uColor.value.set(T.dustColor); this.hlSpot.color.set(T.spot);
+    for (const b of Object.values(this.beams)) { b.cone.uniforms.uColor.value.set(T.coneColor); b.pool.color.set(T.poolColor); if (b.shown > 0) { b.cone.uniforms.uI.value = T.coneI * 0.75 * b.shown; b.pool.opacity = T.poolI * 0.7 * b.shown; } }
+    for (const m of [this.hlDust, ...Object.values(this.beams).flatMap((b) => [b.cone, b.pool])]) { m.blending = add ? THREE.AdditiveBlending : THREE.NormalBlending; m.needsUpdate = true; }
+    this.hlTheme = T; this.setSpot(this.hl.level);
   }
-  setHostLight(level) { this.hl.level = this.room.hostLevel = clamp(level, 0, 1); this.applyHostLevel(); }
-  applyHostLevel() {
-    const T = this.hlTheme || this.bank.T, k = this.hl.level, on = k > 0.003 && this.hl.has;
-    this.hostFx.visible = on;
-    this.hlCone.uniforms.uI.value = T.coneI * 0.75 * k; this.hlPoolMat.opacity = T.poolI * 0.7 * k; this.hlDust.uniforms.uI.value = T.dustI * 0.8 * k; this.hlSpot.intensity = T.spotI * 0.45 * k;
+  // 一位成员的那束光：亮度 0–1（0 不画，1 是站在椅子上总结），照在地面的哪一点
+  setBeam(id, k, x, y, z) {
+    const b = this.beams[id]; if (!b) return;
+    b.k = k; b.g.visible = k > 0.003; if (!b.g.visible) return;
+    b.g.position.set(x, y, z);
+    if (b.shown !== k) { const T = this.hlTheme; b.shown = k; b.cone.uniforms.uI.value = T.coneI * 0.75 * k; b.pool.opacity = T.poolI * 0.7 * k; }
   }
+  setSpot(k, x, z) {
+    const T = this.hlTheme; this.hl.level = k; this.hostFx.visible = k > 0.003;
+    if (x != null) this.hostFx.position.set(x, 0, z);
+    this.hlDust.uniforms.uI.value = T.dustI * 0.8 * k; this.hlSpot.intensity = T.spotI * 0.45 * k;
+  }
+  // 桌面和地毯上那片暖光跟着吊灯的亮度走
+  setWarm() { this.warmMat.opacity = this.bank.T.warmI * clamp(this.lampLight.intensity / (this.bank.T.dark ? 7.36 : 2.64), 0, 1.15); }
   tickHost(dt, t, reduced) {
     if (this.bounces.length) this.tickBounce(dt);
-    this.warmMat.opacity = this.bank.T.warmI * clamp(this.lampLight.intensity / (this.bank.T.dark ? 7.36 : 2.64), 0, 1.15);
-    const h = this.hl; if (!h.has) return;
-    if (reduced || h.pos.distanceToSquared(h.tgt) < 1e-6) h.pos.copy(h.tgt); else h.pos.x = damp(h.pos.x, h.tgt.x, 3 / ((Motion.dur.slow + Motion.dur.base) / 2000), dt), h.pos.z = damp(h.pos.z, h.tgt.z, 3 / ((Motion.dur.slow + Motion.dur.base) / 2000), dt);
-    this.hostFx.position.set(h.pos.x, 0, h.pos.z);
+    this.setWarm();
+    const h = this.hl;
     this.hlDust.uniforms.uT.value = t;
     this.hlDustPts.visible = this.hostFx.visible && document.hasFocus() && !reduced;
     if (this.hlDustPts.visible) {
@@ -1297,7 +1358,7 @@ class Desks extends Builder {
     const id = kind + ':' + key, old = this.bounces.find((b) => b.id === id);
     if (old) old.age = 0; else this.bounces.push({ id, kind, key, age: 0 });
   }
-  animating() { return this.bounces.length > 0 || (this.hl && this.hl.has && this.hl.level > 0.003 && this.hl.pos.distanceToSquared(this.hl.tgt) > 1e-6); }
+  animating() { return this.bounces.length > 0; }
   tickBounce(dt) {
     const T = Motion.dur.slow / 1000, down = 0.3;
     for (let i = this.bounces.length - 1; i >= 0; i--) {
@@ -1314,7 +1375,6 @@ class Desks extends Builder {
   setHost(id) {
     this.room.hostId = id || null;   // 桌子区因成员变化重建时，新的一批自动沿用
     const slot = id && this.items[id] ? this.items[id].chair.userData.slot : -1;
-    if (slot >= 0) { const s = this.L.seat[id], h = this.hl; h.tgt.set(s.chairX, 0, s.chairZ); if (!h.has) { h.pos.copy(h.tgt); h.has = true; this.hostFx.position.set(h.pos.x, 0, h.pos.z); } this.applyHostLevel(); }
     if (slot === this.hostSlot) return;
     const prev = this.hostSlot; this.hostSlot = slot;
     this.hostChair.count = this.hostCushion.count = this.hostTrim.count = this.hostBooster.count = slot < 0 ? 0 : 1;
@@ -1322,7 +1382,7 @@ class Desks extends Builder {
   }
   tiltLid(lid, angle, force = false) {
     if (!force && Math.abs(angle - lid.rotation.x) < 0.00001) return;
-    lid.rotation.x = angle; lid.updateMatrix();
+    lid.rotation.x = angle; lid.position.y = 0.034 + 0.029 * clamp(-angle * 4 / Math.PI - 1, 0, 1); lid.updateMatrix();   // 快合上时抬高一点，盖在键帽上面，不会被键帽顶穿
     this.lids.setMatrixAt(lid.userData.slot, this.partMatrix.multiplyMatrices(lid.parent.matrix, lid.matrix));
     this.lids.instanceMatrix.needsUpdate = true;
   }
@@ -1420,8 +1480,13 @@ class Nav {
     const extra = this.chairs.concat(people || []), start = [ax, az], end = [bx, bz];
     if (Math.hypot(ax - bx, az - bz) < .001 && this.clear(ax, az) >= r) return this.smooth([start, end], r, extra);
     // 只有本人进出座位才开放椅面的径向短段；其余路段连自己的空椅也绕开。
+    // 真的坐着、或正沿椅子的朝向进出，才算在座位里；只是挨着椅子站，从那里按普通空地走，不能横穿椅面。
+    const seated = (c, x, z) => {
+      const dx = x - c.x, dz = z - c.z, sn = Math.sin(c.theta), cs = Math.cos(c.theta);
+      return Math.hypot(dx, dz) < c.r + r && Math.abs(dx * cs - dz * sn) < .12 && dx * sn + dz * cs > -.12;
+    };
     const gate = (x, z) => {
-      const chair = this.chairs.find((c) => (c.id === owner || Array.isArray(owner) && owner.includes(c.id)) && Math.hypot(x - c.x, z - c.z) < c.r + r + .04);
+      const chair = this.chairs.find((c) => (c.id === owner || Array.isArray(owner) && owner.includes(c.id)) && seated(c, x, z));
       if (!chair) return null;
       const d = chair.r + r + .09;
       return [chair.x + Math.sin(chair.theta) * d, chair.z + Math.cos(chair.theta) * d];
@@ -1581,13 +1646,40 @@ class Confetti {
 }
 
 /* ───────── 议题板 ───────── */
+// 状态的颜色和记号都取自 状态.js，和面板、头顶标签是同一套。议题板自己有深有浅（夜航是白屏，黑曜是黑屏），按屏幕底色取
+const ST_TONE = { run: 'run', slow: 'run', start: 'run', done: 'done', fail: 'fail', stop: 'stop', out: 'stop' };
+let stColors = null;
+function stateColor(kind, dark) {
+  const NS = globalThis.NowState; if (!NS) return Pal.status(kind === 'fail' ? 'critical' : kind === 'queue' ? 'warning' : 'good');
+  if (!stColors) {
+    const read = (at) => Object.fromEntries([...(NS.CSS.split(at + '{')[1] || '').split('}')[0].matchAll(/--st-(\w+):(#\w+)/g)].map((m) => [m[1], m[2]]));
+    stColors = { light: read(':root'), dark: read('[data-theme="obsidian"]') };
+  }
+  return stColors[dark ? 'dark' : 'light'][ST_TONE[kind] || 'wait'];
+}
+const markShapes = new Map();
+function drawMark(g, kind, x, y, size, color, part = 'all') {
+  const NS = globalThis.NowState; if (!NS) { dot(g, x, y, size * .27, color); return; }
+  const key = kind + ':' + part;
+  if (!markShapes.has(key)) {
+    const svg = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + NS.glyph(kind, 6.4, part) + '</svg>', 'image/svg+xml'), n = (e, k) => +(e.getAttribute(k) || 0);
+    markShapes.set(key, [...svg.querySelectorAll('circle,rect,path')].map((e) => {
+      const p = e.localName === 'path' ? new Path2D(e.getAttribute('d')) : new Path2D();
+      if (e.localName === 'circle') p.arc(n(e, 'cx'), n(e, 'cy'), n(e, 'r'), 0, TAU); else if (e.localName === 'rect') p.roundRect(n(e, 'x'), n(e, 'y'), n(e, 'width'), n(e, 'height'), n(e, 'rx'));
+      return { p, fill: e.getAttribute('fill') !== 'none', w: n(e, 'stroke-width'), dash: (e.getAttribute('stroke-dasharray') || '').split(' ').filter(Boolean).map(Number), a: +(e.getAttribute('opacity') ?? 1) };
+    }));
+  }
+  g.save(); g.translate(x, y); g.scale(size / 16, size / 16); g.lineCap = g.lineJoin = 'round'; g.fillStyle = g.strokeStyle = color; const a = g.globalAlpha;
+  for (const s of markShapes.get(key)) { g.globalAlpha = a * s.a; if (s.fill) g.fill(s.p); else { g.lineWidth = s.w; g.setLineDash(s.dash); g.stroke(s.p); } }
+  g.restore();
+}
 function boardColors(T, lit) {
   if (lit) {
-    // 亮主题：白屏深字；黑曜：深色屏幕上发光的暖白字（像夜里开着的显示器），卡片是石墨灰
+    // 亮主题：白屏深字；黑曜：深色屏幕上发光的暖白字（像夜里开着的显示器），卡片是石墨灰。同样的字，发光的白底会把笔画吃细，所以白屏上的人名用深墨色、粗一档
     const dk = !!T.boardDark;
-    return { bg: T.boardOn, ink: T.ink1, ink2: T.ink2, ink3: T.ink3, card: T.boardCard, cardsBg: T.boardCardsBg || '#F2F1EE', gold: T.gold, goldSoft: T.goldSoft,
+    return { bg: T.boardOn, ink: T.ink1, ink2: T.ink2, ink3: T.ink3, name: dk ? T.ink2 : T.ink1, nameW: dk ? 600 : 700, card: T.boardCard, cardsBg: T.boardCardsBg || '#F2F1EE', gold: T.gold, goldSoft: T.goldSoft,
       shadow: T.boardShadow || (T.dark ? 'rgba(10,14,30,0.22)' : 'rgba(20,24,40,0.16)'),
-      tint: dk ? 'rgba(255,255,255,0.075)' : T.dark ? 'rgba(20,26,46,0.06)' : 'rgba(20,26,46,0.045)',
+      tint: dk ? 'rgba(255,255,255,0.075)' : T.dark ? 'rgba(20,26,46,0.06)' : 'rgba(20,26,46,0.045)', track: dk ? 'rgba(255,255,255,0.15)' : 'rgba(20,26,46,0.32)',
       stack: dk ? '#000000' : '#8890a6', stackK: dk ? 0.3 : 0.1 };
   }
   const [r, g, b] = T.offInk; return { bg: T.boardOff, ink: `rgba(${r},${g},${b},0.6)`, ink2: `rgba(${r},${g},${b},0.42)`, ink3: `rgba(${r},${g},${b},0.3)`, tint: `rgba(${r},${g},${b},0.06)` };
@@ -1628,13 +1720,13 @@ function drawChip(g, c, x, y, P) {
   let tx = x + CHIP.pad;
   if (c.mod) { crown(g, tx + CHIP.crown / 2, cy - 1, CHIP.crown, P.gold); tx += CHIP.crown + 10; }
   if (c.color) { dot(g, tx + CHIP.dot, cy, CHIP.dot, c.color); tx += CHIP.dot * 2 + CHIP.gap; }
-  g.fillStyle = P.ink2; g.textBaseline = 'middle'; g.fillText(c.label, tx, cy + 2); g.textBaseline = 'alphabetic';
+  g.fillStyle = P.name; g.textBaseline = 'middle'; g.fillText(c.label, tx, cy + 2); g.textBaseline = 'alphabetic';
   return w;
 }
 function arrow(g, x, y, w, color) { g.save(); g.strokeStyle = color; g.lineWidth = 4; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y); g.moveTo(x + w - 12, y - 11); g.lineTo(x + w, y); g.lineTo(x + w - 12, y + 11); g.stroke(); g.restore(); }
 // 一行胶囊：放不下时余下的合成一枚「+N」，第一枚（主持人 / 提问的人）永远留着
 function chipRow(g, chips, x0, y, maxW, P) {
-  g.font = F(600, CHIP.font);
+  g.font = F(P.nameW, CHIP.font);
   const items = chips.map((c) => (c.arrow ? { arrow: true, w: 56 } : { ...c, w: chipW(g, c) }));
   const span = (k) => items.slice(0, k).reduce((a, it) => a + it.w, 0) + Math.max(0, k - 1) * CHIP.sp;
   let n = items.length;
@@ -1655,32 +1747,49 @@ function drawBoard(tex, B, T, now, anim, rects) {
   const lit = B.mode !== 'idle' && B.mode !== 'night', P = boardColors(T, lit);
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.letterSpacing = '0px'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   g.fillStyle = B.mode === 'cards' ? P.cardsBg : P.bg; g.fillRect(0, 0, W, H);
-  const good = Pal.status('good'), bad = Pal.status('critical'), warn = Pal.status('warning');
+  const good = Pal.status('good'), bad = Pal.status('critical');
   const X = 96;
   B.dot = null;
   if (B.mode === 'idle') {
-    // 左：上一场的标题；右：今天的场数（一个大数字）。"上一场""今天"两个小标签不画——它们在悬停标签和读屏里
-    g.textAlign = 'right'; g.font = F(300, 260); const num = String(B.today || 0), nw = g.measureText(num).width;
-    g.fillStyle = P.ink; g.fillText(num, W - X, MID + 92); g.textAlign = 'left';
+    // 左：上一场的结果和标题；右：今天几场。小标签写明这是已经过去的事，数字带单位，不会看成正在进行
+    const y0 = MID - 118, none = !B.last && !B.today, num = String(B.today || 0), unit = tr('studio.board.unit'); let nw = 0;
+    if (!none) {
+      g.textAlign = 'right'; g.fillStyle = P.ink2; g.font = F(600, 64); const uw = unit ? g.measureText(unit).width + 14 : 0; g.fillText(unit, W - X, y0 + 262);
+      g.fillStyle = P.ink; g.font = F(300, 230); nw = g.measureText(num).width + uw; g.fillText(num, W - X - uw, y0 + 262);
+      g.fillStyle = P.ink2; g.font = F(600, 48); g.fillText(tr('studio.board.today'), W - X, y0 + 34); nw = Math.max(nw, g.measureText(tr('studio.board.today')).width); g.textAlign = 'left';
+    }
     const tw = W - 2 * X - nw - 110;
-    if (B.last) { g.font = F(700, 88); g.fillStyle = P.ink; const lines = wrapText(g, B.last, tw, 3), y0 = MID + 31 - (lines.length - 1) * 55; lines.forEach((l, i) => g.fillText(l, X, y0 + i * 110)); }
-    else { g.font = F(600, 76); g.fillStyle = P.ink2; g.fillText(fitText(g, tr('studio.board.todayNone'), tw), X, MID + 26); }
+    if (B.last) {
+      const NS = globalThis.NowState, kind = NS && B.lastState && NS.word(B.lastState, curLang()) ? NS.kind(B.lastState) : null;
+      g.font = F(600, 48); g.fillStyle = P.ink2; const cap = tr('studio.board.last'); g.fillText(cap, X, y0 + 34);
+      if (kind) { const x = X + g.measureText(cap).width + 44; drawMark(g, kind, x, y0 + 17, 44, P.ink2); g.fillText(NS.word(B.lastState, curLang()), x + 34, y0 + 34); }
+      g.font = F(700, 84); g.fillStyle = P.ink; wrapText(g, B.last, tw, 2).forEach((l, i) => g.fillText(l, X, y0 + 150 + i * 104));
+    } else { g.font = F(600, 76); g.fillStyle = P.ink2; g.fillText(fitText(g, tr('studio.board.todayNone'), tw), X, MID + 26); }
   } else if (B.mode === 'night') {
     const mx = W / 2, my = MID;
     // 弯月：先画满月，再用屏幕底色盖掉一块（不用挖透明洞——贴图不透明，挖出来的洞会变成黑色）
     g.fillStyle = P.ink2; g.beginPath(); g.arc(mx, my, 64, 0, TAU); g.fill(); g.fillStyle = P.bg; g.beginPath(); g.arc(mx + 32, my - 22, 58, 0, TAU); g.fill();
   } else if (B.mode === 'single') {
-    // 阶段胶囊（带跳动的状态点）· 标题（三行内，平衡换行）· 谁在场（主持人在最前、戴金色小皇冠；单问是「谁 → 谁」）；计时在胶囊同一行的右端
-    const clock = B.started ? mmss(now - B.started) : '';
-    g.font = F(700, 92); const lines = wrapText(g, B.title, W - 2 * X, 3), chips = B.chips || [];
-    const blockH = 196 + (lines.length - 1) * 108 + (chips.length ? 40 + CHIP.h : 22), y0 = Math.round(MID - blockH / 2);
-    g.font = F(700, 46); const pw = g.measureText(B.phase).width + 112;
-    g.fillStyle = B.queued ? Pal.rgba(warn, 0.14) : P.tint; roundRect(g, X, y0, pw, 84, 42); g.fill();
-    dot(g, X + 42, y0 + 42, 12, B.queued ? warn : good); B.dot = [X + 42, y0 + 42]; g.fillStyle = B.queued ? warn : P.ink; g.fillText(B.phase, X + 74, y0 + 58);
+    // 第一行：状态记号 + 走到哪一步，右端是计时；下面是标题（三行内，平衡换行，永远在计时下面，不会叠上）；最后一行是谁在场（主持人在最前、戴金色小皇冠；单问是「谁 → 谁」）。核验由系统来做，最后一行换成进度
+    const clock = B.started ? mmss(now - B.started) : '', kind = B.kind || (B.queued ? 'queue' : 'run'), tone = stateColor(B.held && ['run','slow','start'].includes(kind) ? 'wait' : kind, !!T.boardDark), clockFont = F(T.boardDark ? 300 : 500, 132);
+    g.font = clockFont; const clockW = clock ? g.measureText(clock).width : 0;
+    g.font = F(700, 92); const lines = wrapText(g, B.title, W - 2 * X, 3), chips = B.chips || [], under = clockW && g.measureText(lines[0] || '').width > W - 2 * X - clockW - 40 ? 30 : 0;
+    const top = 212 + under, last = top + (lines.length - 1) * 108, blockH = last + (B.verify || chips.length ? 40 + CHIP.h : 22), y0 = Math.round(MID - blockH / 2), yc = y0 + 48;
+    // 步骤字：最长的一句（质询 1 · 正在收尾 · 5 分钟没动静）也不碰右端的计时，放不下就缩小
+    g.font = F(700, 60); const stepW = W - 2 * X - 140 - (clockW ? clockW + 48 : 0), sf = Math.max(42, Math.min(60, Math.floor(60 * stepW / g.measureText(B.step || B.phase).width)));
+    g.font = F(700, sf); const step = fitText(g, B.step || B.phase, stepW), pw = g.measureText(step).width + 140;
+    g.fillStyle = P.tint; roundRect(g, X, yc - 50, pw, 100, 50); g.fill();
+    const live = !B.held && (kind === 'run' || kind === 'slow'); drawMark(g, kind, X + 54, yc, 56, tone, live && globalThis.NowState ? 'core' : 'all'); if (live) B.dot = [X + 54, yc, 56 / 44];
+    g.fillStyle = tone; g.fillText(step, X + 98, yc + Math.round(sf * .35));
     g.font = F(700, 92); g.fillStyle = P.ink;
-    lines.forEach((l, i) => g.fillText(l, X, y0 + 196 + i * 108));
-    if (chips.length) chipRow(g, chips, X, y0 + 196 + (lines.length - 1) * 108 + 40, W - 2 * X, P);
-    if (clock) { g.textAlign = 'right'; g.font = F(T === THEMES.porcelain ? 500 : 300, 132); g.fillStyle = P.ink; g.fillText(clock, W - X, y0 + 90); g.textAlign = 'left'; }
+    lines.forEach((l, i) => g.fillText(l, X, y0 + top + i * 108));
+    if (B.verify) {
+      const [n, all] = B.verify, text = n + '/' + all, y = y0 + last + 40 + CHIP.h / 2, h = 22;
+      g.font = F(700, 92); g.textAlign = 'right'; g.fillStyle = P.ink; g.fillText(text, W - X, y + 33); g.textAlign = 'left';   // 和标题一样粗：核验时最要紧的就是这个数，整间屋子的镜头里也要看得清
+      const w = W - 2 * X - g.measureText(text).width - 48;
+      g.fillStyle = P.track; roundRect(g, X, y - h / 2, w, h, h / 2); g.fill(); g.fillStyle = tone; if (n > 0) { roundRect(g, X, y - h / 2, Math.max(h, w * Math.min(1, n / all)), h, h / 2); g.fill(); }
+    } else if (chips.length) chipRow(g, chips, X, y0 + last + 40, W - 2 * X, P);
+    if (clock) { g.textAlign = 'right'; g.font = clockFont; g.fillStyle = P.ink; g.fillText(clock, W - X, yc + 47); g.textAlign = 'left'; }
   } else if (B.mode === 'cards') {
     // 几张便签卡并排：标题 + 底部状态条。正在议题板上的那一场，状态条里的点会跳动（代替"当前"两个字）；不再有眉题，几张卡本身就说明了
     const n = rects.length, fs = n >= 4 ? 52 : n === 3 ? 58 : 66;
@@ -1710,23 +1819,24 @@ function drawBoard(tex, B, T, now, anim, rects) {
       g.font = F(700, fs); g.fillStyle = P.ink;
       wrapText(g, cd.title, cw - 72, 6).forEach((l, i) => g.fillText(l, x + 36, yy + 138 + i * (fs + 16)));
       const bh = 104, by = yy + ch - bh - 20;
-      g.fillStyle = cd.queued ? Pal.rgba(warn, 0.12) : P.tint; roundRect(g, x + 20, by, cw - 40, bh, 20); g.fill();
+      const kind = cd.kind || (cd.queued ? 'queue' : 'run'), tone = stateColor(B.held && ['run','slow','start'].includes(kind) ? 'wait' : kind, !!T.boardDark), focus = !B.held && cd.focus && (kind === 'run' || kind === 'slow');
+      g.fillStyle = P.tint; roundRect(g, x + 20, by, cw - 40, bh, 20); g.fill();
       if (cd.paper) {
         const px = x + 56, py = by + bh / 2;
         g.save(); g.translate(px,py); g.lineWidth = 5; g.lineJoin = 'round'; g.strokeStyle = P.ink; g.fillStyle = P.card;
         g.beginPath(); g.moveTo(-26,-5); g.lineTo(25,-17); g.lineTo(11,21); g.lineTo(-2,6); g.closePath(); g.fill(); g.stroke();
         g.beginPath(); g.moveTo(-2,6); g.lineTo(25,-17); g.stroke(); g.restore();
       } else {
-        dot(g, x + 58, by + bh / 2, 12, cd.queued ? warn : good); if (cd.focus) B.dot = [x + 58, by + bh / 2];
+        drawMark(g, kind, x + 56, by + bh / 2, 40, tone, focus && globalThis.NowState ? 'core' : 'all'); if (focus) B.dot = [x + 56, by + bh / 2, 40 / 44];
       }
       g.font = F(600, 40); g.fillStyle = P.ink2;
       if (cd.paper) {
         g.fillText(fitText(g, cd.label, cw - 116), x + 86, by + 45);
         g.fillText(fitText(g, cd.recipient, cw - 116), x + 86, by + 90);
-      } else if (cd.queued && cd.status.includes(' · ')) {
-        const [label, ahead] = cd.status.split(' · ');
-        g.fillText(label, x + 86, by + 44, cw - 115);
-        g.fillText(ahead, x + 86, by + 88, cw - 115);
+      } else if (cd.status.includes(' · ') && g.measureText(cd.status).width > cw - 132) {   // 一行放不下：谁在第一行，走到哪一步在第二行
+        const [who, ...rest] = cd.status.split(' · ');
+        g.fillText(fitText(g, who, cw - 132), x + 86, by + 45);
+        g.fillText(fitText(g, rest.join(' · '), cw - 132), x + 86, by + 89);
       } else g.fillText(fitText(g, cd.status, cw - 132), x + 86, by + bh / 2 + 14);
     });
   } else if (B.mode === 'done' || B.mode === 'error') {
@@ -1743,9 +1853,11 @@ function drawBoard(tex, B, T, now, anim, rects) {
       const s = u <= 0 ? 0 : u < kn ? L1 * Motion.ease.standard(u / kn) : L1 + L2 * Motion.ease.accelerate((u - kn) / (1 - kn));
       if (s > 0) { g.lineWidth = 20; g.beginPath(); g.moveTo(...pts[0]); if (s <= L1) g.lineTo(pts[0][0] + (pts[1][0] - pts[0][0]) * s / L1, pts[0][1] + (pts[1][1] - pts[0][1]) * s / L1); else { g.lineTo(...pts[1]); const u = (s - L1) / L2; g.lineTo(pts[1][0] + (pts[2][0] - pts[1][0]) * u, pts[1][1] + (pts[2][1] - pts[1][1]) * u); } g.stroke(); }
     } else if (k2 > 0) { g.globalAlpha = k2; g.fillStyle = tone; roundRect(g, cx - 10, cy - 68, 20, 88, 10); g.fill(); dot(g, cx, cy + 54, 13, tone); g.globalAlpha = 1; }
-    const tx = cx + r + 84;
-    g.font = F(750, 120); g.fillStyle = P.ink; g.fillText(isDone ? tr('studio.board.done') : tr('studio.board.error'), tx, MID - 14);
-    g.font = F(600, 56); g.fillStyle = P.ink2; g.fillText(fitText(g, B.title, W - tx - X), tx, MID + 84);
+    const tx = cx + r + 84, up = B.who ? 42 : 0;
+    const head = tr(isDone ? 'studio.board.done' : 'studio.board.error'); g.font = F(750, 120);
+    g.font = F(750, Math.min(120, Math.floor(120 * (W - tx - X * .6) / g.measureText(head).width))); g.fillStyle = P.ink; g.fillText(head, tx, MID - 14 - up);   // 英文长，缩到放得下
+    g.font = F(600, 56); g.fillStyle = P.ink2; g.fillText(fitText(g, B.title, W - tx - X), tx, MID + 84 - up);
+    if (B.who) { const c = stateColor('fail', !!T.boardDark); drawMark(g, 'fail', tx + 20, MID + 127, 44, c); g.font = F(600, 50); g.fillStyle = c; g.fillText(fitText(g, B.who, W - tx - X - 60), tx + 56, MID + 145); }
   }
   g.restore(); tex.needsUpdate = true;
 }
@@ -1889,8 +2001,38 @@ function ladderAt(vu) {
   if (vu < LADDER_T.down) return { rung: LADDER_STOP - steps((vu - VERIFY.top) / (LADDER_T.down - VERIFY.top)), walk: 1 };
   return { rung: 0, walk: 1 - smooth01((vu - LADDER_T.down) / (VERIFY.hand - LADDER_T.down)) };
 }
-function jobsOf(st) { return (Array.isArray(st.jobs) ? st.jobs : [st.job]).filter((j) => j && !['done','error','interrupted'].includes(j.state)); }
+/* v4.12 后端给每一场算好一份 now：走到哪一步、每一席在写、交了稿、在等还是没答上。有它就照它演，不再从活动记录里猜；
+   没有 now 的（旧数据、演示里的排练、没有载入 状态.js 的页面）仍按原来的办法推断。接口见 codex任务/v4.12-接口约定.md。 */
+function jobsOf(st) {
+  return (Array.isArray(st.jobs) ? st.jobs : [st.job]).filter(Boolean).map((j) => {
+    const now = nowOf(st, j);
+    if (!now) return j.now ? { ...j, now: null } : j;
+    return { ...j, now, state: now.state === 'starting' ? 'running' : now.state || j.state, phase: STEP_OF[now.phase] || (now.phase ? null : j.phase), round: now.round ?? j.round, started: Number.isFinite(now.began) ? now.began * 1000 : j.started };
+  }).filter((j) => !OVER.has(j.state));
+}
+const OVER = new Set(['done', 'error', 'interrupted', 'stopped']);
+const STEP_OF = { open: 'opening', cross: 'round', summary: 'summary', verify: 'verify' };
+const SEAT_ORDER = ['write', 'start', 'fail', 'done', 'wait'];   // 一位成员占几席、同时在几场里：排在前面的说了算
+function nowOf(st, j) {
+  const n = globalThis.NowState && (st.live?.[j.id]?.now || j.now);
+  return n && Array.isArray(n.seats) ? n : null;
+}
+// 这位成员在这一场里最要紧的那一席；席位里没有他、但名单上写着没答上的（中途换下的主持人）也算
+function seatOf(j, e) {
+  let best = null;
+  for (const s of j.now.seats) if (Mem.canon(s.id) === e && (!best || SEAT_ORDER.indexOf(s.state) < SEAT_ORDER.indexOf(best.state))) best = s;
+  if (best?.state !== 'write' && best?.state !== 'start' && j.now.failed?.some((x) => Mem.canon(x) === e)) return { ...best, id: e, state: 'fail' };
+  return best;
+}
+const failedOf = (j) => [...new Set([...(j.now?.seats || []).filter((s) => s.state === 'fail').map((s) => s.id), ...(j.now?.failed || [])].map(Mem.canon).filter(Boolean))];
+const word = (key, vars) => globalThis.NowState.word(key, curLang(), vars);
 function jobCast(j, live) {
+  if (j.now?.seats.length) {
+    const who = (want) => [...new Set(j.now.seats.filter((s) => want(s.role || s.seat)).map((s) => Mem.canon(s.id)).filter(Boolean))];
+    const engines = who((r) => r !== 'mod' && r !== 'ask'), mod = who((r) => r === 'mod')[0] || null, asker = who((r) => r === 'ask')[0];
+    const sender = j.kind === 'ask' ? asker || Mem.canon(live?.flow?.find((f) => f.k === 'ask')?.from || j.sender || 'user') : null;
+    return { engines, mod, sender, lost: failedOf(j).filter((e) => e !== mod && e !== sender && !engines.includes(e)) };
+  }
   const seats = live?.seats || {}, roles = Object.entries(seats).filter(([seat]) => seat !== 'mod');
   const engines = j.kind === 'ask' && seats.ask ? [seats.ask] : roles.length ? roles.map(([, e]) => e) : j.engines || [];
   return { engines: [...new Set(engines.filter(Boolean).map(Mem.canon))],
@@ -1936,15 +2078,31 @@ function agPresence(st, previous, now) {
   }
   return { flag, at, offline: off && !(latest > at && now - latest <= 60) };
 }
-function partsOf(j) { return [...new Set([...(j.engines || []), j.mod, j.sender].filter(Boolean).map(Mem.canon))]; }
+function partsOf(j) { return [...new Set([...(j.engines || []), j.mod, j.sender, ...(j.lost || [])].filter(Boolean).map(Mem.canon))]; }
 function jobColors(j) { const es = (j.engines || []).map(Mem.canon).filter(Boolean); if (j.kind === 'ask' || es.length < 2) return [Pal.agent(es[0] || j.sender || '')]; return es.map((e) => Pal.agent(e)); }
-function phaseText(j, rehearsal = false) {
-  if (j.state === 'queued') return Number.isInteger(j.queue?.ahead) && j.queue.ahead >= 0
-    ? tr('studio.queue.ahead', {n:j.queue.ahead}) : tr('studio.board.queued');
+// 走到哪一步：「质询 1」「核验 3/9」「排队 · 前面 1 个」。面板、小窗、轨道、小屋同一套词
+function nowPhase(j) {
+  const n = j.now;
+  if (n.state === 'queued') return word('queued') + (n.ahead > 0 ? ' · ' + word('ahead', { n: n.ahead }) : '');
+  if (n.state !== 'running') return word(n.state) || word('unknown');
+  const step = globalThis.NowState.phase(n, curLang()) || word('running'), still = n.seats.filter((s) => s.state === 'write').map((s) => globalThis.NowState.quietFor(s));
+  return [n.phase === 'verify' && n.verify ? step + ' ' + n.verify.join('/') : step, n.wrapping && tr('studio.board.wrapping'),
+    still.length && still.every(Boolean) && word('quiet', { t: globalThis.NowState.span(Math.min(...still), curLang()) })].filter(Boolean).join(' · ');
+}
+// 议题板上的状态记号：还有人在写就是进行中；写的人都很久没动静了是空心的
+function markOf(j) {
+  if (!j.now) return j.state === 'queued' ? 'queue' : 'run';
+  if (j.now.state !== 'running') return { queued: 'queue', starting: 'start' }[j.now.state] || 'unknown';
+  const writing = j.now.seats.filter((s) => s.state === 'write');
+  return writing.length && writing.every((s) => globalThis.NowState.quietFor(s)) ? 'slow' : 'run';
+}
+function phaseText(j) {
+  if (j.now) return nowPhase(j);
+  if (j.state === 'queued') return j.queue?.ahead > 0 ? tr('studio.queue.ahead', {n:j.queue.ahead}) : tr('studio.board.queued');
   if (j.agStarting) return j.progressText;
-  if (j.kind === 'ask') return tr('studio.board.answering', { name: Mem.name(Mem.canon((j.engines || [])[0])) });
+  if (j.kind === 'ask') return tr('studio.board.phase.ask');
   if (j.phase === 'summary') return tr('studio.board.phase.summary');
-  if (j.phase === 'verify') return tr(rehearsal ? 'studio.board.phase.verify' : 'studio.board.phase.systemVerify');
+  if (j.phase === 'verify') return tr('studio.board.phase.verify');
   return (j.round || 0) >= 1 ? tr('studio.board.phase.round', { n: j.round }) : tr('studio.board.phase.opening');
 }
 // 圆桌一轮只有一个主讲人。时钟从这一场、这一轮开始，轮询不会重置它。
@@ -1958,22 +2116,32 @@ function roundTurn(parts, t, start) {
   return { speaker, next, huddle, pair, slot, beat, age, from: pair && huddle ? next : speaker,
     to: pair && huddle ? speaker : next, reverse: pair && huddle, at: t - beat + (pair && huddle ? 5.2 : 0) };
 }
+const GUEST_NOW = new Set(['out', 'writing', 'returned', 'failed']);   // 带交接编号的新数据；旧数据只有 working / returned，没有编号
 function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, previous = null) {
   const plan = {}, has = (e) => !!plan[e];
   for (const e of ids) plan[e] = { spot: 'seat', act: 'idle', look: 'board', tag: tr('studio.act.idle'), icon: '' };
   const hour = hourOf(st), jobs = jobsOf(st), running = jobs.filter((j) => j.state !== 'queued'), queued = jobs.filter((j) => j.state === 'queued').sort((a,b) => (a.queue?.ahead ?? Infinity) - (b.queue?.ahead ?? Infinity) || a.started - b.started);
-  const focus = running[0] || jobs[0] || null;
-  const taken = new Set(), busy = (e) => st.engines && st.engines[e] && RUNNING.has(st.engines[e].st);
+  const focus = running[0] || jobs[0] || null, told = jobs.some((j) => j.now), guests = (st.guests || []).filter((g) => g && g.state !== 'late' && has(Mem.canon(g.id)));
+  const taken = new Set(), busy = (e) => !told && st.engines && st.engines[e] && RUNNING.has(st.engines[e].st);
   let board = null, lamps = 'auto', focusId = null, folder = false, lead = null, recentKind = null, roundBeat = null, verifyCrew = null, hostLight = 0.5;
   // 对话线：谁在对谁说话（links）+ 头顶一句短状态（says）。只用计划里已有的 sender / target / mod / beat，不编造内容；
   // 'user' 是圆桌上留给用户的空位（问题来自用户 / 面板时，线从那把空椅子连到回答的人）
-  const says = {}, links = [], owner = Object.create(null), activity = Object.create(null), now = Date.now() / 1000;
+  const says = {}, links = [], owner = Object.create(null), activity = Object.create(null), now = (globalThis.NowState && !st.demoKey && NowState.Feed.now() || Date.now()) / 1000;
   const ag = agPresence(st, previous?.ag, now), card = st.engines?.antigravity;
-  const startup = has('antigravity') && ['starting','startError'].includes(card?.st);
+  if (ag.offline && running.some((j) => j.now && ['write','start'].includes(seatOf(j, 'antigravity')?.state))) ag.offline = false;
+  const startup = has('antigravity') && ['starting','startError'].includes(card?.st) && !running.some((j) => j.now && seatOf(j, 'antigravity'));
   const available = (e) => has(e) && !(e === 'antigravity' && (ag.offline || startup));
   const casts = new Map(jobs.map((j) => [j, jobCast(j, st.live?.[j.id])]));
   const jobParts = (j) => partsOf(casts.get(j));
+  const ranks = Object.create(null);
   for (const j of [...running, ...queued]) {
+    if (j.now) {
+      for (const e of jobParts(j)) if (available(e)) {
+        const rank = SEAT_ORDER.indexOf(j.state === 'queued' ? 'wait' : seatOf(j, e)?.state || 'wait');
+        if (owner[e] == null || rank < ranks[e]) { owner[e] = j.id; ranks[e] = rank; }
+      }
+      continue;
+    }
     for (const e of jobParts(j)) if (available(e) && owner[e] == null) owner[e] = j.id;
     for (const [seat, a] of Object.entries(st.live?.[j.id]?.act || {})) {
       if (!a || !['think','read','search','shell','edit','write','tool'].includes(a.k) || !(now - a.t <= 60)) continue;
@@ -1984,6 +2152,12 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
       if (old && (old.t > a.t || old.t === a.t && rank(j.id) >= rank(owner[e]))) continue;
       activity[e] = { ...a, seat }; owner[e] = j.id;
     }
+  }
+  // now 说他在做什么就是什么；开始的时刻和查的内容从同一席的活动记录里取
+  for (const j of running) if (j.now?.state === 'running') for (const e of jobParts(j)) {
+    const s = owner[e] === j.id ? seatOf(j, e) : null; if (s?.state !== 'write' || !s.doing) continue;
+    const a = st.live?.[j.id]?.act?.[s.seat === 'answer' ? 'ask' : s.seat], same = a?.k === s.doing ? a : null;
+    activity[e] = { k: s.doing, l: s.what || same?.l || '', seat: s.seat, t: now, since: same?.since ?? s.since, rawSince: same?.rawSince };
   }
   // 同一位提问者可以等上一轮回答，也可以拿着下一轮的问题排队。正在实际作答的成员留在工位。
   const responders = new Set(running.flatMap(j => [...casts.get(j).engines, casts.get(j).mod]));
@@ -1996,9 +2170,11 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
     const e = cast.sender;
     if (j.kind === 'ask' && owner[e] === j.id && !cast.engines.includes(e) && e !== cast.mod && !activity[e]) waiting[e] = true;
   }
-  let showing = null, speaker = null;
+  let showing = null, speaker = null, watch = null;
   const owns = (e) => available(e) && (showing == null || owner[e] === showing);
-  const say = (e, key, prio = 1, text) => { if (owns(e) && !(says[e]?.prio > prio)) says[e] = { key, prio, text }; };
+  // kind 是头顶那枚记号（和面板同一套）：run 在写、slow 很久没动静、start 启动、done 交了稿、wait 等候、fail 没答上、queue 排队、out 交出去了。
+  // 灯也只认它——头顶写着在写的人才有光
+  const say = (e, key, prio = 1, text, kind = 'run') => { if (owns(e) && !(says[e]?.prio > prio)) says[e] = { key, prio, text, kind }; };
   const link = (from, to, kind, both = false) => { if (from !== to && (from === 'user' || owns(from)) && (to === 'user' || owns(to)) && !links.some((l) => l.from === from && l.to === to || both && l.from === to && l.to === from)) links.push({ from, to, kind, both }); };
   // 每位成员手上的会商（笔记本小屏上的标签）
   const tabs = {}; for (const e of ids) tabs[e] = [];
@@ -2015,8 +2191,9 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
     const slot = [0,1,2].find((n) => !shelfSlots.has(n));
     if (slot != null) { searchSlot.set(e, slot); shelfSlots.add(slot); }
   }
-  const liveAction = (e, target) => {
+  const liveAction = (e, target, seat) => {
     const a = activity[e]; if (!a || !owns(e)) return;
+    const quiet = seat ? globalThis.NowState.quietFor(seat) : 0;
     const tag = tr('studio.talk.' + a.k), w = { activity: a.k, detail: a.l || '', tag, act: 'type', look: 'desk' };
     if (a.k === 'search') {
       const slot = searchSlot.get(e);
@@ -2025,8 +2202,79 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
       else w.act = 'read';
     } else if (a.k === 'read') w.act = 'read';
     else if (a.k === 'think') w.act = 'ponder';
-    else if (a.k === 'write') Object.assign(w, { stand: true, faceSeat: target, act: 'present', look: 'audience' });
-    assign(e, w); say(e, a.k, 4);
+    else if (a.k === 'write' && !seat) Object.assign(w, { stand: true, faceSeat: target, act: 'present', look: 'audience' });
+    if (quiet) Object.assign(w, { slow: true, quiet: word('quiet', { t: globalThis.NowState.span(quiet, curLang()) }) });
+    assign(e, w); say(e, a.k, 4, w.quiet, quiet ? 'slow' : 'run');
+  };
+  // 核验：系统在查，大家去书架帮忙。一位爬梯取书递下来，另一位接着对；坐着的人朝书架看
+  const fetchBooks = (parts, mod, rehearsal) => {
+    const u = verifyAge % VERIFY.cycle, slots = [0,1,2].filter((slot) => !shelfSlots.has(slot));
+    const needsShelf = parts.filter((e) => !activity[e]), crew = needsShelf.slice(0, rehearsal ? slots.length : Math.min(2, slots.length));
+    if (crew.length === 1 && slots.includes(1)) slots[0] = 1;
+    verifyCrew = crew;
+    for (const [i, e] of needsShelf.entries()) {
+      if (i >= crew.length) { assign(e, rehearsal ? { act: 'lens', look: 'desk', tag: tr('studio.act.verify') } : { act: 'listen', look: 'shelf', tag: tr('studio.act.helpVerify') }); continue; }
+      const last = i === crew.length - 1, fetch = i === 0 && (crew.length > 1 || u < VERIFY.hand);
+      let act = fetch ? 'fetch' : i === 1 && crew.length === 3 ? 'read' : 'compare';
+      if (last && sortReady && u >= VERIFY.sort && !Motion.reduced) act = 'sort';
+      if (Motion.reduced && act === 'fetch') act = 'read';
+      const label = act === 'fetch' ? 'fetchBook' : act === 'sort' ? 'sortBook' : 'compareBook';
+      shelfSlots.add(slots[i]);
+      assign(e, { spot: 'shelf', slot: slots[i], act, crew, look: fetch && !Motion.reduced ? 'shelf' : 'book', tag: tr(rehearsal ? 'studio.act.' + label : 'studio.act.helpVerify') });
+    }
+  };
+  // 按 now 演：每一席的状态后端已经算好，这里只决定坐哪、做什么动作、头顶写什么
+  const applyNow = (j, isFocus) => {
+    showing = j.id;
+    const n = j.now, live = st.live?.[j.id], cast = casts.get(j), mod = cast.mod, state = (e) => seatOf(j, e)?.state;
+    const writer = cast.engines.find((e) => state(e) === 'write' && available(e)) || (mod && state(mod) === 'write' && available(mod) ? mod : null);
+    if (owns(mod)) plan[mod].crown = true;
+    if (isFocus) { lead = mod || cast.engines[0]; watch = writer || lead; }
+    if (n.phase === 'verify' && n.state === 'running') {   // 待核实的不演：程序多半已经不在了
+      if (isFocus) fetchBooks(cast.engines.filter(owns), mod);
+      for (const e of jobParts(j)) assign(e, { act: 'listen', look: isFocus ? 'shelf' : 'board', tag: tr(e === mod ? 'studio.act.moderate' : 'studio.act.helpVerify') });
+      return;
+    }
+    // 刚交上去的四秒：站到谁面前说、说的是补充、质询还是认同，照流水演
+    const turns = new Map();
+    if (live && n.state === 'running') for (const f of live.flow || []) {
+      if (now - f.t > 4 || !['statement','challenge','agree'].includes(f.k)) continue;
+      const from = Mem.canon(f.from), to = Mem.canon(f.to);
+      if (from === to || !cast.engines.includes(from) || state(from) === 'write' || (to !== 'user' && !owns(to))) continue;
+      turns.delete(from); turns.set(from, { to, kind: f.k });
+    }
+    for (const [from, { to, kind }] of turns) if (assign(from, { act: 'argue', eventKind: kind, look: to, tag: tr('studio.talk.' + kind) })) {
+      say(from, kind, 3, null, 'done'); link(from, to, kind);
+      if (isFocus) speaker = from;
+    }
+    // 总结：主持人站上椅子讲，大家朝他转过去。他去翻文件、查资料时照样坐着做
+    const summing = n.state === 'running' && n.phase === 'summary' && state(mod) === 'write' && owns(mod), doing = activity[mod]?.k;
+    if (summing && isFocus) folder = true;
+    if (summing && isFocus && (!doing || doing === 'think' || doing === 'write')) {
+      const seat = seatOf(j, mod), quiet = globalThis.NowState.quietFor(seat);
+      hostLight = 1;
+      assign(mod, { stand: true, act: 'speak', look: 'audience', urgent: true, slow: !!quiet, tag: tr('studio.act.summary') });
+      say(mod, 'sum', 4, quiet ? word('quiet', { t: globalThis.NowState.span(quiet, curLang()) }) : null, quiet ? 'slow' : 'run');
+    }
+    for (const e of jobParts(j)) {
+      if (!owns(e) || taken.has(e)) continue;
+      const seat = seatOf(j, e), s = seat?.state;
+      if (s === 'write' && n.state === 'running') {
+        const quiet = globalThis.NowState.quietFor(seat), text = quiet ? word('quiet', { t: globalThis.NowState.span(quiet, curLang()) }) : word('seat.write');
+        liveAction(e, mod && mod !== e ? mod : 'user', seat);
+        if (assign(e, { act: 'type', look: 'desk', slow: !!quiet, tag: word('seat.write'), quiet: quiet ? text : null })) say(e, null, 4, text, quiet ? 'slow' : 'run');
+      } else if (s === 'start') { assign(e, { act: 'wait', look: 'desk', tag: word('seat.start') }); say(e, null, 3, word('seat.start'), 'start'); }
+      else if (s === 'fail') { assign(e, { act: 'fail', look: 'down', tag: word('seat.fail') }); say(e, null, 3, word('seat.fail'), 'fail'); }
+      else if (s === 'done') { assign(e, { act: 'listen', look: writer || 'board', tag: word('seat.done') }); say(e, null, 2, word('seat.done'), 'done'); }
+      else if (e === cast.sender && n.state !== 'unknown') {
+        const T = cast.engines[0];
+        const tag = T ? tr('studio.act.waitFor', { name: Mem.name(T) }) : word('seat.wait');   // 和右栏一样写清楚在等谁
+        assign(e, { act: 'wait', look: T || 'board', tag }); say(e, null, 1, tag, 'wait');
+      } else if (e === mod) assign(e, { act: 'listen', look: speaker || writer || 'board', tag: tr('studio.act.moderate') });
+      else assign(e, { act: 'listen', look: summing ? mod : 'board', turnToStage: summing && isFocus, tag: tr(summing ? 'studio.act.hearSummary' : 'studio.act.idle') });
+    }
+    if (summing && plan[mod].act === 'speak') for (const e of cast.engines) link(mod, e, 'summary');
+    if (owns(mod) && cast.engines.includes(mod) && !summing) plan[mod].tag += ' · ' + tr('studio.act.alsoMod');
   };
   // 一场会商里每个人该干什么（isFocus：议题板上的主场；其他进行中的会商就在各自桌上做）
   const applyJob = (j, isFocus) => {
@@ -2090,21 +2338,7 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
       if (phase === 'summary' && mod) { hostLight = 1; assign(mod, { stand: true, act: 'speak', look: 'audience', urgent: true, tag: tr('studio.act.summary') }); for (const e of parts) assign(e, { act: 'listen', look: mod, turnToStage: true, tag: tr('studio.act.hearSummary') }); lead = mod; folder = true;
         say(mod, 'sum', 3); for (const e of parts) link(mod, e, 'summary'); }
       else if (phase === 'verify') {
-        const u = verifyAge % VERIFY.cycle, slots = [0,1,2].filter((slot) => !shelfSlots.has(slot));
-        const needsShelf = parts.filter((e) => !activity[e]), crew = needsShelf.slice(0, slots.length);
-        if (crew.length === 1 && slots.includes(1)) slots[0] = 1;
-        verifyCrew = crew;
-        for (const [i, e] of needsShelf.entries()) {
-          if (i >= crew.length) { assign(e, { act: 'lens', look: 'desk', tag: tr('studio.act.verify') }); continue; }
-          const last = i === crew.length - 1, fetch = i === 0 && (crew.length > 1 || u < VERIFY.hand);
-          let act = fetch ? 'fetch' : i === 1 && crew.length === 3 ? 'read' : 'compare';
-          if (last && sortReady && u >= VERIFY.sort && !Motion.reduced) act = 'sort';
-          if (Motion.reduced && act === 'fetch') act = 'read';
-          const label = act === 'fetch' ? 'fetchBook' : act === 'sort' ? 'sortBook' : 'compareBook';
-          shelfSlots.add(slots[i]);
-          assign(e, { spot: 'shelf', slot: slots[i], act, crew, look: fetch && !Motion.reduced ? 'shelf' : 'book', tag: tr('studio.act.' + label) });
-          if (act === 'fetch' || act === 'read') say(e, 'verify', 1);   // 只有取书的和读书的头顶有一句话，不连线
-        }
+        fetchBooks(parts, mod, true);
         if (mod && !modIsPart) assign(mod, { stand: true, act: 'read', look: 'audience', tag: tr('studio.act.verify') });
         lead = mod || parts[0];
       } else {
@@ -2119,7 +2353,7 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
               tag: tr('studio.act.round', { n: round }) });
           }
           // 质询：发言的人 → 被质询的；圆桌碰头（两位时来回，三位以上两两之间）都连
-          if (!beat.huddle) { const target = plan[beat.speaker].toward; say(beat.speaker, 'challenge', 3); say(target, 'respond', 2); link(beat.speaker, target, 'challenge'); }
+          if (!beat.huddle) { const target = plan[beat.speaker].toward; say(beat.speaker, 'challenge', 3); link(beat.speaker, target, 'challenge'); }
           else {
             say(beat.speaker, 'discuss', 3);
             if (parts.length <= 4) for (let i = 0; i < parts.length; i++) for (let k = i + 1; k < parts.length; k++) link(parts[i], parts[k], 'huddle', true);
@@ -2144,8 +2378,9 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
       if (mod) { assign(mod, { act: 'type', look: 'desk', tag: tr('studio.act.moderate') }); if (!plan[mod].crown) plan[mod].crown = true; }
     }
   };
-  if (focus && focus.state !== 'queued') { focusId = focus.id; applyJob(focus, true); }
-  for (const j of running) if (j !== focus) applyJob(j, false);
+  const play = (j, isFocus) => (j.now ? applyNow : applyJob)(j, isFocus);
+  if (focus && focus.state !== 'queued') { focusId = focus.id; play(focus, true); }
+  for (const j of running) if (j !== focus) play(j, false);
   // 排队：不在任何进行中会商里的成员去门口的排队墙前排成一列
   let qi = 0;
   const waitingMembers = j => j.kind === 'ask' ? [casts.get(j).sender] : jobParts(j);
@@ -2155,16 +2390,26 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
     for (const e of waitingMembers(j)) if (owns(e) && !taken.has(e)) {
       const slot = qi++, label = phaseText(j);
       assign(e, { ...(slot < QUEUE.n ? { spot: 'queue', slot, note:true, urgent:true } : {}), act: 'wait', look: slot ? 'table' : 'queue', tag: label });
-      say(e, null, 1, label);
+      say(e, null, 1, label, 'queue');
     }
   }
   showing = null;
+  // 只有交出去的事在外面时，议题板写交接的题目和从谁到谁
+  const handoff = guests.map((g) => ({ g, from: g.from ? Mem.canon(g.from) : null })).find(({ g }) => GUEST_NOW.has(g.state) && globalThis.NowState);
   if (focus) {
-    // 不在这一场里的人：手上有别的活就在桌上做，否则旁听（看着讲话的人）
-    for (const e of ids) if (!taken.has(e)) { if (busy(e)) plan[e] = Object.assign(plan[e], { act: 'type', look: 'desk', tag: (st.engines[e] && st.engines[e].say) || tr('studio.act.otherJob') }); else Object.assign(plan[e], { act: 'listen', look: lead || 'board', turnToStage: focus.phase === 'summary', tag: tr('studio.act.listen') }); }
+    // 在排队的那一场里、还没轮到的人照常等着。哪一场都没参加的合上电脑，安静地看着
+    const cast = new Set(jobs.flatMap(jobParts));
+    for (const e of ids) if (!taken.has(e)) {
+      if (busy(e)) Object.assign(plan[e], { act: 'type', look: 'desk', tag: (st.engines[e] && st.engines[e].say) || tr('studio.act.otherJob') });
+      else if (cast.has(e)) Object.assign(plan[e], { act: 'listen', look: watch || lead || 'board', tag: tr('studio.act.idle') });
+      else Object.assign(plan[e], { act: 'listen', look: watch || lead || 'board', turnToStage: focus.phase === 'summary', tag: tr('studio.act.notIn'), shut: true });
+    }
     if (jobs.length >= 2) {
       const cards = [];
-      jobs.forEach((j) => { const q = j.state === 'queued'; cards.push({ id: j.id, title: j.title, colors: jobColors(j), status: phaseText(j, !!st.demoKey && !st.live?.[j.id]), queued: q, focus: j === focus && !q }); });
+      jobs.forEach((j) => {
+        const q = j.state === 'queued', ask = j.kind === 'ask' && !q && !j.agStarting;
+        cards.push({ id: j.id, title: j.title, colors: jobColors(j), status: (ask ? Mem.name(casts.get(j).engines[0]) + ' · ' : '') + phaseText(j), queued: q, kind: markOf(j), focus: j === focus && !q });
+      });
       board = { mode: 'cards', cards, total: jobs.length };
     } else {
       const j = focus, queuedOnly = j.state === 'queued';
@@ -2182,7 +2427,8 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
         line = chips.map((c) => (c.mod ? `${c.label} · ${tr('studio.board.modShort')}` : c.label)).join(tr('studio.list.sep'));
       }
       // 排队的那一场：阶段胶囊已经写着「排队中」，下面照常是谁问谁 / 谁会来（「等前面的会商结束」这句说明只在悬停标签和读屏里）
-      board = { mode: 'single', queued: queuedOnly, phase: phaseText(j, !!st.demoKey && !st.live?.[j.id]), title: j.title, chips, line, started: queuedOnly ? null : j.started };
+      const verify = j.phase === 'verify' && j.state === 'running' && (j.now ? j.now.verify : null), stopwatch = !queuedOnly && (!j.now || ['running','starting'].includes(j.now.state));
+      board = { mode: 'single', queued: queuedOnly, kind: markOf(j), phase: phaseText(j), title: j.title, chips, line, started: stopwatch ? j.started : null, ...(verify?.length === 2 && verify[1] > 0 ? { verify, step: tr('studio.board.phase.verify') } : {}) };
     }
     if (!focusId) focusId = focus.id;
   } else if (st.recent && (st.recent.state === 'done' || st.recent.state === 'error')) {
@@ -2197,46 +2443,70 @@ function direct(st, ids, t, stageStart = 0, verifyAge = 0, sortReady = false, pr
       }
       board = { mode: 'done', title: r.title }; folder = true;
     } else {
-      const returned = st.live?.[r.id]?.flow?.findLast((f) => f.k === 'error')?.from || r.returnedBy;
-      const failed = returned ? [Mem.canon(returned)].filter(available) : inv;
-      lead = failed[0] || null;
+      const returned = st.live?.[r.id]?.flow?.findLast((f) => f.k === 'error')?.from || r.returnedBy, lost = failedOf(r);
+      const failed = lost.length ? lost.filter(available) : returned ? [Mem.canon(returned)].filter(available) : inv;
+      lead = failed[0] || lost.find(has) || null;
       for (const e of failed) assign(e, { act: 'error', urgent: true, look: 'down', tag: tr('studio.act.error') });
       for (const e of ids) if (!taken.has(e)) Object.assign(plan[e], { act: 'listen', look: lead || 'board' });
-      board = { mode: 'error', title: r.title };
+      board = { mode: 'error', title: r.title, who: lost.length ? lost.map((e) => Mem.name(e)).join(curLang() === 'zh' ? '、' : ', ') : '' };
     }
-  } else if ((hour < 7 || hour >= 23) && !st.demoAwake) {
+  } else if (handoff) {
+    const { g, from } = handoff, name = Mem.name(Mem.canon(g.id)), who = from && from !== 'user' ? { label: Mem.name(from), color: Pal.agent(from) } : { label: tr('studio.board.you') };
+    board = { mode: 'single', kind: { writing: 'run', returned: 'done', failed: 'fail' }[g.state] || 'out', phase: word(['returned','failed'].includes(g.state) ? 'guest.' + g.state : 'phase.handoff'), title: g.topic || '', chips: [who, { arrow: true }, { label: name, color: Pal.agent(Mem.canon(g.id)) }], line: who.label + ' → ' + name, started: null };
+    focusId = g.job || null;
+  } else if ((hour < 7 || hour >= 23) && !st.demoAwake && !guests.length) {
     for (const e of ids) Object.assign(plan[e], { spot: 'pad', act: 'sleep', look: 'none', tag: tr('studio.act.sleep') });
     board = { mode: 'night' }; lamps = 'off';
   } else {
-    board = { mode: 'idle', today: st.today || 0, last: st.last ? st.last.title : '' };
+    board = { mode: 'idle', today: st.today || 0, last: st.last ? st.last.title : '', lastState: st.last?.state || '' };
     if (st.last) focusId = st.last.id;
   }
   const agOff = ag.offline && has('antigravity');
   if (startup) {
     plan.antigravity = { spot: 'seat', act: card.st === 'starting' ? 'wait' : 'error', look: 'desk', tag: card.say };
-    says.antigravity = { text: card.say, prio: 3 };
+    says.antigravity = { text: card.say, prio: 3, kind: card.st === 'starting' ? 'start' : 'fail' };
   } else if (agOff) plan.antigravity = { spot: 'away', act: 'away', look: 'none', icon: '', tag: tr('studio.act.away') };
-  // 访客（Muse）：干活时坐在桌前忙，交出它的成员先做交接、再等它回复；带回时它站起来递回结论，交出方收下
-  for (const g of st.guests || []) {
-    const id = Mem.canon(g.id), from = g.from ? Mem.canon(g.from) : null, back = g.state === 'returned', fresh = !back && now - g.since < 6, name = Mem.name(id);
-    if (!has(id)) continue;
-    const tag = back ? tr('studio.act.guestBack') : tr('studio.act.guestWork');
-    Object.assign(plan[id], back ? { spot: 'seat', act: 'present', look: 'audience', stand: true, tag } : { spot: 'seat', act: 'ponder', look: 'desk', tag });
-    says[id] = { text: tag, prio: 5 };
-    if (from && from !== id && has(from) && !taken.has(from) && !(from === 'antigravity' && (ag.offline || startup))) {
-      const mine = back ? tr('studio.act.gotBack', { name }) : fresh ? tr('studio.act.handoffTo', { name }) : tr('studio.act.waitFor', { name });
-      Object.assign(plan[from], back ? { act: 'listen', look: id, tag: mine } : fresh ? { act: 'argue', eventKind: 'assign', look: id, tag: mine } : { act: 'wait', look: id, tag: mine });
-      says[from] = { text: mine, prio: 5 }; taken.add(from);
-      if (!links.some((l) => l.from === from && l.to === id || l.from === id && l.to === from)) links.push(back ? { from: id, to: from, kind: 'answer', both: false } : { from, to: id, kind: 'assign', both: false });
+  // 访客（Muse）：交出去还没动笔时坐着读信，不打字；回答文件真的在变才打字；带回时站起来递回结论。
+  // 交出它的成员先做交接，随后照常做自己的事（指到他会写着在等谁）；到时间没带回的不留座，门边挂一块牌子
+  for (const g of guests) {
+    const id = Mem.canon(g.id), from = g.from ? Mem.canon(g.from) : null, age = now - g.since, name = Mem.name(id), NS = globalThis.NowState;
+    const helper = from && from !== id && has(from) && !taken.has(from) && !(from === 'antigravity' && (ag.offline || startup)) ? from : null;
+    const line = (a, b, kind) => { if (!links.some((l) => l.from === a && l.to === b || l.from === b && l.to === a)) links.push({ from: a, to: b, kind, both: false }); };
+    if (g.state === 'leaving') { plan[id] = { spot: 'away', act: 'idle', look: 'none', urgent: true, tag: '' }; continue; }
+    if (!NS || !GUEST_NOW.has(g.state) || g.state === 'returned' && !g.handoff) {   // 旧数据
+      const back = g.state === 'returned', fresh = !back && age < 6, tag = tr(back ? 'studio.act.guestBack' : 'studio.act.guestWork');
+      Object.assign(plan[id], { spot: 'seat', look: 'desk', shut: false, tag }, back ? { act: 'present', look: 'audience', stand: true } : { act: 'ponder' });
+      says[id] = { text: tag, prio: 5, guest: true, kind: back ? 'done' : 'run' };
+      if (helper) {
+        const mine = back ? tr('studio.act.gotBack', { name }) : fresh ? tr('studio.act.handoffTo', { name }) : tr('studio.act.waitFor', { name });
+        Object.assign(plan[helper], { shut: false, look: id, tag: mine }, back ? { act: 'listen' } : fresh ? { act: 'argue', eventKind: 'assign' } : { act: 'wait' });
+        says[helper] = { text: mine, prio: 5, guest: true, kind: back ? 'done' : fresh ? 'out' : 'wait' }; taken.add(helper);
+        if (back) line(id, helper, 'answer'); else line(helper, id, 'assign');
+      }
+      continue;
+    }
+    const out = NS.since(g.since), tag = word('guest.' + g.state);
+    if (g.state === 'out') { Object.assign(plan[id], { spot: 'seat', act: 'letter', look: 'desk', shut: true, from, tag }); says[id] = { text: out >= 60000 ? tag + ' ' + NS.span(out, curLang()) : tag, prio: 5, guest: true, kind: 'out' }; }
+    else if (g.state === 'writing') { Object.assign(plan[id], { spot: 'seat', act: 'type', look: 'desk', shut: false, tag }); says[id] = { text: tag, prio: 5, guest: true, kind: 'run' }; }
+    else if (g.state === 'returned') { Object.assign(plan[id], { spot: 'seat', act: 'present', look: 'audience', stand: true, shut: false, tag }); says[id] = { text: tag, prio: 5, guest: true, kind: 'done' }; }
+    else { Object.assign(plan[id], { spot: 'seat', act: 'fail', look: 'down', shut: true, tag }); says[id] = { text: tag, prio: 5, guest: true, kind: 'fail' }; }
+    if (!helper) continue;
+    if (g.state === 'returned') { Object.assign(plan[helper], { act: 'listen', look: id, shut: false, tag: tr('studio.act.gotBack', { name }) }); line(id, helper, 'answer'); }
+    else if (g.state !== 'failed') {
+      const fresh = age < 6, mine = tr(fresh ? 'studio.act.handoffTo' : 'studio.act.waitFor', { name });
+      Object.assign(plan[helper], { shut: false, tag: mine }, fresh ? { act: 'argue', eventKind: 'assign', look: id } : {});
+      if (fresh) { says[helper] = { text: mine, prio: 5, guest: true, kind: 'out' }; line(helper, id, 'assign'); }
     }
   }
   for (const e of ids) if (owner[e] != null) plan[e].jobId = owner[e];
   if (shelfSlots.size > 1) for (const e of searchers) plan[e].climb = false;
-  return { plan, owner, waiting, ag, board, lamps, focus: focusId, folder, lead, hostLight, tabs, recentKind, jobs, roundBeat, speaker: speaker || roundBeat?.speaker, reserved, verifyCrew, says, links,
+  // 灯只照头顶写着「在写」的人（kind 是 run 或 slow）；谁都没在写，就没有这束光
+  const lights = ids.filter((e) => ['run','slow'].includes(says[e]?.kind) && plan[e].spot !== 'away').map((e) => ({ id: e, dim: says[e].kind === 'slow', main: hostLight === 1 && !!plan[e].stand }));
+  return { plan, owner, waiting, ag, board, lights, shelfLit: running.some((j) => j.phase === 'verify' && j.state === 'running'), lamps, focus: focusId, folder, lead, hostLight, tabs, recentKind, jobs, roundBeat, speaker: speaker || roundBeat?.speaker, reserved, verifyCrew, says, links,
     verifyJob: verifyCrew?.length ? focus : null };
 }
 const HAS_REACH = Critters.STATES?.includes('reach');
-const ACT2STATE = { idle: 'idle', listen: 'idle', present: 'speak', speak: 'speak', bow: 'done', clap: 'done', conduct: 'mod', argue: 'speak', ponder: 'think', type: 'run', wait: 'wait', read: 'review', compare: 'review', fetch: HAS_REACH ? 'reach' : 'review', sort: HAS_REACH ? 'reach' : 'review', lens: 'review', error: 'error', sleep: 'sleep', browse: 'review', reading: 'idle', water: 'idle', gaze: 'idle', away: 'off', walk: 'idle' };
+const ACT2STATE = { idle: 'idle', listen: 'idle', present: 'speak', speak: 'speak', bow: 'done', clap: 'done', conduct: 'mod', argue: 'speak', ponder: 'think', type: 'run', wait: 'wait', read: 'review', compare: 'review', fetch: HAS_REACH ? 'reach' : 'review', sort: HAS_REACH ? 'reach' : 'review', lens: 'review', error: 'error', sleep: 'sleep', browse: 'review', reading: 'idle', water: 'idle', gaze: 'idle', away: 'off', walk: 'idle', fail: 'idle', letter: 'idle' };
 // 空闲时的走动：每一趟都有看得出的目的，到了做一会儿事再回座位
 const PURPOSES = [
   { key: 'book', spot: 'shelf', act: 'browse', look: 'shelf', stay: 7, back: 'reading', backFor: 22, tag: 'studio.act.browse', backTag: 'studio.act.read' },
@@ -2245,6 +2515,9 @@ const PURPOSES = [
   { key: 'archive', spot: 'archive', act: 'read', look: 'desk', stay: 6, tag: 'studio.act.archive' },
 ];
 const DEBOUNCE = 1.5, DWELL = 6;
+// 写的人头顶那束光：站着总结最亮，一个人在写次之，几个人同时写各自弱一些；很久没动静的再暗一档，动作也放慢
+const BEAM = { main: 1, solo: .8, many: .5, quiet: .45 }, SLOW = .35;
+const REST_AFTER = 30000;   // 看不见多久以后归还显存（毫秒）
 // 完成庆祝的时间线（动效规范原稿 5.2，单位秒；T=0 = 主持人登台站定，赶路最多等 wait 秒）
 const CHEER = { wait: 1.8, spot: 0.65, ringAt: 0.08, ring: 0.42, tickAt: 0.38, tick: 0.54, tickKnee: 0.36, leadAt: 0.16, crowdAt: 0.25, step: 0.09, confettiAt: 0.22, confettiN: 30, confettiY: 2.4, glowAt: 0.77, glow: 0.3, end: 3.8 };
 const BOARD_END = 1.25;   // 议题板动效（圈、勾、绿意微光）全部落定的时刻
@@ -2309,6 +2582,7 @@ function injectStyle() {
 .hall3d-pin{pointer-events:none}.hall3d-pin>.hall3d-ask{position:relative;margin-bottom:12px}
 @media (max-width:480px){.hall3d-pin>.hall3d-ask{gap:6px;padding:4px 4px 4px 8px;border-radius:12px;font-size:11px}.hall3d-pin>.hall3d-ask button{height:24px;padding:0 10px;border-radius:8px;font-size:11px}}
 .hall3d-tip .t-h small{font-weight:500;color:var(--ink3,#8a8d97);margin-left:2px}
+.hall3d-talk{transition:opacity var(--dur-slow) var(--ease-standard)}[data-held]>.hall3d-talk{opacity:.74;--st-run:var(--st-wait)}
 .hall3d-canvas{transition:opacity var(--dur-base) var(--ease-standard)}.hall3d-canvas.is-warming{opacity:0}
 .hall3d-hint{position:absolute;left:0;top:0;z-index:3;display:flex;align-items:center;gap:8px;height:26px;padding:0 10px;border-radius:6px;box-sizing:border-box;
   background:var(--glass,rgba(255,255,255,.9));backdrop-filter:blur(12px) saturate(1.2);border:1px solid var(--hair2,rgba(28,29,33,.14));box-shadow:var(--sh2,0 10px 24px -12px rgba(20,24,40,.35));
@@ -2340,7 +2614,7 @@ export function mount(host, getState, opts = {}) {
   host.innerHTML = '';
   injectStyle();
   const wrap = document.createElement('div'); wrap.className = 'hall3d-stage'; host.appendChild(wrap);
-  const canvas = document.createElement('canvas'); canvas.className = 'hall3d-canvas'; canvas.setAttribute('aria-hidden', 'true'); wrap.appendChild(canvas);   // 画面的文字版在下面的读屏列表里
+  const canvas = document.createElement('canvas'); canvas.className = 'hall3d-canvas is-warming'; canvas.setAttribute('aria-hidden', 'true'); wrap.appendChild(canvas);   // 画面的文字版在下面的读屏列表里。放进页面时就藏着，画好第一帧才淡入（先亮后藏会多跑一次淡出，着色器编得快时看上去就是一下跳到全亮）
   const tip = document.createElement('div'); tip.className = 'hall3d-tip'; tip.hidden = true; wrap.appendChild(tip);
   tip.innerHTML = '<div class="t-h"><i></i><b></b><span></span></div><div class="t-a"></div><div class="t-m"></div>';
   // 旧版面板和已保存的主题仍可能传入原来的主题名。
@@ -2362,9 +2636,16 @@ export function mount(host, getState, opts = {}) {
   const scene = new THREE.Scene();
   // 彩色、AO、图标与 CSS2D 共享这一帧的世界矩阵，每次 render 只更新一次。
   scene.matrixWorldAutoUpdate = false;
-  const pm = new THREE.PMREMGenerator(renderer);
-  const studioEnv = new RoomEnvironment(), envTarget = pm.fromScene(studioEnv, 0.04);
-  scene.environment = envTarget.texture; studioEnv.dispose(); pm.dispose();
+  // 环境光是在显卡上现算的一张图。显卡重置（更新驱动、休眠醒来）以后内容会丢，要重算，不然整间屋子一直偏暗
+  let envTarget = null;
+  function buildEnv() {
+    const old = envTarget, pm = new THREE.PMREMGenerator(renderer), studioEnv = new RoomEnvironment();
+    envTarget = pm.fromScene(studioEnv, 0.04); scene.environment = envTarget.texture;
+    studioEnv.dispose(); pm.dispose(); old?.dispose();
+  }
+  buildEnv();
+  const restoreEnv = () => { buildEnv(); freshSets(); aoDirty = true; kick(); };
+  canvas.addEventListener('webglcontextrestored', restoreEnv);
   scene.environmentIntensity = T.env;
   // 两盏壁灯在房间内，天光、窗边补光、轮廓光和议题板泛光在此创建（主持人的光在桌子区）；换主题只调参数。
   const hemi = new THREE.HemisphereLight(T.hemiSky, T.hemiGround, T.hemiI); scene.add(hemi);
@@ -2400,7 +2681,7 @@ export function mount(host, getState, opts = {}) {
 
   let baseHalf = { w: 10, h: 6, cx: 0, cy: 0 };
   // 后期：环境光遮蔽（墙角、桌脚的柔和暗部）。走动时降到半分辨率
-  let composer = null, gtao = null, aoScale = 1, aoDirty = true;
+  let composer = null, gtao = null, aoScale = 1, aoDirty = true, resting = false, restTimer = 0;
   const fxObjects = [];
   if (quality === 'high') {
     const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
@@ -2417,18 +2698,24 @@ export function mount(host, getState, opts = {}) {
       for (const o of fxObjects) if (o.visible) { o.visible = false; this._visibilityCache.push(o); }
       transfers.hideAOEffects(this._visibilityCache);
     };
-    // 静止时遮蔽图几乎不变：只隔几帧重算一次，其余帧直接拿上一次的结果做混合（省掉整场景再画一遍法线）
+    // 遮蔽只算出一张图，由最后输出到屏幕的那一步顺手乘上。以前要把整幅画面复制到第二张缓冲再混合一遍；现在两步都不换缓冲，第二张从不使用，显卡也就不为它分配显存。
+    gtao.output = GTAOPass.OUTPUT.Off; gtao.needsSwap = false;
+    // 遮蔽只有一个数，单通道就够，精度不变
+    for (const rt of [gtao.gtaoRenderTarget, gtao.pdRenderTarget]) { rt.texture.format = THREE.RedFormat; rt.depthBuffer = false; }
+    gtao.pdMaterial.defines.SAMPLE_LUMINANCE = 'a.r';
+    // 静止时遮蔽图几乎不变：只隔几帧重算一次，其余帧直接用上一次的（省掉整场景再画一遍法线）
     const gtaoRender = gtao.render.bind(gtao);
-    gtao.render = function (r, writeBuffer, readBuffer, d, mask) {
-      if (!this.reuse) return gtaoRender(r, writeBuffer, readBuffer, d, mask);
-      const out = this.renderToScreen ? null : writeBuffer;
-      this.copyMaterial.uniforms.tDiffuse.value = readBuffer.texture; this.copyMaterial.blending = THREE.NoBlending; this._renderPass(r, this.copyMaterial, out);
-      this.blendMaterial.uniforms.intensity.value = this.blendIntensity; this.blendMaterial.uniforms.tDiffuse.value = this.pdRenderTarget.texture; this._renderPass(r, this.blendMaterial, out);
-    };
+    gtao.render = function (...args) { if (!this.reuse) gtaoRender(...args); };
     const ss = gtao.setSize.bind(gtao);
     gtao.setSize = (w, h) => { aoDirty = true; gtao._full = [w, h]; ss(Math.max(1, Math.round(w * aoScale)), Math.max(1, Math.round(h * aoScale))); };
     composer.addPass(gtao);
-    composer.addPass(new OutputPass());
+    const out = new OutputPass(); out.needsSwap = false;
+    Object.assign(out.uniforms, { tAO: { value: gtao.pdRenderTarget.texture }, aoK: { value: 1 } });
+    out.material.fragmentShader = out.material.fragmentShader.replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse; uniform sampler2D tAO; uniform float aoK;')
+      .replace('gl_FragColor = texture2D( tDiffuse, vUv );', 'gl_FragColor = texture2D( tDiffuse, vUv ); gl_FragColor.rgb *= mix( 1.0, texture2D( tAO, vUv ).r, aoK );');
+    const outRender = out.render.bind(out);
+    out.render = (...args) => { out.uniforms.aoK.value = gtao.blendIntensity; outRender(...args); };
+    composer.addPass(out);
   }
   const setAoScale = (k) => { if (!gtao || k === aoScale) return; aoScale = k; if (gtao._full) gtao.setSize(...gtao._full); };
   const collectFx = () => {
@@ -2453,8 +2740,12 @@ export function mount(host, getState, opts = {}) {
   const hintB = hint.firstChild, hintS = hint.lastChild;
   // 读屏 / 智能体 / 键盘：同样的文字放进一组看不见的 .hall3d-tag（议题板、档案柜可以直接按），后面再列出每位成员在做什么
   const sr = document.createElement('ul'); sr.className = 'hall3d-sr'; wrap.appendChild(sr);
-  const HOT = ['board', 'shelf', 'queue', 'archive'];
-  const ACTION = { board: () => activateBoard(), archive: () => opts.onArchive && opts.onArchive() };
+  const HOT = ['board', 'shelf', 'queue', 'archive', 'late'];
+  // 交接指向的是话题（topic-<键>），由面板的 onTopic 打开；面板没给就不能点
+  const isTopic = (id) => String(id || '').startsWith('topic-');
+  const canOpen = (id) => !!id && !demo && (isTopic(id) ? !!opts.onTopic : true);
+  const openIt = (id) => { if (isTopic(id)) { if (canOpen(id)) opts.onTopic(String(id).slice(6)); } else if (id) opts.onOpen?.(id); };
+  const ACTION = { board: () => activateBoard(), archive: () => opts.onArchive && opts.onArchive(), late: () => openIt(lateList[0]?.job) };
   const spots = {};
   for (const key of HOT) {
     const li = document.createElement('li'), el = document.createElement('button'); el.type = 'button'; el.className = 'hall3d-tag'; el.dataset.key = key; el.innerHTML = '<b></b><span></span>';
@@ -2462,6 +2753,7 @@ export function mount(host, getState, opts = {}) {
     el.addEventListener('focus', () => showHint(key, null, true)); el.addEventListener('blur', () => { if (hintKey === key) hideHint(); });
     li.appendChild(el); sr.appendChild(li);
     if (key === 'board') { el.setAttribute('aria-live', 'polite'); el.setAttribute('aria-atomic', 'true'); }
+    if (key === 'late') li.hidden = true;
     spots[key] = { el, b: el.firstChild, s: el.lastChild, title: null, sub: null, desc: null };
   }
   const boardControls = document.createElement('div'); boardControls.className = 'hall3d-board-controls';
@@ -2514,14 +2806,61 @@ export function mount(host, getState, opts = {}) {
   let stageKey = '', stageStart = 0, verifyStart = null, crewKey = '', sortIndex = -1;
   let verifyJobs = new Map(), settledVerification = [], shelfRows = [], binCounts = null;
   let verifyBook = null, bubbleFree = 0, directedBubble = null;
-  let boardSig = '', boardSec = -1, boardHits = [], boardHover = null, boardAnim = BOARD_END, boardAnimKind = '', boardLit = 0, errFlash = 0, spotK = 0, hostLit = -1, quotaBusy = false;
+  let boardSig = '', boardSec = -1, boardHits = [], boardHover = null, boardAnim = BOARD_END, boardAnimKind = '', boardLit = 0, errFlash = 0, spotK = 0, spotAt = null, quotaBusy = false, shelfK = 0;
   let recentPurposes = [], fxUntil = -1, prevJobs = new Map(), celebrate = null, lastWanderStart = -1e9, hover = null, lastInput = -1e9, palVer = 0, langVer = 0;
   let pinned = null;
+  // 和服务断开（NowState.Feed.stale）：屋里的时间停在那一刻，灯光降一档；连上以后从同一刻接着走。
+  // heldFor 是一共停了多久：镜头走的是「场景时间 + 停住的时间」，所以断开时照样能切换视角。刚打开时先走两秒，让大家坐稳再停
+  const FEED = globalThis.NowState?.Feed, HOLD_EV = .7;
+  let holding = false, heldFor = 0, dimK = 0;
+  const isHeld = () => !demo && simT > 2 && !!FEED?.stale;
+  const clockNow = () => (demo || !FEED ? Date.now() : FEED.now() || Date.now());
+  // 交出去的人按交接编号记着。名单里没了就去「带回」里找：收到了演带回，没收回演没收回，两处都没有（撤掉、删掉）安静地离场。
+  // 走到门口才算离场，桌子等人走了再收；late 的不在屋里，只在门把手上挂一块牌子
+  const VISIT = { returned: 7, failed: 6, wait: 12 }, VISIT_RANK = { returned: 5, failed: 4, writing: 3, out: 2, leaving: 1 }, visits = new Map();
+  let inRoom = [], lateList = [], lag = 30;
+  function watchGuests(s, t) {
+    const crawl = lag > 110;   // 一帧超过 0.11 秒：走路会变成慢动作，那就不走路，演完直接收座位
+    const here = new Set(), home = new Map((Array.isArray(s?.returns) ? s.returns : []).filter((x) => x?.id).map((x) => [String(x.id).replace(/^ret-/, ''), x]));
+    for (const g of demo || !Array.isArray(s?.guests) ? [] : s.guests) {
+      if (!g?.id) continue;
+      const k = g.handoff || Mem.canon(g.id), old = visits.get(k); here.add(k);
+      visits.set(k, { ...old, g, state: g.state, at: old?.state === g.state ? old.at : t });
+    }
+    for (const [k, v] of visits) {
+      const id = Mem.canon(v.g.id), b = brains[id], back = home.get(k), ended = v.state === 'returned' || v.state === 'failed';
+      const to = (state) => { v.state = state; v.at = t; };
+      if (ended && !v.seated && (crawl || b?.goal?.key === 'seat' && !b.moving || t - v.at > VISIT.wait)) { v.seated = true; v.at = t; }   // 从门口走进来的，坐下才开始演
+      if (here.has(k)) continue;
+      if (!ended && v.state !== 'leaving') { if (back) to(back.fail ? 'failed' : 'returned'); else if (v.state === 'late') { visits.delete(k); continue; } else to('leaving'); }
+      else if (ended && v.seated && t - v.at > VISIT[v.state]) to('leaving');
+      if (v.state === 'leaving' && (crawl || !C[id] || !C[id].root.visible && b?.goal?.key === 'away' || t - v.at > VISIT.wait)) visits.delete(k);
+    }
+    const best = new Map(); lateList = [];
+    for (const v of visits.values()) {
+      const id = Mem.canon(v.g.id), old = best.get(id);
+      let state = v.state;
+      if (state === 'late') {   // 满一小时：先自己走出去，牌子同时挂上
+        lateList.push(v.g); v.left ||= crawl || !C[id] || !C[id].root.visible || t - v.at > VISIT.wait;
+        if (v.left) continue; state = 'leaving';
+      }
+      const rank = VISIT_RANK[state] ?? 3;
+      if (!old || rank > old.rank || rank === old.rank && v.g.since > old.g.since) best.set(id, { rank, g: { ...v.g, state } });
+    }
+    inRoom = [...best.values()].map((x) => x.g);
+  }
+  const withGuests = (ids) => {
+    if (demo || !visits.size) return ids;
+    const come = inRoom.map((g) => Mem.canon(g.id)), away = lateList.map((g) => Mem.canon(g.id));
+    const list = ids.filter((id) => !away.includes(Mem.canon(id)) || come.includes(Mem.canon(id)));
+    for (const id of come) if (list.length < 8 && !list.some((x) => Mem.canon(x) === id)) list.push(id);
+    return list;
+  };
   const memberWanted = (si) => {
     if (demo) { const sc = DEMO[si != null ? si : Math.max(0, demoIdx)] || DEMO[0]; const all = forcedMembers && forcedMembers.length ? forcedMembers : opts.members && opts.members.length ? opts.members : Mem.ids(), base = all.slice(0, 3); return sc.extra ? base.concat(Mem.extra(sc.extra).filter((x) => !base.includes(x))) : all; }
     // 优先级：setMembers() 明确指定 > 面板每次给的 state.members > 挂载时的 opts.members > 成员表
     if (forcedMembers && forcedMembers.length) return forcedMembers;
-    if (state && Array.isArray(state.members) && state.members.length) return state.members;
+    if (state && Array.isArray(state.members) && state.members.length) return withGuests(state.members);
     if (opts.members && opts.members.length) return opts.members;
     return Mem.ids();
   };
@@ -2552,6 +2891,15 @@ export function mount(host, getState, opts = {}) {
         else delete act[seat];
       }
       live = { [job.id]: { seats: sc.seats, act, flow } };
+      // 实况幕也带一份 now，和真的会商走同一条路
+      const [phase, from] = sc.key !== 'liveDebate' ? ['ask', 0] : age >= 40 ? ['summary', 40] : age >= 29 ? ['cross', 29] : ['open', 0];
+      const seats = Object.entries(sc.seats).map(([seat, id]) => {
+        const role = seat === 'ask' ? 'answer' : seat === 'mod' ? 'mod' : 'seat', on = (role === 'mod') === (phase === 'summary');
+        const handed = sc.events.some(([at, k, e]) => k === 'statement' && e === id && at >= from && at <= age);
+        return { seat: role === 'answer' ? role : seat, id, role, state: !on ? 'wait' : handed ? 'done' : 'write', since: start + from, seen: Date.now() / 1000, ...(on && !handed && act[seat] ? { doing: act[seat].k } : {}) };
+      });
+      if (phase === 'ask') seats.push({ seat: 'ask', id: job.sender, role: 'ask', state: 'wait' });
+      if (jobs.length) job.now = { v: 1, state: 'running', phase, round: job.round || 0, rounds: 1, began: start, since: start + from, seen: Date.now() / 1000, seats };
     }
     for (const j of jobs) if (j.state === 'running') for (const e of j.engines) if (engines[e]) engines[e].st = 'run';
     const unread = Array.from({ length: sc.mail || 0 }, (_, k) => ({ id: 'u' + k, eng: ids[k % ids.length], title: title('@t' + (k % 6 + 1)), at: Math.round(wall0 / 1000) * 1000 - k * 60000 }));
@@ -2742,7 +3090,7 @@ export function mount(host, getState, opts = {}) {
     members = ids; setDetail();
     rMax = Math.max(0.3, ...ids.map((id) => C[id].radius || 0.36));
     layout = computeLayout(ids, rMax);
-    if (desks) desks.dispose();
+    freshSets(); if (desks) desks.dispose();
     desks = new Desks(bank, room, layout); scene.add(desks.group);
     mail.entries.clear(); mail.sig = ''; mail.fresh = true; mail.hoverId = null; if (hintKey === 'mail') hideHint();
     nav.build(room.obstacles.concat(desks.obstacles), rMax, layout.seat);
@@ -3106,6 +3454,15 @@ export function mount(host, getState, opts = {}) {
         if (job) { nt.visible = true; drawNote(meta.tex, i + 1, jobColors(job)[0]); }
       });
     }
+    // 门把手上的牌子
+    const late = lateList[0], hot = room.hot.late, lateColor = late && Pal.agent(Mem.canon(late.id)) + themeName;
+    if (hot.off === !!late) { hot.off = !late; room.lateAt = t; spots.late.el.parentNode.hidden = !late; if (!late && hintKey === 'late') hideHint(); }
+    if (late) {
+      if (room.lateColor !== lateColor) { room.lateColor = lateColor; room.drawLate(Pal.agent(Mem.canon(late.id))); }
+      const row = (g) => [g.topic, globalThis.NowState?.span(NowState.since(g.since), curLang())].filter(Boolean).join(' · ');
+      setSpot('late', Mem.name(Mem.canon(late.id)) + ' · ' + word('guest.late'), lateList.map(row).join('\n'));
+      spots.late.el.setAttribute('aria-disabled', String(!canOpen(late.job)));
+    }
     room.reservation.visible = !!cur.reserved;
     if (cur.reserved) room.reservation.material.color.set(jobColors(cur.reserved)[0]);
     room.porthole.material.color.set(q.length ? '#FFE08A' : T.porthole);
@@ -3115,15 +3472,15 @@ export function mount(host, getState, opts = {}) {
       : bm === 'single' ? [B.title, B.line, B.queued ? tr('studio.board.queuedLine') : ''] : bm === 'cards' ? [B.cards.filter((c) => !c.more).map((c) => c.title).join(sep)]
         : bm === 'done' ? [B.title, tr('studio.board.doneLine')] : bm === 'error' ? [B.title, tr('studio.board.errorLine')] : [tr('studio.board.nightLine')];
     setSpot('board', tr('studio.tag.board'),
-      bm === 'idle' ? (B.today ? trn('studio.board.todayN', B.today) : tr('studio.board.todayNone')) : bm === 'cards' ? trn('studio.board.multi', B.total) : bm === 'single' ? B.phase : bm === 'done' ? tr('studio.board.done') : bm === 'error' ? tr('studio.board.error') : tr('studio.board.night'),
+      bm === 'idle' ? (B.today ? trn('studio.board.todayN', B.today) : tr('studio.board.todayNone')) : bm === 'cards' ? (q.length && globalThis.NowState ? globalThis.NowState.countText({ running: B.total - q.length, queued: q.length }, curLang()) : trn('studio.board.multi', B.total)) : bm === 'single' ? B.phase : bm === 'done' ? tr('studio.board.done') : bm === 'error' ? tr('studio.board.error') : tr('studio.board.night'),
       boardDesc.filter(Boolean).join(' · '));
     setSpot('queue', tr('studio.tag.queue'), q.length ? tr('studio.tag.queue.n', { n: q.length }) : tr('studio.tag.queue.none'));
     // 文献库：副文字是谁在那里做什么（没人时"空着"）
     const at = (pre) => members.filter((id) => { const b = brains[id]; return b.goal && b.goal.key.startsWith(pre) && !b.moving && C[id].root.visible; });
     const shelfers = at('shelf');
-    const verifying = cur.verifyCrew?.length;
+    const checking = cur.jobs.filter((j) => j.phase === 'verify' && j.state === 'running').map((j) => j.now?.verify?.[1] ? ' ' + j.now.verify.join('/') : '');
     const countLines = shelfRows.map(row => row.counts ? row.title + ' · ' + tr('studio.tag.shelf.counts', row.counts) : row.title);
-    const shelfText = shelfers.length ? tr(verifying ? 'studio.tag.shelf.on' : 'studio.tag.shelf.browse', { name: shelfers.map(Mem.name).join(sep) }) : tr('studio.tag.vacant');
+    const shelfText = checking.length ? tr('studio.board.phase.systemVerify') + checking[0] : shelfers.length ? tr('studio.tag.shelf.browse', { name: shelfers.map(Mem.name).join(sep) }) : tr('studio.tag.vacant');
     setSpot('shelf', tr('studio.tag.shelf'), [shelfText, ...countLines].join('\n'), tr('studio.tag.shelf.sub'));
     setSpot('archive', tr('studio.tag.archive'), s.archiveCount != null ? trn('studio.tag.archive.n', s.archiveCount) : tr('studio.tag.archive.sub'), s.archiveCount != null ? tr('studio.tag.archive.sub') : '');
     for (const id of members) {
@@ -3196,10 +3553,10 @@ export function mount(host, getState, opts = {}) {
   }
   function activateBoard(card) {
     if (card?.record === false) return;
-    if (card?.more) { boardPage++; redrawBoard(Date.now(), true); kick(); }
+    if (card?.more) { boardPage++; redrawBoard(clockNow(), true); kick(); }
     else if (card?.id) opts.onOpen?.(card.id);
     else if (boardModel().mode === 'cards') { if (!card) boardControls.firstElementChild?.focus(); }
-    else if (cur.focus) opts.onOpen?.(cur.focus);
+    else openIt(cur.focus);
   }
   function boardHint(B, hit) {
     if (B.mode === 'cards' && hit === true && B.cards.some(c => c.more)) {
@@ -3223,7 +3580,7 @@ export function mount(host, getState, opts = {}) {
       const cast = jobCast(job, state?.live?.[id]);
       if (!transfer && job.kind === 'ask' && cast.engines.length) {
         details.push(transferName(cast.sender) + ' → ' + Mem.name(cast.engines[0]));
-        if (active && job.state !== 'queued') phase = tr('studio.act.answering');
+        if (active && job.state !== 'queued') phase = phaseText(active);
       } else if (job.kind === 'debate') {
         if (cast.mod) details.push(tr('studio.board.moderator', { name: Mem.name(cast.mod) }));
         if (cast.engines.length) details.push(tr('studio.board.debaters', { names: cast.engines.map(e => Mem.name(e)).join(tr('studio.list.sep')) }));
@@ -3236,7 +3593,7 @@ export function mount(host, getState, opts = {}) {
   function syncBoardControls(B) {
     const cards = B.mode === 'cards' ? B.cards : [];
     const labels = cards.map(c => boardHint(B, c.more ? true : c.id).filter(Boolean).join(' · '));
-    spots.board.el.setAttribute('aria-disabled', String(!cards.length && !cur.focus));
+    spots.board.el.setAttribute('aria-disabled', String(!cards.length && (!cur.focus || isTopic(cur.focus) && !canOpen(cur.focus))));
     if (hintKey === 'board') { fillHint('board'); placeHint(); }
     const sig = JSON.stringify([boardPage, langVer, cards.map(c => [c.id,c.record]), labels]);
     if (sig === controlsSig) return;
@@ -3263,10 +3620,10 @@ export function mount(host, getState, opts = {}) {
   }
   let boardKey = '', drawnMarkIds = [];
   function redrawBoard(now, force) {
-    const ticking = cur.board.mode === 'single' && cur.board.started, sec = ticking ? Math.floor(now / 1000) : 0;
-    const k = directSeq + '|' + themeName + palVer + langVer + '|' + boardHover + '|' + boardPage + '|' + transfers.boardVersion + '|' + Math.round(clamp(boardAnim, -1, BOARD_END) * 30) + '|' + sec;
+    const ticking = cur.board.mode === 'single' && cur.board.started, sec = Math.floor(now / (ticking ? 1000 : 5000));   // 没有秒表的板子也隔五秒看一眼：「几分钟没动静」会变
+    const k = directSeq + '|' + inRoom.map((g) => g.id + g.state) + '|' + themeName + palVer + langVer + '|' + boardHover + '|' + boardPage + '|' + transfers.boardVersion + '|' + Math.round(clamp(boardAnim, -1, BOARD_END) * 30) + '|' + sec;
     if (!force && k === boardKey) return; boardKey = k;
-    const B = boardModel(); syncBoardControls(B);
+    const B = { ...boardModel(), held: holding }; syncBoardControls(B);
     const surface = room.boardTex.userData.canvas;
     boardHits = B.mode === 'cards' ? cardRects(B.cards, surface.width, surface.height) : [];
     if (pointerPoint) updateHover(pointerPoint);
@@ -3276,24 +3633,25 @@ export function mount(host, getState, opts = {}) {
     B.hover = boardHover;
     drawBoard(room.boardTex, B, T, now, boardAnimKind && (B.mode === 'done' || B.mode === 'error') ? boardAnim : BOARD_END, boardHits);
     drawnMarkIds = boardHits.flatMap(c => c.markId ? [c.markId] : (c.receipts || []).slice(0, 3).map(r => r.markId));
-    if (B.dot) { const [x, y] = room.boardPoint(B.dot[0], B.dot[1]); room.liveDot.position.x = room.liveRing.position.x = x; room.liveDot.position.y = room.liveRing.position.y = y; }
-    const live = B.mode === 'single' || B.mode === 'cards';
-    room.liveDot.visible = room.liveRing.visible = live && !!B.dot;
-    const col = B.queued ? Pal.status('warning') : Pal.status('good'); room.liveDot.material.color.set(col); room.liveRing.material.color.set(col);
+    const ring = room.liveRing; ring.visible = !!B.dot && !!globalThis.NowState;
+    if (B.dot) { const [x, y] = room.boardPoint(B.dot[0], B.dot[1]); ring.position.x = x; ring.position.y = y; ring.userData.size = B.dot[2]; ring.material.color.set(stateColor('run', !!T.boardDark)); }
+    ring.userData.slow = (B.kind || B.cards?.find((c) => c.focus)?.kind) === 'slow';
   }
   function redrawLids(t, dt, flash) {
     const reduced = Motion.reduced, base = Motion.dur.base / 1000, night = cur.board.mode === 'night';
     const user = desks.user, job = cur.jobs?.find((j) => j.id === cur.focus);
     const result = cur.board.mode === 'done' || cur.board.mode === 'error';
     const title = feedbackJob ? feedbackJob.title || feedbackJob.id : job?.title || (result ? cur.board.title : '');
-    const phase = feedbackJob ? tr('studio.board.' + feedbackJob.state) : job ? phaseText(job, !!state?.demoKey && !state.live?.[job.id]) : result ? tr('studio.board.' + cur.board.mode) : '';
+    const phase = feedbackJob ? tr('studio.board.' + feedbackJob.state) : job ? phaseText(job) : result ? tr('studio.board.' + cur.board.mode) : '';
     const userKey = JSON.stringify([lidVer, title, phase]);
     let uploads = 0;
     if (user.key !== userKey) {
       drawLaptop(user.lidTex, { user: true, title, phase }, T); user.key = userKey; uploads++;
     }
     feedbackInFrame = feedbackJob;
-    const tilt = night ? -Math.PI / 2 : Math.PI / 10;
+    // 夜里、不在这一场、没上线、信还没拆完的 Muse：合上
+    const lidAt = (shut) => shut ? -Math.PI / 2 : Math.PI / 10;
+    let tilt = lidAt(night);
     desks.tiltLid(user.lid, reduced ? tilt : damp(user.lid.rotation.x, tilt, 8, dt));
     // 轮转起点：在八人同时打字时，每帧的两次上传也公平分给每一席。
     for (let i = 0; i < members.length; i++) {
@@ -3331,6 +3689,7 @@ export function mount(host, getState, opts = {}) {
       it.screen.material.opacity = off ? 0 : typing ? 0.045 + T.monGlow + (it.ripple.visible ? 0.06 * (1 - u) : 0) : 0;
       it.screen.visible = it.screen.material.opacity > 0.003;
       it.lidMat.color.set(error && flash > 0 ? Pal.mix('#FFFFFF', Pal.status('critical'), flash * 0.6) : '#FFFFFF');
+      tilt = lidAt(night || cur.plan[id]?.shut || cur.plan[id]?.act === 'away');
       desks.tiltLid(it.lid, reduced ? tilt : damp(it.lid.rotation.x, tilt, 8, dt));
       const s = layout.seat[id], targetFace = s.face + (p.turnToStage ? 0.45 * angDiff(s.face, Math.atan2(hostSpot().x - s.x, hostSpot().z - s.z)) : 0);
       desks.turnChair(it.chair, reduced ? targetFace : damp(it.chair.rotation.y, targetFace, 8, dt));
@@ -3360,10 +3719,10 @@ export function mount(host, getState, opts = {}) {
     if (wrap.dataset.weather !== kind) wrap.dataset.weather = kind;
     if (wrap.dataset.daypart !== part) wrap.dataset.daypart = part;
   }
-  function setLighting(hour, sleeping, t, dt) {
+  function setLighting(hour, sleeping, t, dt, atOnce = false) {
     const kind = readWeather(state), settings = WEATHER[kind], part = daypart(hour);
     const night = part === 3, evening = part === 2, minute = Math.round(hour * 60);
-    const snap = skyMinute < 0 || Motion.reduced;
+    const snap = atOnce || skyMinute < 0 || Motion.reduced;
     if (minute !== skyMinute || kind !== skyKind || themeName !== skyTheme) {
       if (!snap) {
         // 打断叠化时，留住当下两层的合成画面作下次起点。稳定时两张贴图都不上传。
@@ -3452,7 +3811,7 @@ export function mount(host, getState, opts = {}) {
     confetti.p.length = 0; confetti.update(0);
     for (const id of members) {
       const c = C[id]; c.shot = null; c.hideFx?.(); c.faceOverride = null;
-      brains[id].cue = null; brains[id].wakeAt = null; brains[id].answerNod = null;
+      brains[id].cue = null; brains[id].wakeAt = null; brains[id].answerNod = null; brains[id].lit = 0;
     }
   }
   function verificationCounts(j) {
@@ -3482,6 +3841,7 @@ export function mount(host, getState, opts = {}) {
   }
   function syncScene(t) {
     syncMail(t);
+    if (stateSeq !== directSeq || t - lastDirect > 0.25) watchGuests(state, t);
     // 成员可能变了
     const want = memberWanted(); if (want.join() !== members.join()) setMembers(want, { teleport: !!demo });
     if (stateSeq !== directSeq || t - lastDirect > 0.25) {
@@ -3510,7 +3870,7 @@ export function mount(host, getState, opts = {}) {
       }
       const fresh = s.finished?.find((f) => f?.id && ['done','error'].includes(f.state));
       const result = fresh ? rememberJob(fresh, s.live?.[fresh.id]) : recent || (!next.size && feedbackJob);
-      const showingState = result || feedbackJob ? { ...s, recent: feedbackJob || result } : s;
+      const showingState = { ...s, ...(result || feedbackJob ? { recent: feedbackJob || result } : {}), guests: inRoom };
       cur = direct(showingState, members, t, stageStart, verifyAge, sortIndex >= 0, cur);
       cur.result = result || null;
       const crew = cur.verifyCrew || [], nextCrew = JSON.stringify(crew.map((id) => [id, cur.plan[id].slot]));
@@ -3556,6 +3916,8 @@ export function mount(host, getState, opts = {}) {
       if (b.moving) anyMove = true;
       if (act === 'type' || act === 'argue' || act === 'conduct' || act === 'present' || act === 'speak' || act === 'clap' || act === 'bow' || act === 'error') anyBusy = true;
       const pos = c.root.position, atSeat = !b.moving && b.goal?.key === 'seat';
+      const rate = w.slow && !b.moving && !reduced ? SLOW : 1; if (rate < 1) b.lag = (b.lag || 0) + dt * (1 - rate);
+      const own = t - (b.lag || 0);   // 很久没动静的人动作放慢：走它自己的钟，恢复时接着走，不会跳一下
       const seat = layout.seat[id], slide = atSeat ? w.slide || 0 : 0;   // 减少动态：目标倾角照留，直接到位（不过渡）
       b.slide = reduced ? slide : damp(b.slide || 0, slide, 8, dt);
       // 主持（stand）：站到自己椅子的坐垫上发言。standK 0→1 是「起身 / 坐回」的进度（线性时间，视觉用 smooth01）；跳起一小段弧，落在坐垫上时椅子回弹
@@ -3636,7 +3998,7 @@ export function mount(host, getState, opts = {}) {
       if (st === 'done' && !celebrate && !cheerNow.has(id)) st = 'idle';
       c.setState(st);
       let expression = null;
-      if (act === 'error' && (reduced || errorSettled)) expression = 'sad';
+      if (act === 'error' && (reduced || errorSettled) || act === 'fail') expression = 'sad';
       else if (['clap','bow'].includes(act) && (reduced || !celebrate)) expression = 'happy';
       else if (act === 'type' && reduced || act === 'ponder' || act === 'argue' && beat?.beat < 1.6) expression = 'focus';
       else if (act === 'compare' && vu >= VERIFY.react && vu < VERIFY.sort) expression = ['happy','focus','surprised'][sortIndex] || 'focus';
@@ -3646,10 +4008,10 @@ export function mount(host, getState, opts = {}) {
       // "需要你"：完成时请你看结论，出错时请你看原因
       const wantAsk = id === resultAnchor && result ? result.state === 'done' ? ['done', tr('studio.ask.done'), tr('studio.ask.doneBtn')] : ['bad', tr('studio.ask.error'), tr('studio.ask.errorBtn')] : null;
       // 头顶已经有气泡时不再叠小家伙自己的默认图标（出错的感叹号等）
-      c.forceIcon = wantAsk || ['argue','ponder','wait','speak','type','error'].includes(act) ? 'none' : null;
+      c.forceIcon = wantAsk || cur.says?.[id] || ['argue','ponder','wait','speak','type','error'].includes(act) ? 'none' : null;
       if ('forceProp' in c) {
         c.forceProp = act === 'compare' ? ('reachUp' in c ? 'lensOnly' : 'lens') : act === 'lens' ? 'lens' :
-          act === 'read' ? w.crew ? reduced ? 'book' : 'none' : 'paper' : ['fetch','sort'].includes(act) ? 'none' : null;
+          act === 'read' ? w.crew ? reduced ? 'book' : 'none' : 'paper' : ['fetch','sort','letter'].includes(act) ? 'none' : null;
       }
       let emote = null, cue = '';
       if (!reduced && !b.moving && beat && w.toward) {
@@ -3674,9 +4036,9 @@ export function mount(host, getState, opts = {}) {
       b.reduced = reduced; b.staticState = st;
       // 后台每隔一帧采样一次水母触手。换状态、走动和回到前台的第一帧仍立即更新。
       const skipSilhouette = !document.hasFocus() && !reduced && !b.moving && c.tents && !b.poseDebt && b.sampledAct === act;
-      if (skipSilhouette) b.poseDebt = dt;
+      if (skipSilhouette) b.poseDebt = dt * rate;
       else {
-        c.update(reduced ? b.poseAt : errorSettled ? b.actStart + 1.4 : t, dt + (b.poseDebt || 0));
+        c.update(reduced ? b.poseAt : errorSettled ? b.actStart + 1.4 - (b.lag || 0) : own, dt * rate + (b.poseDebt || 0));
         if (b.answerNod) {
           if (reduced || (feedbackJob?.id || result?.id) !== b.answerNod.job || cur.owner[id]) b.answerNod = null;
           else if (atSeat) {
@@ -3748,22 +4110,43 @@ export function mount(host, getState, opts = {}) {
       nt.scale.setScalar(leaving ? 1 - Motion.ease.accelerate(u) : .72 + .28 * Motion.ease.snappy(u));
       if (leaving && u === 1) nt.visible = false;
     }
-    // 主持人头顶的光（R 的 desks.setHost 自动放光，这里只调亮度）：平时 0.5，开场、总结、完成庆祝时 1；亮度渐变（减少动态时直接到位）
+    // 灯：头顶写着在写的人各有一束，走去书架时光跟着走；庆祝时照着主持人。真正的聚光灯只有一盏，只在一束光时亮，换人时先暗下去再过去
     const cbE = celebrate && celebrate.T0 != null ? t - celebrate.T0 : -1, lit = cbE >= 0 && cbE < CHEER.end;
-    const hostTarget = !members.some((id) => cur.plan[id]?.crown) ? 0 : lit ? 1 : cur.hostLight ?? 0.5;
-    spotK = reduced ? hostTarget : damp(spotK, hostTarget, hostTarget > spotK ? 2.4 : 1.6, dt);
-    if (Math.abs(spotK - hostLit) > 0.002) { hostLit = spotK; desks?.setHostLight?.(spotK); }
-    desks?.tickHost?.(dt, t, reduced);   // R：主持人的光束滑到新座位、浮尘飘动
+    const lights = lit ? [{ id: celebrate.lead, main: true }] : cur.lights || [];
+    let fading = false, solo = null;
+    for (const id of members) {
+      const l = lights.find((x) => x.id === id && C[id].root.visible), b = brains[id], p = C[id].root.position, s = layout.seat[id];
+      const want = !l ? 0 : (l.main ? BEAM.main : lights.length > 1 ? BEAM.many : BEAM.solo) * (l.dim ? BEAM.quiet : 1);
+      const seated = !b.moving && b.goal?.key === 'seat', x = seated ? s.chairX : p.x, z = seated ? s.chairZ : p.z;
+      b.beamX = b.beamX == null || reduced || !(b.lit > .003) ? x : damp(b.beamX, x, 10, dt); b.beamZ = b.beamZ == null || reduced || !(b.lit > .003) ? z : damp(b.beamZ, z, 10, dt);
+      b.lit = reduced ? want : damp(b.lit || 0, want, want > (b.lit || 0) ? 2.4 : 1.6, dt);
+      if (Math.abs(b.lit - want) > .004) fading = true; else b.lit = want;
+      const R = layout.rug, onRug = Math.abs((b.beamX - layout.table.x) / R.a) ** R.n + Math.abs((b.beamZ - layout.table.z) / R.a) ** R.n < 1;
+      desks.setBeam(id, b.lit, b.beamX, onRug ? RUG_TOP : floorAt(b.beamX, b.beamZ, layout), b.beamZ);
+      if (l && lights.length === 1) solo = { id, want };
+    }
+    if (spotAt !== solo?.id && spotK < .02) spotAt = solo?.id ?? null;
+    const spotWant = spotAt && spotAt === solo?.id && shadersFor(1) ? solo.want : 0;
+    spotK = reduced ? spotWant : damp(spotK, spotWant, spotWant > spotK ? 2.4 : 3.2, dt);
+    if (Math.abs(spotK - spotWant) > .004) fading = true; else spotK = spotWant;
+    desks.setSpot(spotK, brains[spotAt]?.beamX, brains[spotAt]?.beamZ);
+    if (!desks.hostFx.visible && !shadersFor(0)) desks.hostFx.visible = true;   // 亮度已经是 0，等不带这盏灯的那一套编好再撤
+    desks.tickHost(dt, t, reduced);   // 光里的浮尘、坐垫回弹
+    // 门把手上的牌子：挂上去时晃两下
+    if (room.late.visible || !room.hot.late.off) {
+      const on = !room.hot.late.off, a = t - (room.lateAt ?? -9), k = reduced ? 1 : clamp(a * 1000 / Motion.dur.base, 0, 1);
+      room.late.visible = on || k < 1; room.late.scale.setScalar(on ? .5 + .5 * Motion.ease.snappy(k) : 1 - .5 * k); room.late.rotation.z = on && !reduced && a < 4 ? .22 * Math.exp(-1.5 * a) * Math.sin(8 * a) : 0;
+    }
+    // 核验文献时书架亮起来：这一步由系统来做，灯照的是书，不是人
+    const shelfWant = cur.shelfLit ? 1 : 0; shelfK = reduced ? shelfWant : damp(shelfK, shelfWant, shelfWant ? 2.2 : 1.6, dt);
+    if (Math.abs(shelfK - shelfWant) > .004) fading = true; else shelfK = shelfWant;
+    if (room.shelfK !== shelfK) room.setShelf(shelfK);
     // 议题板：有会商时亮起，出错时闪红
     const mode = cur.board.mode, litT = mode === 'idle' || mode === 'night' ? 0 : 1;
     boardLit = damp(boardLit, litT, 3, dt); errFlash = reduced ? 0 : Math.max(0, errFlash - dt / .85);
     const ef = errFlash > 0 ? Math.pow(Math.sin(Math.PI * 2 * (1 - errFlash)), 2) * errFlash : 0;
     const gu = (cbE - CHEER.glowAt) / CHEER.glow, gf = ef <= 0.01 && gu > 0 && gu < 1 ? Math.sin(Math.PI * gu) : 0;   // 勾落成时板面泛起 300ms 绿意
-    const tint = ef > 0.01 ? Pal.status('critical') : gf > 0.01 ? Pal.status('good') : null;
-    room.boardMat.emissiveIntensity = lerp(T.boardEmOff, T.boardEm, boardLit) + ef * 0.4 + gf * 0.25;
-    room.boardMat.emissive.set(tint ? Pal.mix('#ffffff', tint, Math.min(1, ef > 0.01 ? ef * 1.4 : gf * 0.9)) : '#ffffff');
-    room.halo.material.opacity = T.glowI * boardLit + ef * 0.5 + gf * 0.35; room.halo.material.color.set(tint || T.glow); room.halo.visible = room.halo.material.opacity > 0.003;
-    boardLight.intensity = T.boardLight * boardLit; boardLight.color.set(tint || T.glow);
+    lightBoard(ef, gf);
     if (boardAnimKind === 'done' && celebrate && celebrate.T0 != null) boardAnim = Math.min(BOARD_END, t - celebrate.T0);
     else if (boardAnim >= 0 && boardAnim < BOARD_END) boardAnim = Math.min(BOARD_END, boardAnim + dt);
     if (flowLayout !== layout) { transfers.relayout(); flowLayout = layout; }
@@ -3772,11 +4155,13 @@ export function mount(host, getState, opts = {}) {
       flowSeq = stateSeq; flowOwners = owners; transfers.sync(state?.live, cur.owner, now / 1000, state?.liveObservedAt, cur.waiting);
     }
     transfers.expireMarks(now / 1000);
-    redrawBoard(now);
-    if (room.liveDot.visible) { const ph = reduced ? 0 : (t * 0.9) % 1; room.liveRing.scale.setScalar(1 + ph * 1.6); room.liveRing.material.opacity = reduced ? 0 : 0.55 * (1 - ph); }
-    const rb = cur.roundBeat, intensity = mode === 'night' ? 0 : pendantLevel * (rb?.huddle && !Motion.reduced ? 1.12 : 1);
-    desks.poolMat.opacity = intensity * (themeDark ? 0.59 : 0.204); desks.lampLight.intensity = intensity * (themeDark ? 7.36 : 2.64);
-    desks.diffuser.emissiveIntensity = intensity * 1.65;
+    redrawBoard(clockNow());
+    if (room.liveRing.visible) {   // 和面板的记号同一种呼吸：1.8 秒一次，很久没动静时 4.2 秒
+      const { size, slow } = room.liveRing.userData, k = reduced ? 0 : .5 - .5 * Math.cos(TAU * t / (slow ? 4.2 : 1.8));
+      room.liveRing.scale.setScalar(size * (1 - .1 * k)); room.liveRing.material.opacity = 1 - .58 * k;
+    }
+    const rb = cur.roundBeat;
+    setLamp();
     const arc = desks.talkArc;
     const duration = rb?.reverse ? Motion.dur.slow : Motion.dur.deliberate, travel = rb ? (t - rb.at) * 1000 / duration : 1;
     arc.visible = !Motion.reduced && travel >= 0 && travel < 1 && !!layout.seat[rb?.from] && !!layout.seat[rb?.to];
@@ -3799,7 +4184,14 @@ export function mount(host, getState, opts = {}) {
     room.tickClock(clockDate);
 
     if (step.themeDirty) { step.themeDirty = false; renderer.shadowMap.needsUpdate = true; }
-    const camMoving = !!camTrip;
+    const camMoving = moveCam(t + heldFor, dt);
+    talkSync();
+    if (transfers.busy) transfers.frame(t, reduced);
+    if (anyMove) labelsDirty = labelsDirty || members.some((id) => C[id].askObj.visible);
+    return { anyMove, anyBusy, camMoving, fx: transfers.busy || mail.busy || t < fxUntil || confetti.active || (boardAnim >= 0 && boardAnim < BOARD_END) || errFlash > 0 || fading || quotaBusy || !!desks?.animating?.() || Math.abs(boardLit - litT) > 0.004 || camMoving };
+  }
+  function moveCam(t, dt) {
+    const moving = !!camTrip;
     if (camTrip) {
       const f = camTrip, u = clamp((t - f.at) / f.duration, 0, 1), eased = Motion.ease.emphasized(u);
       const e = f.reduce ? Number(u >= 0.5) : f.redirect ? smooth01(u) : eased;
@@ -3813,10 +4205,41 @@ export function mount(host, getState, opts = {}) {
       if (u === 1) { camTrip = null; canvas.style.opacity = ''; camSpeed.set(0, 0, 0); zoomSpeed = fullSpeed = 0; }
       applyCam(); labelsDirty = true; placeHint();
     }
-    talkSync();
-    if (transfers.busy) transfers.frame(t, reduced);
-    if (anyMove) labelsDirty = labelsDirty || members.some((id) => C[id].askObj.visible);
-    return { anyMove, anyBusy, camMoving, fx: transfers.busy || mail.busy || t < fxUntil || confetti.active || (boardAnim >= 0 && boardAnim < BOARD_END) || errFlash > 0 || Math.abs(spotK - hostTarget) > 0.004 || quotaBusy || !!desks?.animating?.() || Math.abs(boardLit - litT) > 0.004 || camMoving };
+    return moving;
+  }
+  // 议题板亮着的样子：板面、外圈光晕、照到墙上的光。ef、gf 是出错、完成时闪的那一下
+  function lightBoard(ef = 0, gf = 0) {
+    const tint = ef > 0.01 ? Pal.status('critical') : gf > 0.01 ? Pal.status('good') : null;
+    room.boardMat.emissiveIntensity = lerp(T.boardEmOff, T.boardEm, boardLit) + ef * 0.4 + gf * 0.25;
+    room.boardMat.emissive.set(tint ? Pal.mix('#ffffff', tint, Math.min(1, ef > 0.01 ? ef * 1.4 : gf * 0.9)) : '#ffffff');
+    room.halo.material.opacity = T.glowI * boardLit + ef * 0.5 + gf * 0.35; room.halo.material.color.set(tint || T.glow); room.halo.visible = room.halo.material.opacity > 0.003;
+    boardLight.intensity = T.boardLight * boardLit; boardLight.color.set(tint || T.glow);
+  }
+  // 吊灯：夜里熄掉，大家凑近时亮一点
+  function setLamp() {
+    const intensity = cur.board.mode === 'night' ? 0 : pendantLevel * (cur.roundBeat?.huddle && !Motion.reduced ? 1.12 : 1);
+    desks.poolMat.opacity = intensity * (themeDark ? 0.59 : 0.204); desks.lampLight.intensity = intensity * (themeDark ? 7.36 : 2.64);
+    desks.diffuser.emissiveIntensity = intensity * 1.65;
+  }
+  // 断开时每帧只做这些：换主题要跟上、指着谁谁脚下亮、镜头、议题板。人、灯、雨雪、秒表都停着
+  function hold(t, dt) {
+    const fresh = step.themeDirty; let busy = false;
+    setLighting(hourOf(state), cur.board.mode === 'night', t, dt, fresh);   // 时间停着，慢慢过渡走不到头：换主题时天空和灯光一步到位
+    if (fresh) { setLamp(); desks.setWarm(); lightBoard(); }
+    for (const id of members) {
+      const c = C[id], ring = c.hoverRing, on = (pinned || hover) === id ? .85 : 0; ring.position.set(c.root.position.x, c.root.position.y + .012, c.root.position.z); ring.scale.setScalar(c.radius * 4.2);
+      ring.material.opacity = Motion.reduced ? on : damp(ring.material.opacity, on, 10, dt); ring.visible = ring.material.opacity > .01 && c.root.visible; if (Math.abs(ring.material.opacity - on) > .01) busy = true;
+    }
+    redrawBoard(clockNow()); if (room.liveRing.visible) room.liveRing.material.opacity = 1;
+    if (step.themeDirty) { step.themeDirty = false; renderer.shadowMap.needsUpdate = true; busy = true; }
+    const camMoving = moveCam(t + heldFor, dt); talkSync();
+    return { anyMove: false, anyBusy: false, camMoving, fx: busy || camMoving };
+  }
+  // 灯光降一档：整幅画面的曝光一起降，颜色关系不变
+  function tickHold(dt) {
+    const on = holding ? 1 : 0; dimK = Motion.reduced ? on : damp(dimK, on, on ? 4 : 6, dt); if (Math.abs(dimK - on) < .004) dimK = on;
+    renderer.toneMappingExposure = 1 - (1 - HOLD_EV) * dimK; if (wrap.hasAttribute('data-held') !== holding) wrap.toggleAttribute('data-held', holding);
+    return dimK !== on;
   }
   const tmpV = new THREE.Vector3();
   function look(c, target, t) {
@@ -3883,6 +4306,20 @@ export function mount(host, getState, opts = {}) {
       const open = new THREE.Group();
       for (const s of [-1, 1]) { const half = new THREE.Group(); half.rotation.z = -s * 0.12; const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.008, 0.22), cm); c2.position.set(s * 0.082, 0, 0); const p2 = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.016, 0.205), pm); p2.position.set(s * 0.078, 0.011, 0); half.add(c2, p2); open.add(half); }
       g.add(closed, open); g.userData.closed = closed; g.userData.open = open;
+    } else if (kind === 'letter') {
+      // 拆开的信封，信纸抽出一半，封蜡是交代它的那位的颜色。一张平面贴在电脑顶盖上（信头朝外，对着坐着的人）
+      const tex = canvasTex(256, 256, (c) => {
+        const W = 256, lift = (b, y) => { c.shadowColor = 'rgba(40,28,16,0.35)'; c.shadowBlur = b; c.shadowOffsetY = y; }, line = 'rgba(70,56,40,0.30)';
+        c.clearRect(0, 0, W, W); c.lineJoin = c.lineCap = 'round'; c.lineWidth = 2.5; c.strokeStyle = line;
+        lift(8, 3); c.fillStyle = '#e4d9c6'; c.beginPath(); c.moveTo(26, 142); c.lineTo(128, 58); c.lineTo(230, 142); c.closePath(); c.fill();   // 掀开的封舌
+        c.fillStyle = '#fffdf8'; roundRect(c, 48, 14, 160, 170, 5); c.fill(); lift(0, 0);
+        c.strokeStyle = 'rgba(60,66,90,0.42)'; c.lineWidth = 6; for (const [y, w] of [[40, 70], [64, 118], [84, 108], [104, 122], [124, 64]]) { c.beginPath(); c.moveTo(66, y); c.lineTo(66 + w, y); c.stroke(); }
+        lift(9, -2); c.fillStyle = '#f7efe1'; roundRect(c, 22, 136, 212, 112, 10); c.fill(); lift(0, 0);
+        c.strokeStyle = line; c.lineWidth = 3; c.beginPath(); c.moveTo(30, 242); c.lineTo(112, 188); c.moveTo(226, 242); c.lineTo(144, 188); c.moveTo(24, 142); c.lineTo(128, 206); c.lineTo(232, 142); c.stroke();
+        c.fillStyle = Pal.agent(id); c.beginPath(); c.arc(128, 206, 17, 0, TAU); c.fill(); c.fillStyle = 'rgba(255,255,255,0.35)'; c.beginPath(); c.arc(123, 200, 6, 0, TAU); c.fill();
+      });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.27, 0.27), new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.95, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: T.mailEm * 1.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      m.rotation.z = Math.PI + 0.09; m.position.set(0.012, 0.185, 0.0142); m.userData.tex = tex; g.add(m);
     } else if (kind === 'note') {
       const paper = new THREE.Mesh(new RoundedBoxGeometry(.21,.19,.012,2,.005),
         new THREE.MeshStandardMaterial({color:T.mailPaper, roughness:.95}));
@@ -3902,18 +4339,24 @@ export function mount(host, getState, opts = {}) {
     prop.removeFromParent();
     const owned = new Set();
     prop.traverse((o) => { if (o.isMesh) { owned.add(o.geometry); owned.add(o.material); } });
-    for (const resource of owned) resource.dispose();
+    for (const resource of owned) { if (prop.userData.kind === 'letter') resource.map?.dispose(); resource.dispose(); }
   }
   function updateProp(c, b, act, t, dt, searchTime) {
     const u = verifyStart == null ? 0 : (t - verifyStart) % VERIFY.cycle;
     const bookTime = act === 'browse' ? searchTime : act === 'fetch' ? u : Infinity;
     const fetching = !Motion.reduced && bookTime >= VERIFY.top && bookTime < VERIFY.hand;
-    const want = b.goalWant?.note ? 'note' : act === 'water' ? 'can' : (fetching || b.carry === 'book' || act === 'reading') ? 'book' : null;
+    const lid = act === 'letter' && b.goal?.key === 'seat' ? desks.items[c.id].lid : null;
+    const want = lid ? lid.rotation.x < -1.5 ? 'letter' : null : b.goalWant?.note ? 'note' : act === 'water' ? 'can' : (fetching || b.carry === 'book' || act === 'reading') ? 'book' : null;
     if ((c.prop && c.prop.userData.kind) !== want) {
       if (c.prop) { disposeProp(c.prop); c.prop = null; }
-      if (want) { c.prop = makeProp(want, c.id); scene.add(c.prop); }
+      if (want) { c.prop = makeProp(want, want === 'letter' && b.goalWant.from || c.id); c.prop.userData.at = t; scene.add(c.prop); }
     }
     if (!c.prop) return;
+    if (want === 'letter') {   // 跟着顶盖走；桌子重排以后换到新的那台上
+      if (c.prop.parent !== lid) lid.add(c.prop);
+      const k = Motion.reduced ? 1 : clamp((t - c.prop.userData.at) * 1000 / Motion.dur.base, 0, 1); c.prop.scale.setScalar(k < 1 ? .6 + .4 * Motion.ease.snappy(k) : 1); c.prop.children[0].material.opacity = clamp(k * 2.5, 0, 1);
+      return;
+    }
     const p = c.prop, f = c.facing, h = c.height, r = c.radius;
     if (want === 'book') {
       const reading = act === 'reading' && !b.moving && b.goal && b.goal.key === 'seat';
@@ -3958,7 +4401,7 @@ export function mount(host, getState, opts = {}) {
   function fit() {
     const w = Math.max(1, wrap.clientWidth), h = Math.max(1, wrap.clientHeight), asp = w / h;
     renderer.setSize(w, h, false);
-    if (composer) composer.setSize(w, h);
+    if (composer && !resting) composer.setSize(w, h);
     labels.setSize(w, h);
     // 仰角：先试 31°；房间比画布宽得多（上下会空出大条）时，在 31°–elMax 之间二分找一个让房间宽高比贴近画布的角度
     let lo = VIEW.elMin, hi = VIEW.elMax, el = lo;
@@ -4095,7 +4538,7 @@ export function mount(host, getState, opts = {}) {
     let best = null, bd = 1e9;
     const near = (box, key, anchor) => { const p = ray.ray.intersectBox(box, hitV); if (!p) return; const d = p.distanceTo(ray.ray.origin); if (d < bd) { bd = d; best = key ? { key, anchor } : null; } };
     const hb = ray.intersectObject(room.boardMesh, false); if (hb.length) { bd = hb[0].distance; best = { key: 'board' }; }
-    for (const key in room.hot) if (key !== 'board' && spots[key]) for (const box of room.hot[key].boxes) near(box, key, null);
+    for (const key in room.hot) if (key !== 'board' && spots[key] && !room.hot[key].off) for (const box of room.hot[key].boxes) near(box, key, null);
     if (layout) {
       for (const id of members) { const P = layout.pad[id]; padBox.min.set(P.x - P.r - 0.02, 0, P.z - P.r - 0.02); padBox.max.set(P.x + P.r + 0.02, 0.07, P.z + P.r + 0.02); const before = best; near(padBox, 'pads', null); if (best !== before && best) best.pad = id; }
       const { x, z, r } = layout.table;
@@ -4119,7 +4562,7 @@ export function mount(host, getState, opts = {}) {
     const head = tip.firstElementChild, sp = tr('studio.critter.species.' + Mem.species(id));
     head.children[0].style.background = Pal.agent(id); head.children[1].textContent = Mem.name(id);
     head.children[2].textContent = sp.startsWith('studio.') ? '' : sp;
-    tip.children[1].textContent = plan.activity ? [tr('studio.card.' + plan.activity), plan.detail].filter(Boolean).join(' · ') : plan.tag || info.say || tr('studio.act.idle');
+    tip.children[1].textContent = [...(plan.activity ? [tr('studio.card.' + plan.activity), plan.detail] : [plan.tag || info.say || tr('studio.act.idle')]), plan.quiet].filter(Boolean).join(' · ');
     tip.lastElementChild.textContent = info.model || ''; tip.lastElementChild.hidden = !info.model;
     tip.hidden = false; placeTip();
   }
@@ -4145,13 +4588,13 @@ export function mount(host, getState, opts = {}) {
       if (m) { showMailHint(m, false); cursor = 'pointer'; }
       else if (h) {
         showHint(h.key, h.anchor, false, h.pad);
-        if (h.key === 'board' ? (boardHover && bc.record !== false) || (boardModel().mode !== 'cards' && cur.focus) : ACTION[h.key]) cursor = 'pointer';
+        if (h.key === 'board' ? (boardHover && bc.record !== false) || (boardModel().mode !== 'cards' && cur.focus && (!isTopic(cur.focus) || canOpen(cur.focus))) : h.key === 'late' ? canOpen(lateList[0]?.job) : ACTION[h.key]) cursor = 'pointer';
       } else hideHint();
     } else { if (boardHover) boardHover = null; hideHint(); }
     canvas.style.cursor = cursor;
   }
   canvas.addEventListener('pointermove', (ev) => {
-    lastInput = simT;
+    lastInput = simT + heldFor;
     pointerPoint = { clientX:ev.clientX, clientY:ev.clientY };
     updateHover(pointerPoint);
     // 空闲时小家伙的眼睛跟着鼠标（只有眼睛，房间不动）
@@ -4204,11 +4647,25 @@ export function mount(host, getState, opts = {}) {
     watchingTransfers = watching;
   }
   const io = new IntersectionObserver((ents) => {
-    visible = ents.some((e) => e.isIntersecting); syncTransferVisibility(); if (visible) kick();
+    visible = ents.some((e) => e.isIntersecting); syncTransferVisibility(); restLater(); if (visible) kick();
   }, { threshold: 0.01 });
   io.observe(wrap);
-  const ro = new ResizeObserver(() => { fit(); kick(); }); ro.observe(wrap);
-  const onVis = () => { syncTransferVisibility(); if (!document.hidden) kick(); }; document.addEventListener('visibilitychange', onVis);
+  // 改大小会清空画布：当场补画一帧，拖窗口、从节奏轨道回来时都不会闪一下空白。被藏起来（大小为零）时什么都不动，最后一帧留着
+  const ro = new ResizeObserver(() => {
+    if (!wrap.clientWidth || !wrap.clientHeight) return;
+    fit(); if (!warming && !document.hidden) { render(true); lastFrame = performance.now(); } kick();
+  }); ro.observe(wrap);
+  const onVis = () => { syncTransferVisibility(); restLater(); if (!document.hidden) kick(); }; document.addEventListener('visibilitychange', onVis);
+  // 看不见满 30 秒，把后期用的几张大图还给显卡（画布上最后那一帧还在）；回来画第一帧之前先恢复大小
+  function restLater() {
+    clearTimeout(restTimer);
+    if (!composer || resting || visible && !document.hidden) return;
+    restTimer = setTimeout(() => { if (!warming && !destroyed) { resting = true; composer.setSize(1, 1); renderer.getContext().flush(); } }, REST_AFTER);
+  }
+  function wakeBuffers() {
+    if (!resting) return;
+    resting = false; composer.setSize(Math.max(1, wrap.clientWidth), Math.max(1, wrap.clientHeight)); restLater();
+  }
   // warming：着色器还在后台编译时先不开循环（编好后 warmed() 画第一帧并淡入）
   let warming = true, destroyed = false;
   let reducedWake = 0;
@@ -4220,25 +4677,63 @@ export function mount(host, getState, opts = {}) {
     raf = 0;
     if (paused || !visible || document.hidden) return;
     const focused = document.hasFocus();
-    const fast = lastAct.anyMove || lastAct.fx || simT - lastInput < 0.5;
+    const fast = lastAct.anyMove || lastAct.fx || simT + heldFor - lastInput < 0.5;
     const fps = Motion.reduced || !focused ? 15 : fast ? 0 : 30;
     if (fps && now - lastFrame < 1000 / fps - 2) { raf = requestAnimationFrame(frame); return; }
-    const dt = Math.min(0.1, Math.max(0.0005, (now - last) / 1000)); last = now; lastFrame = now;
+    const gap = now - last, dt = Math.min(0.1, Math.max(0.0005, gap / 1000)); last = now; lastFrame = now; lag += (Math.min(gap, 300) - lag) * .08;
+    const held = isHeld(); if (held || holding) { t0 += gap; heldFor += dt; }
+    if (holding !== held) { holding = held; boardSig = boardKey = ''; }
     const t = (now - t0) / 1000;
     pollState(now);
-    lastAct = step(t, dt, Date.now());
+    lastAct = held ? hold(t, dt) : step(t, dt, Date.now());
+    if (tickHold(dt)) lastAct.fx = true;
     // 走动时环境光遮蔽降到半分辨率，停下来 0.8 秒后恢复
     if (focused) {
       if (lastAct.anyMove) { if (moveSince < 0) moveSince = t; if (t - moveSince > Motion.dur.base / 1000) setAoScale(.5); stillSince = t; }
       else { moveSince = -1; if (t - stillSince > (Motion.dur.deliberate + Motion.dur.base) / 1000) setAoScale(1); }
     }
     render();
+    if (held && !lastAct.fx && simT + heldFor - lastInput > .5) return;   // 停稳以后一帧也不画，连上、动了鼠标、换了主题再醒
     // 减动效静态帧由交互或状态推送唤醒，秒针与无推送的概念页按时钟轮询。
     if (Motion.reduced && !lastAct.anyMove && !lastAct.fx) reducedWake = setTimeout(kick, 1000 - Date.now() % 1000);
     else raf = requestAnimationFrame(frame);
   }
+  // 等编译完成：和 renderer.compileAsync 一样逐个问着色器好了没有，但编译期间有材质被释放（演示一开场就换成员、换主题）时直接跳过，不会抛错。
+  // 要等哪几份当场记下：画面还在走的时候，材质下一帧就换回原来那一份了
+  function compileQuiet(sc, lightsFrom) {
+    const left = new Set(); for (const m of renderer.compile(sc, cam, lightsFrom)) for (const p of renderer.properties.get(m).programs?.values() || []) left.add(p);
+    return new Promise((done) => { const check = () => { if (destroyed) { done(); return; } for (const p of left) if (!p.program || p.isReady()) left.delete(p); if (!left.size) done(); else setTimeout(check, 16); }; check(); });
+  }
+  const listOf = (list) => ({ traverse: (fn) => list.forEach(fn), traverseVisible() {} });   // 只编这几件，灯照场景里的算
+  // 遮蔽那一步用同一种法线材质把全场再画一遍：普通、实例、带色实例、会变形的各要一份着色器
+  function normals() {
+    const kinds = new Map();
+    if (gtao) scene.traverse((o) => { if (o.isMesh) { const g = o.geometry, m = g.morphAttributes, k = [!!o.isInstancedMesh, !!o.instanceColor, !!o.isSkinnedMesh, !!g.attributes.normal, (m.position || m.normal || m.color || []).length, !!m.normal].join(); if (!kinds.has(k)) kinds.set(k, Object.create(o, { material: { value: gtao.normalMaterial } })); } });
+    return [...kinds.values()];
+  }
+  // 聚光灯亮着和熄着，场景里的灯差一盏，受光的材质要用两套着色器。临时现编会把画面停住（显卡没有缓存时停 6 秒），
+  // 所以换过去之前先在后台编好：没编好就先不开灯（光柱和地上的光圈不等它）、不撤灯
+  let sets = [0, 0];   // [熄着, 亮着]：0 没编过 · 1 正在编 · 2 好了
+  // 换成员、换主题、显卡重置之后材质是新的：正用着的那一套随下一帧编，另一套要重新准备（亮度到 0、还没撤掉的那一刻，两套都要）
+  function freshSets() { const lit = desks?.hostFx.visible; sets = [lit ? 0 : 2, lit && desks.hl.level > .003 ? 2 : 0]; }
+  function shadersFor(on) {
+    if (warming) return true;   // 开场那一套由下面的预编译管
+    if (sets[on]) return sets[on] === 2;
+    sets[on] = 1;
+    const mine = sets, fx = desks.hostFx, was = fx.visible, prev = renderer.getRenderTarget(), lit = normals(); let job;
+    scene.traverse((o) => { if ([o.material].flat().some((m) => m?.isMeshStandardMaterial || m?.isMeshLambertMaterial || m?.isMeshPhongMaterial)) lit.push(o); });
+    fx.visible = !!on;
+    try {
+      if (composer) renderer.setRenderTarget(composer.readBuffer);
+      job = compileQuiet(listOf(lit), scene);
+    } catch (e) { /* 编不了就照旧，换过去那一帧再编 */ }
+    renderer.setRenderTarget(prev); fx.visible = was;
+    Promise.race([job, new Promise((r) => setTimeout(r, 12000))]).then(() => { mine[on] = 2; if (!destroyed) kick(); });
+    return false;
+  }
   let frames = 0, aoFrame = 0;
   function render(forceAO) {
+    wakeBuffers();
     scene.updateMatrixWorld(true);
     if (gtao) {
       // 移镜与分辨率变化立即重建屏幕空间法线。固定全景里八席轮走时，相邻两帧共用半分辨率遮蔽。
@@ -4303,12 +4798,13 @@ export function mount(host, getState, opts = {}) {
     const version = themeName + '|' + palVer + '|' + langVer;
     if (cur === tkPlan && visible === tkVisible && version === tkVersion) return;
     tkPlan = cur; tkVisible = visible; tkVersion = version;
-    if (mode === 'done' || mode === 'error' || mode === 'night' || !cur.links?.length && !Object.keys(cur.says || {}).length) {
+    if (mode === 'night' || !cur.links?.length && !Object.keys(cur.says || {}).length) {
       if (tkSignature) { tkSignature = ''; talk.clear(); }
       return;
     }
     const rehearsal = !!state?.demoKey && !state.live;
-    const sig = JSON.stringify([cur.links,cur.says,visible,members,version,rehearsal]);
+    const ended = mode === 'done' || mode === 'error', says = Object.entries(cur.says || {}).filter(([id, s]) => tkOk(id) && (!ended || s.guest));
+    const sig = JSON.stringify([cur.links,says,visible,members,version,rehearsal]);
     if (sig === tkSignature) return;
     tkSignature = sig;
     const ls = [], tags = [];
@@ -4316,8 +4812,8 @@ export function mount(host, getState, opts = {}) {
       const swap = l.both && l.from > l.to, from = swap ? l.to : l.from, to = swap ? l.from : l.to;
       ls.push({ key:from + (l.both ? '|' : '>') + to, from, to, both:!!l.both, c1:tkColor(from), c2:tkColor(to), rehearsal });
     }
-    for (const id in cur.says || {}) if (tkOk(id)) {
-      const s = cur.says[id]; tags.push({id, text:s.text || tr('studio.talk.' + s.key, s.vars), color:tkColor(id), prio:s.prio});
+    for (const [id, s] of says) {
+      tags.push({id, text:s.text || tr('studio.talk.' + s.key, s.vars), kind:s.kind, prio:s.prio});
     }
     talk.sync(ls, tags);
   }
@@ -4331,9 +4827,9 @@ export function mount(host, getState, opts = {}) {
       if (id === 'user' && layout) { const p = proj(layout.userSeat.x, 0.8, layout.userSeat.z); r = { nx: p[0], ny: p[1], cx: p[0], cy: p[1], color: tkColor(id) }; }
       else if (id === 'system') { const p = proj(BOARD.x, BOARD.y, ROOM.z0 + .29); r = { nx:p[0], ny:p[1], cx:p[0], cy:p[1], color:tkColor(id) }; }
       else if (C[id] && C[id].root.visible) {
-        const c = C[id], p = c.root.position, top = p.y + c.topY + (c.cur?.y || 0) * c.s, n = proj(p.x, top + 0.05, p.z);
-        const radius = c.radius * unit;
-        r = { nx:n[0], ny:n[1], cx:n[0], cy:n[1] - radius*.22, radius, color:Pal.agent(id) };
+        const c = C[id], p = c.root.position, top = p.y + c.topY, n = proj(p.x, top + 0.05, p.z);
+        const radius = c.radius * unit, over = c.forceCrown ? proj(p.x, top + .13, p.z) : n;   // 标签让开皇冠
+        r = { nx:n[0], ny:n[1], tx:over[0], ty:over[1], cx:n[0], cy:n[1] - radius*.22, radius, color:Pal.agent(id) };
       }
       tkAt.set(id, r); return r;
     };
@@ -4343,14 +4839,14 @@ export function mount(host, getState, opts = {}) {
     const lo = bp[0][0] < bp[1][0] ? [bp[0], bp[1]] : [bp[1], bp[0]];   // 板子的下沿（屏幕上是一条斜线）：弧线不能高过它
     const avoid = [{ x0: lo[0][0], x1: lo[1][0], y0: lo[0][1], y1: lo[1][1] }];
     const scale = clamp(Math.abs(proj(0, 1, 0)[1] - proj(0, 0, 0)[1]) / (w * 0.06), 0.6, 2.4);   // 全景 ≈ 1，特写按缩放等比
-    const lamp = layout.table, base = proj(lamp.x,2.13,lamp.z), cap = proj(lamp.x,2.46,lamp.z);
-    const obstacles = [{x0:base[0]-.31*unit,x1:base[0]+.31*unit,y0:cap[1]-.08*unit,y1:base[1]+.21*unit}];
+    const lamp = layout.table, base = proj(lamp.x,2.73,lamp.z), cap = proj(lamp.x,3.06,lamp.z);   // 吊灯（v4.10.8 挂高以后的位置）
+    const obstacles = [{x0:base[0]-.31*unit,x1:base[0]+.31*unit,y0:cap[1],y1:base[1]+.3*unit*Math.sin(camEl)}];
     const results = [];
     for (const id of members) {
       const c = C[id], a = at(id);
       if (!a) continue;
       const p = c.root.position, chin = proj(p.x,p.y+(c.cur?.y || 0)*c.s+c.height*.38,p.z);
-      obstacles.push({x0:a.nx-a.radius,x1:a.nx+a.radius,y0:a.ny-a.radius*.22,y1:chin[1]+a.radius*.38});
+      obstacles.push({id,x0:a.nx-a.radius,x1:a.nx+a.radius,y0:a.ny-a.radius*.22,y1:chin[1]+a.radius*.38});
       if (!c.askEl.hidden) results.push(c);
     }
     for (const c of results) {
@@ -4367,7 +4863,7 @@ export function mount(host, getState, opts = {}) {
       }
     }
     const marks = transfers.badges().map(m => ({...m,text:tr(m.key)}));
-    talk.frame(simT, { at, reduced: Motion.reduced, avoid, obstacles, marks, w, h, scale,
+    talk.frame(simT, { at, ids: members, demo, reduced: Motion.reduced, avoid, obstacles, marks, w, h, scale,
       inFlight:transfers.inFlight, onBadgeLayout:transfers.onBadgeLayout });
   }
   /* ── 配色 / 语言变化：实时换色、换字 ── */
@@ -4389,8 +4885,8 @@ export function mount(host, getState, opts = {}) {
   const offLang = window.I18N && window.I18N.onChange ? window.I18N.onChange(() => { if (curLang() === 'ko') ensureKoFont(redrawText); redrawText(); }) : null;
   const offMem = window.Members && window.Members.onChange ? window.Members.onChange(() => { kick(); }) : null;
   // 字体加载完字宽会变：换行的缓存一起清掉
-  const onFonts = () => { wrapMemo.clear(); boardSig = ''; boardKey = ''; redrawDesks(); kick(); };
-  const onKoReady = () => { if (!destroyed) { wrapMemo.clear(); boardSig = ''; boardKey = ''; lidVer++; kick(); } };
+  const onFonts = () => { wrapMemo.clear(); boardSig = ''; boardKey = ''; redrawDesks(); talk.measure(); kick(); };
+  const onKoReady = () => { if (!destroyed) { wrapMemo.clear(); boardSig = ''; boardKey = ''; lidVer++; talk.measure(); kick(); } };
   koRedraw = onKoReady;
   if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', onFonts);
   /* ── 自检：枚举所有站位两两之间的路线，断言没有一段穿过家具或墙 ── */
@@ -4435,9 +4931,9 @@ export function mount(host, getState, opts = {}) {
   const api = {
     // 演示时画面只听演示脚本的：面板每次刷新都会调 update()，这时不能拿真实状态把演示盖掉（以前每 2 秒闪回一次真实画面）。
     // 推进来的状态盖上时间戳，至少用满一个轮询周期（1 秒）才会被 getState() 换掉
-    update(s) { if (!demo) { const st = s || (getState && getState()); if (st) { if (st._at == null) st._at = performance.now(); setState(st); syncScene(simT); if (paused) redrawBoard(Date.now()); } } kick(); },
+    update(s) { if (!demo) { const st = s || (getState && getState()); if (st) { if (st._at == null) st._at = performance.now(); setState(st); syncScene(simT); if (paused) redrawBoard(clockNow()); } } kick(); },
     setDemo(on) {
-      clearStageFx(); jobMemo.clear(); seenFin.clear(); stageKey = '';
+      clearStageFx(); jobMemo.clear(); seenFin.clear(); visits.clear(); inRoom = []; lateList = []; stageKey = '';
       demo = !!on; demoT0 = performance.now(); demoIdx = -1; demoPolled = -1e9; prevJobs = new Map();
       if (!demo) { if (opts.onDemo) opts.onDemo('', -1, DEMO.length); state = null; }
       pollState(performance.now(), true); syncScene(simT); kick(); return demo;
@@ -4450,7 +4946,7 @@ export function mount(host, getState, opts = {}) {
       if (k === 'podium') k = 'full';   // v4.5：只剩全景和圆桌两个镜头，旧的 podium 参数回退到全景
       if (!CAM[k] || camKey === k) return;
       const arc = camKey !== 'full' && k !== 'full', reduce = Motion.reduced;
-      camTrip = { at: simT, duration: (reduce ? Motion.dur.deliberate / 4 : Motion.dur.deliberate + (arc ? Motion.dur.instant : 0)) / 1000,
+      camTrip = { at: simT + heldFor, duration: (reduce ? Motion.dur.deliberate / 4 : Motion.dur.deliberate + (arc ? Motion.dur.instant : 0)) / 1000,
         start: camTarget.clone(), full: camFullK, zoom: camZoom, speed: camSpeed.clone(), zoomSpeed, fullSpeed, redirect: !!camTrip, arc: arc && !reduce, reduce };
       camKey = k; wrap.dataset.cam = k; camTo = { t: new THREE.Vector3(...CAM[k].target), z: CAM[k].zoom };
       if (k === 'seats') tickQuota(simT, 0);
@@ -4461,7 +4957,7 @@ export function mount(host, getState, opts = {}) {
     setTheme(name) {
       name = roomTheme(name);
       if (!Object.hasOwn(THEMES, name)) return; themeName = name; T = THEMES[name]; themeDark = !!T.dark; wrap.dataset.theme = name; talk.setTheme(themeDark);
-      bank.setTheme(T); room.setTheme(T); if (desks) desks.setTheme(T); step.themeDirty = true; boardSig = ''; room.qSig = '';
+      freshSets(); bank.setTheme(T); room.setTheme(T); if (desks) desks.setTheme(T); step.themeDirty = true; boardSig = ''; room.qSig = '';
       hemi.color.set(T.hemiSky); hemi.groundColor.set(T.hemiGround);
       if (gtao) gtao.blendIntensity = T.dark ? 1.0 : 0.85;
       recolor();
@@ -4476,6 +4972,7 @@ export function mount(host, getState, opts = {}) {
     // 截图用：把时间快进，让小家伙走到位
     settle(seconds = 4) {
       const n = Math.round(seconds * 30);
+      sets.fill(2);   // 截图不等后台编译
       t0 -= seconds * 1000;
       const start = simT;
       for (let i = 1; i <= n; i++) { const t = start + i / 30; pollState(performance.now()); step(t, 1 / 30, Date.now()); }
@@ -4490,19 +4987,19 @@ export function mount(host, getState, opts = {}) {
     },
     navTest() { const { _routes, ...plain } = navTest(); return plain; },
     // 调试：每位成员现在在哪、要去哪、在做什么
-    debugState() { return members.map((id) => { const c = C[id], b = brains[id], w = b.goalWant || {}; return { id, x: +c.root.position.x.toFixed(2), z: +c.root.position.z.toFixed(2), goal: b.goal && b.goal.key, moving: b.moving, act: b.moving ? 'walk' : w.act, wander: b.wander ? b.wander.p.key + ':' + b.wander.phase : null, prop:c.prop?.userData.kind || null, carry: b.carry || null, visible: c.root.visible }; }); },
+    debugState() { return members.map((id) => { const c = C[id], b = brains[id], w = b.goalWant || {}; return { id, x: +c.root.position.x.toFixed(2), z: +c.root.position.z.toFixed(2), goal: b.goal && b.goal.key, moving: b.moving, act: b.moving ? 'walk' : w.act, wander: b.wander ? b.wander.p.key + ':' + b.wander.phase : null, prop:c.prop?.userData.kind || null, carry: b.carry || null, visible: c.root.visible, lit: +(desks.beams[id]?.k || 0).toFixed(2), lid: +(desks.items[id]?.lid?.rotation.x ?? 0).toFixed(2) }; }); },
     simTime() { return simT; },
     // 调试：现在画着哪些对话线、哪些头顶状态
     debugTalk() { return { ...talk.debug(), transfers:transfers.debug() }; },
     // 调试：待读回信现在的样子（每封：成员、位置、是否在离场）和「+N」
     debugMail() { return { count: mail.list.length, shown: [...mail.entries.values()].map((e) => ({ id: e.id, eng: e.eng, slot: e.slot, idx: e.idx, y: +desks.mailSlots[e.slot].g.position.y.toFixed(4), op: +desks.mailSlots[e.slot].mats[0].opacity.toFixed(2), leaving: e.leaving != null })), more: moreEl.hidden ? 0 : +moreEl.textContent.slice(1), total: +wrap.dataset.mail || 0, group: { hidden: mailList.hidden, label: mailList.getAttribute('aria-label') }, anchor: desks.mailGroup.getWorldPosition(new THREE.Vector3()).toArray() }; },
     debugBeat() { return { age: simT - stageStart, huddle: !!cur.roundBeat?.huddle, speaker: cur.speaker || null,
-      verify: verifyStart == null ? 0 : (simT - verifyStart) % VERIFY.cycle, verifyReady: verifyStart != null, phase: wrap.dataset.beat }; },
+      verify: verifyStart == null ? 0 : (simT - verifyStart) % VERIFY.cycle, verifyReady: verifyStart != null, phase: wrap.dataset.beat, shelf: +room.shelfK.toFixed(2), late: room.late.visible, night: cur.board.mode === 'night' }; },
     // 调试：议题板当前画面（PNG data URL），截图比对和智能体读板子用
     debugBoard() { return room.boardTex.userData.canvas.toDataURL('image/png'); },
     // 调试：看 / 调全景构图（仰角上限、房间占画布的比例）
     view(o) { if (o) { Object.assign(VIEW, o); fit(); kick(); } return { el: +THREE.MathUtils.radToDeg(camEl).toFixed(2), ...VIEW }; },
-    debugFrame() { return Object.assign({ focused: document.hasFocus(), input: +(simT - lastInput).toFixed(2), aoScale }, lastAct); },
+    debugFrame() { return Object.assign({ focused: document.hasFocus(), input: +(simT + heldFor - lastInput).toFixed(2), held: holding, dim: +dimK.toFixed(3), aoScale }, lastAct); },
     // 调试：两个特写镜头的取景结果——缩放、哪些物件整个在画里、哪些被画框切成了半截（应当为空）
     debugCams() { return camReport; },
     // 调试：完成庆祝的时间线（T0 = 主持人登台站定；e = T0 之后的秒数；at = 每位的欢呼时刻）
@@ -4513,9 +5010,9 @@ export function mount(host, getState, opts = {}) {
     // 调试：立刻放一次完成 / 出错反馈
     fx(kind = 'done') { const j = (cur.jobs && cur.jobs[0]) || (state && state.recent) || { id: 'fx', kind: 'debate', engines: members.slice(0, 2), mod: members[2] }; if (kind === 'error') startError(j, simT); else startCelebration(j, simT); kick(); },
     destroy() {
-      destroyed = true; talk.dispose(); transfers.dispose(); scene.remove(moreObj); moreEl.remove(); clearTimeout(hintTimer); clearTimeout(reducedWake);
+      destroyed = true; talk.dispose(); transfers.dispose(); scene.remove(moreObj); moreEl.remove(); clearTimeout(hintTimer); clearTimeout(reducedWake); clearTimeout(restTimer);
       cancelAnimationFrame(raf); raf = 0; paused = true; removeEventListener('keydown', onKey); document.removeEventListener('visibilitychange', onVis); io.disconnect(); ro.disconnect();
-      if (offPal) offPal(); if (offLang) offLang(); if (offMem) offMem(); if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', onFonts);
+      if (offFeed) offFeed(); if (offPal) offPal(); if (offLang) offLang(); if (offMem) offMem(); if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', onFonts);
       for (const id of Object.keys(C)) removeCritter(id);
       if (koRedraw === onKoReady) koRedraw = null;
       clearTimeout(warmTimer);
@@ -4528,7 +5025,7 @@ export function mount(host, getState, opts = {}) {
         gtao.gtaoMaterial.dispose(); gtao.blendMaterial.dispose();
         composer.dispose();
       }
-      canvas.removeEventListener('webglcontextrestored', restoreShadows);
+      canvas.removeEventListener('webglcontextrestored', restoreShadows); canvas.removeEventListener('webglcontextrestored', restoreEnv);
       renderer.dispose(); renderer.forceContextLoss(); host.innerHTML = ''; host.classList.remove('hall3d');
     },
     // 主持人的椅子换成金色面料 + 金色滚边（id = 成员 id，null = 无）；桌子区重建后自动沿用
@@ -4545,37 +5042,33 @@ export function mount(host, getState, opts = {}) {
   fit();
   step.themeDirty = true;
   step(0, 1 / 60, Date.now());
+  const offFeed = FEED?.on(() => kick());
   collectFx();
   renderer.shadowMap.needsUpdate = true;
   // 先让 GPU 驱动在后台线程把场景里所有材质的着色器编好（KHR_parallel_shader_compile），编好再画第一帧并淡入，切到工作室时不再卡一下。
   // 注意：有后期时场景是画进离屏缓冲的（不做色调映射、输出线性色），着色器和直接画到屏幕上的不是同一份——
   // 所以编译时要把渲染目标切到后期的缓冲上，编出来的才是真正会用到的那一份。后期的几张全屏材质也一起编；万一回调迟迟不来，4 秒后照常开始
-  canvas.classList.add('is-warming'); performance.mark('hall:built');
+  performance.mark('hall:built');
   function warmed() {
     if (!warming || destroyed) return;
     warming = false; last = performance.now(); performance.mark('hall:compiled'); render(true); performance.mark('hall:first-frame');
+    getComputedStyle(canvas).opacity;   // 编得再快也先让浏览器记住起点是 0，淡入才会跑
     canvas.classList.remove('is-warming'); kick();
   }
   const extra = new THREE.Scene();
   if (gtao) {
-    // 遮蔽的几张全屏材质，再加上法线覆盖材质的两种变体（普通网格、带颜色的实例网格：书架上的书、彩纸）
-    const q = new THREE.PlaneGeometry(1, 1); for (const m of [gtao.gtaoMaterial, gtao.pdMaterial, gtao.copyMaterial, gtao.blendMaterial, gtao.normalMaterial]) if (m) extra.add(new THREE.Mesh(q, m));
-    const im = new THREE.InstancedMesh(q, gtao.normalMaterial, 1); im.setColorAt(0, new THREE.Color()); extra.add(im);
+    // 遮蔽的两张全屏材质
+    const q = new THREE.PlaneGeometry(1, 1); for (const m of [gtao.gtaoMaterial, gtao.pdMaterial]) extra.add(new THREE.Mesh(q, m));
   }
-  // 等编译完成：和 renderer.compileAsync 一样逐个问着色器好了没有，但编译期间有材质被释放（演示一开场就换成员、换主题）时直接跳过，不会抛错
-  const compileQuiet = (sc) => {
-    const mats = renderer.compile(sc, cam);
-    return new Promise((done) => { const check = () => { if (destroyed) { done(); return; } for (const m of mats) { const p = renderer.properties.get(m).currentProgram; if (!p || p.isReady()) mats.delete(m); } if (!mats.size) done(); else setTimeout(check, 16); }; check(); });
-  };
+  freshSets(); transfers.warm();
   const prevRT = renderer.getRenderTarget(), jobs = [];
   try {
     if (composer) renderer.setRenderTarget(composer.readBuffer);
-    jobs.push(compileQuiet(scene), compileQuiet(extra));
+    jobs.push(compileQuiet(scene), compileQuiet(listOf(normals()), scene), compileQuiet(extra));
   } catch (e) { /* 编译出错时照常开始，第一帧再编 */ }
   renderer.setRenderTarget(prevRT);
   Promise.allSettled(jobs).then(() => {
     const q = extra.children[0]?.geometry;
-    for (const mesh of extra.children) if (mesh.isInstancedMesh) mesh.dispose();
     q?.dispose(); extra.clear(); warmed();
   });
   const warmTimer = setTimeout(warmed, 4000);

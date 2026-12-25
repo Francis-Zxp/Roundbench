@@ -225,6 +225,22 @@ class PreviewLiveTests(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
+    def test_random_port_is_never_one_that_browsers_refuse(self):
+        self.assertIn(3659, self.preview.BLOCKED_PORTS)
+        seen = []
+
+        class FirstTwo:
+            def __contains__(self, port):
+                seen.append(port)
+                return len(seen) < 3
+        with patch.object(self.preview, 'BLOCKED_PORTS', FirstTwo()):
+            server = self.preview.create_server(0)
+        self.addCleanup(server.server_close)
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(server.server_port, seen[-1])
+        for port in set(seen[:-1]) - {seen[-1]}:   # 换掉的端口已经放开
+            self.preview.PreviewServer(('127.0.0.1', port), self.preview.Preview).server_close()
+
     def test_diff_preview_is_fixed_local_data(self):
         url = '/api/diff?ref=fixture-record'
         with patch.object(council, 'record_diff', side_effect=AssertionError('preview must use its fixture')):
@@ -259,7 +275,7 @@ class PreviewLiveTests(unittest.TestCase):
         now = time.time()
         expected = {}
         for job, state in [('queued', 'queued'), ('running', 'running'), ('done', 'done'), ('error', 'error'),
-                           ('interrupted', 'interrupted'), ('old', 'done'), ('bad-live', 'running'),
+                           ('interrupted', 'interrupted'), ('stopped', 'stopped'), ('old', 'done'), ('bad-live', 'running'),
                            ('bad-status', 'running'), ('v2.5', 'running')]:
             d = self.records / job
             d.mkdir()

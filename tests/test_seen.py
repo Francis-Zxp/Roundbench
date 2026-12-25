@@ -159,10 +159,11 @@ class SeenStoreTests(CouncilEnv, unittest.TestCase):
             'err': self.record('20261128-110000-问-err', stamp(now - 30), state='error'),
             'run': self.record('20261128-110000-问-run', state='running'),
             'debate': self.record('20261128-110000-辩-d', stamp(now - 20), kind='debate'),
+            'stopped': self.record('20261128-110000-问-stop', stamp(now - 10), state='stopped'),
         }
         seen = council.read_seen()
         got = {k: council.is_unread(council.job_summary(str(self.records / v), cfg), seen) for k, v in names.items()}
-        self.assertEqual(got, {'new': True, 'before': False, 'seen': False, 'err': True, 'run': False, 'debate': True})
+        self.assertEqual(got, {'new': True, 'before': False, 'seen': False, 'err': True, 'run': False, 'debate': True, 'stopped': False})
         self.assertEqual(council.unread_count(), 3)
 
     def test_interrupted_counts_but_timeout_does_not(self):

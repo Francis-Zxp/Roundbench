@@ -116,7 +116,9 @@ test('成员名单里没有 Muse：提问、辩论、模型设置、工作室都
   await page.evaluate(() => { location.hash = 'studio=1'; });
   await page.waitForFunction(() => SEL.type === 'studio' && !!document.querySelector('#insp img.av'));
   await page.waitForTimeout(1000);
-  assert.equal(await page.evaluate(() => /Muse|muse/.test(document.querySelector('#insp').innerText)), false);
+  // 三位成员的卡片里没有它；它在外面时，右栏最后单独有一行「已交出」（v4.12）
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#insp .cast')].map((e) => [e.dataset.eng, e.dataset.k.startsWith('g:')])),
+    [['claude', false], ['codex', false], ['antigravity', false], ['muse', true]]);
   await page.click('#btnSet');
   await page.waitForSelector('#setDrawer.show');
   await page.waitForTimeout(800);

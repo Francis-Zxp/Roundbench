@@ -235,7 +235,7 @@ function loftRaw(rows, o, nu, nv) {
     dense.push([0, 1, 2, 3].map((ch) => cr(R(i - 1)[ch], R(i)[ch], R(i + 1)[ch], R(i + 2)[ch], f)));
   }
   const acc = [0];
-  for (let s = 1; s <= M; s++) acc.push(acc[s - 1] + Math.hypot(dense[s][0] - dense[s - 1][0], dense[s][1] - dense[s - 1][1] * 0.8));
+  for (let s = 1; s <= M; s++) acc.push(acc[s - 1] + Math.hypot(dense[s][0] - dense[s - 1][0], (dense[s][1] - dense[s - 1][1]) * 0.8));
   const L = acc[M], prof = [];
   for (let j = 0, s = 0; j <= nv; j++) { const want = j / nv * L; while (s < M - 1 && acc[s + 1] < want) s++; const f = clamp((want - acc[s]) / Math.max(1e-9, acc[s + 1] - acc[s]), 0, 1); prof.push(dense[s].map((v, ch) => v + (dense[s + 1][ch] - v) * f)); }
   prof[0][1] = 0; prof[nv][1] = 0;
@@ -1282,7 +1282,8 @@ class Critter {
       ps.forEach((p, i) => { if (i < PANEL_N && (p.type ?? 1) !== 4) { const pc = p.tone ? T[p.tone] : p.color; if (pc) u.uPA.value[i].set(off > 0 ? mixS(pc, GRAY, off * 0.85) : pc); if (p.tone2 || p.color2) { const c2 = new THREE.Color(p.tone2 ? T[p.tone2] : p.color2); u.uPB.value[i].x = c2.r; u.uPB.value[i].y = c2.g; u.uPB.value[i].z = c2.b; } } });
       u.uSeamCol.value.set(off > 0 ? mixS(T.seam, GRAY, off * 0.6) : T.seam);
     }
-    for (const m of this.decalMats) m.color.set(off > 0 ? mixS('#ffffff', '#9a9ca6', off * 0.8) : (m.userData.tint ? (T[m.userData.tint] || m.userData.tint) : '#ffffff'));
+    // 贴花先取自己的颜色（腮红、绣花纹各不相同）再往灰里调
+    for (const m of this.decalMats) { const own = m.userData.tint ? (T[m.userData.tint] || m.userData.tint) : '#ffffff'; m.color.set(off > 0 ? mixS(own, '#9a9ca6', off * 0.8) : own); }
   }
   // 脸：在宿主网格上切出眼睛、嘴巴、腮红等贴花
   buildFace(spec) {
@@ -1749,7 +1750,7 @@ class Critter {
       if (i && this.shoulderRest) (this._sa1 || (this._sa1 = new THREE.Vector3())).copy(so[1]);
     }
     const R = this.rig.lie; if (!R) { this.pillowRoot.visible = false; this.lieK = 0; this.shadowLie = 0; return; }
-    const C = this.cur, kk = sat(C.lz / R.th) * (this.state === 'sleep' || C.lz > 0.02 ? 1 : 0);
+    const C = this.cur, kk = this.state === 'sleep' || this.lieK > 0 ? sat(C.lz / R.th) : 0;   // 醒着歪一下身子不算躺
     if (kk < 0.003) { this.pillowRoot.visible = false; this.lieK = 0; this.shadowLie = 0; return; }
     // 呼吸：胸口（先于量低点，躯干压扁也要算进去）（躺下后朝上的那一侧）轻轻起伏
     const br = (P.x.br || 0) * kk * (this.fixedPose || this.still || Motion.reduced ? 0 : 1), sc = this.torso.scale;
@@ -2306,7 +2307,7 @@ class Crab extends Critter {
       // 快的落指跟键盘同帧，叠在慢的抬手上。
       const press = i ? P.x.hitR : P.x.hitL;
       m.sh.rotation.set(m.rx + this.typingAngle * press, -m.sx * m.ry, 0, 'YXZ');
-      m.jaw.rotation.z = -m.sx * m.open * 0.5;
+      m.jaw.rotation.z = m.sx * m.open * 0.5;       // 正 = 下指往外转，张开
     });
     const walk = this.walkK, ph = this.walkPhase;
     this.legs.forEach((l, i) => {
@@ -2320,7 +2321,7 @@ class Crab extends Critter {
     });
     const open = clamp(P.claw, 0, 1.3);
     this.clawOpen = this.fixedPose ? open : damp(this.clawOpen || 0, open, 40, dt);
-    for (const c of this.claws) c.jaw.rotation.z = -c.sx * (this.clawOpen * 0.45);
+    for (const c of this.claws) c.jaw.rotation.z = c.sx * (this.clawOpen * 0.45);
   }
 }
 

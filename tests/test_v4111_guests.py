@@ -22,7 +22,7 @@ class GuestTests(MuseCase):
         g = council.muse_guests()
         self.assertEqual(len(g), 1)
         self.assertEqual({k: g[0][k] for k in ('id', 'state', 'topic', 'job')},
-                         {'id': 'muse', 'state': 'working', 'topic': '论文修改', 'job': 'topic-' + council.thread_key('论文修改')})
+                         {'id': 'muse', 'state': 'out', 'topic': '论文修改', 'job': 'topic-' + council.thread_key('论文修改')})
         self.assertIsInstance(g[0]['since'], int)
         self.assertEqual(g[0]['handoff'], self.registry()[0]['id'])
         self.assertTrue(r['reply_file'])
@@ -33,11 +33,11 @@ class GuestTests(MuseCase):
         self.hand_off('话题乙')
         self.assertEqual(sorted(x['topic'] for x in council.muse_guests()), ['话题乙', '话题甲'])
 
-    def test_guest_is_dropped_after_sixty_minutes_but_the_wait_continues(self):
+    def test_guest_turns_late_after_sixty_minutes_and_stays_while_the_wait_continues(self):
         self.hand_off()
         t = self.registry()[0]['ts']
-        self.assertEqual(len(council.muse_guests(t + 3599)), 1)
-        self.assertEqual(council.muse_guests(t + 3601), [])
+        self.assertEqual(council.muse_guests(t + 3599)[0]['state'], 'out')
+        self.assertEqual(council.muse_guests(t + 3601)[0]['state'], 'late')   # v4.12：不再从列表里消失
         self.assertEqual(len(self.registry()), 1)   # 仍在等待收回
 
     def test_guest_leaves_when_the_reply_is_collected(self):

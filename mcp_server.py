@@ -48,6 +48,7 @@ INSTRUCTIONS = (
     '三方都能当辩论主持人（moderator=claude/codex/antigravity），指定的主持人出错会自动换另外两位接手。'
     'Antigravity 需要本机应用和用户 Google 账号的额度。只读靠提示词约束 / Read-only behavior relies on the prompt / 읽기 전용 동작은 프롬프트 지시에 의존합니다。'
     '进度怎么样 / Check progress / 진행 상황 확인 → council_status(id)；打开面板 / Open panel / 패널 열기 → council_panel。'
+    '停下或提前收尾 / Stop or wrap up / 중지 또는 마무리 → council_stop(id, mode=stop | wrapup)，只在用户要求时用。'
     '在当前聊天里看 / View in this chat / 현재 채팅에서 보기 → council_panel(open=false, serve=true)。'
     '请在 window 参数里写上你这个窗口/对话的简短名字（10 个字以内，例如当前任务），面板用它区分是哪个窗口发起的会商。'
     '后台任务请沿用启动时返回的 council_result(id, receipt) 取回并签收。'
@@ -150,6 +151,10 @@ TOOLS = [
             'b': {'type': 'string', 'description': '乙方 / Second seat / 두 번째 참가자 · engine[:model[:effort]]'},
             'c': {'type': 'string', 'description': '丙方（可选）/ Optional third seat / 세 번째 참가자(선택) · engine[:model[:effort]]'},
             'moderator': {'type': 'string', 'description': '主持人 / Moderator / 진행자 · engine[:model[:effort]] / none'},
+            'stances': {'type': 'object', 'description': ('立场，可以只给一部分，例如 {"a": "pro", "b": "con", "c": "neutral"}：pro 正方尽力论证，con 反方尽力反驳，neutral 不站边。'
+                                                          '都要诚实，证据不支持时会承认。不填就各说各的看法。'
+                                                          ' / Optional stances per seat: pro, con, or neutral. / 자리별 입장(선택): pro 찬성, con 반대, neutral 중립'),
+                        'properties': {k: {'type': 'string', 'enum': ['pro', 'con', 'neutral']} for k in ('a', 'b', 'c')}},
             'strong': {'type': 'boolean', 'description': '使用加强预设 / Use the strong preset / 강화 설정 사용'},
             'claude_backend': {'type': 'string', 'enum': ['sub', 'relay'], 'description': 'Claude 一方用订阅（默认）还是中转站（须用户同意）'},
             'web': {'type': 'boolean', 'description': '允许 Claude 一方上网检索'},
@@ -171,6 +176,18 @@ TOOLS = [
             'receipt': {'type': 'string', 'description': '使用启动回执中的签收码签收结果。 / Use the receipt returned at launch to acknowledge delivery. / 실행할 때 받은 수령 코드로 결과를 수령합니다.'},
             'wait_seconds': {'type': 'integer', 'description': f'没完成时最多再等多少秒（默认 0，上限 {MAX_WAIT}）'},
         }},
+    },
+    {
+        'name': 'council_stop',
+        'description': ('停下一场会商，或让辩论提前收尾。只在用户要求时用。mode=stop（默认）立刻停下，已经交的发言保留，辩论以后还能接着跑；'
+                        'mode=wrapup 让辩论在这一轮结束后就总结，不再开新一轮。'
+                        ' / Stop a session or wrap up a debate, only when the user asks. mode=stop ends it now and keeps finished statements; mode=wrapup summarizes after the current round.'
+                        ' / 사용자가 요청할 때만 회의를 중지하거나 토론을 마무리합니다. mode=stop은 즉시 중지하고 작성된 발언을 유지하며, mode=wrapup은 이번 라운드가 끝나면 요약합니다.'),
+        'inputSchema': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '完整记录编号 / Full record ID / 전체 기록 ID'},
+            'mode': {'type': 'string', 'enum': ['stop', 'wrapup'], 'default': 'stop',
+                     'description': 'stop 停下，wrapup 到此收尾 / stop ends it now, wrapup finishes after this round / stop은 중지, wrapup은 마무리입니다'},
+        }, 'required': ['id']},
     },
     {
         'name': 'council_list',
@@ -277,7 +294,7 @@ def clamp(v, default):
 def mark_delivered(d, st):
     """结束的结果已经交给发起提问的 AI：标成已读（by=ai），面板和小窗上不再算未读。出错不影响会商。"""
     try:
-        if st.get('state') in ('done', 'error') or st.get('stale_reason') == 'exited':
+        if st.get('state') in ('done', 'error', 'stopped') or st.get('stale_reason') == 'exited':
             if st.get('state') == 'done':
                 C.record_fetched(d, 'ai', source_name(), version=C.result_version(st))
             rid = os.path.basename(d)
@@ -297,9 +314,14 @@ def wait_done(d, seconds, receipts=None, receipt=None):
     end = time.monotonic() + seconds
     while True:
         st = C.read_job_status(d)
+        for _ in range(3):   # 另一个进程正在替换状态文件的一瞬间读不出来：再读两三次，不要马上报「状态待核实」
+            if st.get('stale_reason') != 'unreadable':
+                break
+            threading.Event().wait(0.03)   # 只停一瞬（最多约 0.1 秒），不是「继续等任务」
+            st = C.read_job_status(d)
         failed = st.get('state') in ('error', 'interrupted') or st.get('stale_reason') == 'exited'
         remaining = end - time.monotonic()
-        if failed or st.get('stale_reason') or st.get('state') == 'done' or remaining <= 0:
+        if failed or st.get('stale_reason') or st.get('state') in ('done', 'stopped') or remaining <= 0:
             if receipt is not None:
                 saved = C.rjson_strict(C.record_file(d, 'mcp-receipt.json'), 'mcp-receipt.json ')
                 if not (isinstance(receipt, str) and receipt.isascii() and
@@ -307,7 +329,7 @@ def wait_done(d, seconds, receipts=None, receipt=None):
                     raise C.CouncilError(C.ui_text('签收码与这条记录不符', 'Receipt does not match this record',
                                                    '수령 코드가 이 기록과 일치하지 않습니다'))
             text = C.result_text(d, st)
-            if receipt is not None or not failed and st.get('state') != 'done':
+            if receipt is not None or not failed and st.get('state') not in ('done', 'stopped'):
                 text += '\n' + result_call(d, receipt)
             if receipts is not None and receipt is not None and C.result_version(st):
                 receipts.append((d, st))
@@ -454,6 +476,10 @@ def _validated_args(name, args):
 
 def tool_call(name, a, receipts=None):
     a = _validated_args(name, a)
+    try:
+        C.collect_muse_opportunistic()   # 面板服务没开时，Muse 写好的回答在任何一次调用开头顺手带回
+    except Exception:
+        pass
     if name == 'council_handoff':
         return handoff(a)
     if name == 'council_topic':
@@ -479,9 +505,9 @@ def tool_call(name, a, receipts=None):
         d = C.create_debate_job(a['question'], a.get('template') or '通用', a.get('rounds'), a.get('a'), a.get('b'),
                                 a.get('moderator'), a.get('files') or [], a.get('dirs') or [], bool(a.get('strong')),
                                 a.get('claude_backend'), a.get('out_dir'), None, bool(a.get('web')), source_name(),
-                                c=a.get('c'), origin=origin(a), project_dir=a.get('project_dir'))
+                                c=a.get('c'), origin=origin(a), project_dir=a.get('project_dir'), stances=a.get('stances'))
         receipt = start_job(d)
-        win = bool(a.get('show_window')) and C.load_cfg().get('show_window', False) and C.open_window(d)
+        win = bool(a.get('show_window')) and C.open_window(d)   # 明确要求就照办，不再被默认关着的旧设置吞掉
         text = C.ui_text('辩论已在后台开始，通常需要 5–20 分钟。', 'The debate is running in the background. It usually takes 5–20 minutes.',
                          '토론이 백그라운드에서 시작되었습니다. 보통 5–20분 걸립니다.')
         choices = C.rjson(os.path.join(d, 'status.json'), {}) or {}
@@ -493,6 +519,11 @@ def tool_call(name, a, receipts=None):
                 f'{result_call(d, receipt)}'), False
     if name == 'council_status':
         return C.status_text(session_record(a.get('id'), name)), False
+    if name == 'council_stop':
+        d = C.resolve(a['id'], record_only=True)
+        if os.path.basename(d) != a['id']:   # latest 可能是别的窗口的会商
+            raise C.CouncilError(C.ui_text('请提供完整的记录编号', 'Provide the full record ID', '전체 기록 ID를 입력하세요'))
+        return C.control_text(C.wrapup_job(d) if a.get('mode') == 'wrapup' else C.stop_job(d, 'ai')), False
     if name == 'council_result':
         d = session_record(a.get('id'), name)
         return wait_done(d, clamp(a.get('wait_seconds'), 0), receipts, a.get('receipt'))
@@ -523,6 +554,24 @@ def handle_call(mid, params, cancelled=None):
         _CALL.cancelled = None
 
 
+_ACKS = threading.Condition()
+_ACKING = [0]   # 已经把结果交出去、正在写「已签收」的调用数
+
+
+def _acking(delta):
+    with _ACKS:
+        _ACKING[0] += delta
+        _ACKS.notify_all()
+
+
+def wait_acks(seconds=2.0):
+    """客户端拿到结果就断开时，输入关闭后别马上退出：等正在写的签收做完（最多几秒），不然这条结果一直算未读。"""
+    end = time.monotonic() + seconds
+    with _ACKS:
+        while _ACKING[0] > 0 and end - time.monotonic() > 0:
+            _ACKS.wait(end - time.monotonic())
+
+
 def _send_call_result(mid, name, args, cancelled):
     receipts = []
     try:
@@ -534,17 +583,23 @@ def _send_call_result(mid, name, args, cancelled):
     except Exception as e:  # 不让服务崩溃
         log(traceback.format_exc())
         text, is_err = f'[{C.app_name()}] 内部错误：{type(e).__name__}：{e}', True
-    with _CALLS_LOCK:
-        if cancelled is not None and cancelled.is_set():
-            return
-        result = {'isError': is_err}
-        if isinstance(text, dict):
-            result['structuredContent'] = text
-            text = json.dumps(text, ensure_ascii=False)
-        result['content'] = [{'type': 'text', 'text': text}]
-        send({'jsonrpc': '2.0', 'id': mid, 'result': result})
-    for d, st in receipts:
-        mark_delivered(d, st)
+    if receipts:
+        _acking(1)   # 先登记再发送：客户端收到结果后立刻断开，主线程也会等这里写完
+    try:
+        with _CALLS_LOCK:
+            if cancelled is not None and cancelled.is_set():
+                return
+            result = {'isError': is_err}
+            if isinstance(text, dict):
+                result['structuredContent'] = text
+                text = json.dumps(text, ensure_ascii=False)
+            result['content'] = [{'type': 'text', 'text': text}]
+            send({'jsonrpc': '2.0', 'id': mid, 'result': result})
+        for d, st in receipts:
+            mark_delivered(d, st)
+    finally:
+        if receipts:
+            _acking(-1)
 
 
 def tools_with_models():
@@ -621,6 +676,7 @@ def main():
                     C.register_mcp_client(source_name(), ENTRY_STAMP)
             except Exception:
                 log(traceback.format_exc())
+    wait_acks()
 
 
 if __name__ == '__main__':

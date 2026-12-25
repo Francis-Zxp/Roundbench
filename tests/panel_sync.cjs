@@ -11,17 +11,25 @@ const source = html.slice(html.indexOf('/* ---------- 数据：'), html.indexOf(
 // v4.1：界面文字走 I18N（面板素材/语言.js + 语言/面板.js）；测试里照样加载真的词条，断言仍按中文界面写
 const i18nCore = fs.readFileSync(path.join(__dirname, '..', '面板素材', '语言.js'), 'utf8');
 const i18nPanel = fs.readFileSync(path.join(__dirname, '..', '面板素材', '语言', '面板.js'), 'utf8');
+// v4.12：谁在做什么只从 now 读（视图/实况.js），名称和秒表都在 状态.js；这里装真的，画面（视图/实况画面.js）用空的顶替
+const stateSource = fs.readFileSync(path.join(__dirname, '..', '面板素材', '状态.js'), 'utf8');
+const liveUI = fs.readFileSync(path.join(__dirname, '..', '面板素材', '视图', '实况画面.js'), 'utf8').replace(/\r\n/g, '\n');
+const liveSource = fs.readFileSync(path.join(__dirname, '..', '面板素材', '视图', '实况.js'), 'utf8');
 function panel(http = true) {
   const live = {dataset: {}}, notice = {}, stale = {setAttribute(k,v){this[k]=v;}}, replies = [], requests = [];   // #live 的替身：setLive 会写 data-state
   const ctx = vm.createContext({
-    HTTP: http, REMOTE: false, window: {}, navigator: { onLine: true }, document: { hidden: false, documentElement: {} },
-    Date, AbortController, setTimeout, clearTimeout, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    HTTP: http, REMOTE: false, window: {}, navigator: { onLine: true }, document: { hidden: false, documentElement: { dataset: {} } },
+    M: null, SEL: { type: 'home' }, MEM: new Map(), performance, LiveUI: { rail() {}, paint() {}, tick() {}, inspector() {} },
+    T: s => { const t = s ? new Date(String(s).replace(' ', 'T')) : null; return t && !isNaN(t) ? t : null; }, Date, AbortController, setTimeout, clearTimeout, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     $: selector => selector === '#live' ? live : selector === '#staleClients' ? stale : notice,
     fetch: async (url, opts) => { requests.push(opts); return await replies.shift(); },
   });
   vm.runInContext(i18nCore, ctx);
   vm.runInContext(i18nPanel, ctx);
   vm.runInContext('var tr = (k, v) => window.I18N.t(k, v);', ctx);
+  vm.runInContext(stateSource, ctx);
+  vm.runInContext(liveSource, ctx);
+  vm.runInContext('var NowState = window.NowState, Live = window.Live;', ctx);
   vm.runInContext(source, ctx);
   // This test exercises the real polling and validation code without rendering unrelated panel controls.
   vm.runInContext('scheduleRender = () => {}', ctx);
@@ -122,8 +130,9 @@ test('markdown validates the header and preserves ordinary hyphenated cells', ()
 test('all mounted messages retain their originals until their view is replaced', () => {
   let keys = [];
   const body = { scrollTop: 0, querySelectorAll: () => keys.map(raw => ({ dataset: { raw } })) };
-  const ctx = vm.createContext({ $: () => body, paneScrolled() {}, hashStr: s => Number(s.slice(1)), PANE_SIG: '' });
-  vm.runInContext(section(html, 'const RAW =', 'const ICON_APP =') + section(html, 'function setBody(', 'function paneScrolled('), ctx);
+  Object.assign(body, { classList: { toggle() {} } });
+  const ctx = vm.createContext({ $: () => body, paneScrolled() {}, hashStr: s => Number(s.slice(1)), PANE_SIG: '', SEL: {}, TAB: null, LiveUI: { paint() {} } });
+  vm.runInContext(section(html, 'const RAW =', 'const ICON_APP =') + section(html, 'let ENTERED =', 'function paneScrolled('), ctx);
   keys = vm.runInContext("Array.from({length: 602}, (_, i) => rawKey('m' + i))", ctx);
   vm.runInContext("setBody('', 'large')", ctx);
   ctx.first = keys[0]; ctx.last = keys.at(-1);
@@ -418,8 +427,9 @@ function activityPanel(){
     SEL:{type:'home'}, renderLive(){}, paneStudio(){}, short:String, hm:()=>'13:03', mname:e=>e,
     memberIds:()=>['codex','claude'], engId:e=>e, pcol:()=>'', engOf:e=>e, askingApp:()=> 'codex', ecss:()=> 'gray'});
   p.run(section(html, 'const esc =', 'const T ='));
-  p.run(section(html, 'const ACT_KINDS =', 'function involvedOf('));
-  p.run("M={running:[],latest:null}; let LINKS=[], MODE='idle'; const PRI={idle:0,sleep:0,wait:2,think:4,run:5}");
+  p.ctx.mdlText = p.ctx.cleanTitle = String; p.ctx.isEng = e => ['codex','claude','antigravity'].includes(e);
+  p.run(section(html, 'const ACT_KINDS =', '/* 一场会商里出现的成员') + section(html, 'function moderatorProgress(', '/* 右侧检查器：'));
+  p.run("M={running:[],latest:null,recs:new Map()}; const whoOf=r=>[...new Set([...(r.engines||[]),r.moderator_engine].filter(isEng))]");
   return {...p, now};
 }
 test('live polling follows visibility and switches between busy, studio and idle intervals', async () => {
@@ -449,14 +459,14 @@ test('live polling follows visibility and switches between busy, studio and idle
 });
 test('seat activity overrides the phase, while automatic verification leaves members waiting', () => {
   const p = activityPanel();
-  p.run(`M.running=[{id:'one',kind:'debate',state:'running',progress:'核验讨论中提到的 2 条文献',engines:['claude','codex'],moderator_engine:'codex'}];
+  p.run(`M.running=[{id:'one',kind:'debate',state:'running',progress:'核验讨论中提到的 2 条文献',progress_detail:{stage:'verify',done:0,total:2},engines:['claude','codex'],moderator_engine:'codex'}];
     activityAt=performance.now(); activityServerTime=200; activityJobs={one:{seats:{a:'claude'},act:{a:{e:'claude',k:'read',l:'study.md',since:190,t:200}},flow:[]}}`);
   assert.equal(p.run("stageStates().claude.say"),'读文件');
   assert.equal(p.run("stageStates().claude.label"),'study.md');
   assert.equal(p.run("stageStates().codex.st"),'wait');
   p.now.ms+=60001;
   assert.equal(p.run("stageStates().claude.st"),'wait');
-  for (const [lang,word] of [['en','Read'],['ko','읽기']]){
+  for (const [lang,word] of [['en','Reading'],['ko','읽기']]){
     p.run('window.I18N.set(' + JSON.stringify(lang) + ')');
     assert.equal(p.run("tr('panel.event.read')"),word);
   }
@@ -574,7 +584,7 @@ function section(code, from, until) {
 }
 function statsPanel(http = true) {
   const p = panel(http);
-  p.run(section(html, 'let stopData =', 'const homeStatsOpen ='));
+  p.run(section(html, 'let stopData =', 'const compactOverview ='));
   p.run("M = {}; const SEL = {type:'home'}, VIEWS = ['flow','timeline']; const esc = String, renderPane = () => {}");
   return p;
 }
@@ -933,7 +943,7 @@ test('a pending statistics read mounts only the current view once and leaving fo
     }},
   });
   p.run("M={}; const SEL={type:'flow'}, VIEWS=['flow','timeline']; window.DataViews=DataViews; let detailOpener=null, INSP_EXTRA='', stopStudio=null; const head=()=>{}, esc=String, nfmt=String, LANG=()=> 'zh', curTheme=()=> 'light', setInsp=()=>{}, renderInsp=()=>{}, tabPanel=()=>{}, viewAttrs=()=>{}, paneStudio=()=>{}; document.body={classList:{toggle(){}}};");
-  p.run(section(html, 'let stopData =', 'const homeStatsOpen ='));
+  p.run(section(html, 'let stopData =', 'const compactOverview ='));
   p.run(section(html, 'function renderPane(force)', '/* 统一页头'));
   let finish;
   p.replies.push(new Promise(resolve => { finish = resolve; }));
@@ -1157,7 +1167,7 @@ test('F1 A2-09 file snapshots can publish two different states in one second',()
 });
 
 test('F1 A2-10 Korea archive times and ISO offsets resolve to the same instant in UTC',()=>{
-  const ctx=vm.createContext({Date:class extends Date{
+  const ctx=vm.createContext({location:{protocol:'file:'},Date:class extends Date{
     constructor(value){super(typeof value==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(value)?value+'Z':value);}
   }});
   vm.runInContext(section(html,'const T =','const ss ='),ctx);
@@ -1438,17 +1448,19 @@ test('I8 studio keys 1 and 2 ignore modifiers, inert pages, dialogs and fields',
 
 test('I9 round titles translate every segment, including the partial-result suffix', () => {
   const p = panel();
+  p.ctx.LANG = () => p.run('window.I18N.lang');
   p.run(section(html, 'const STAGE_WORDS =', '/* ---------- 成员：'));
   const title = t => { p.ctx.title = t; return p.run('trRound(title)'); };
   const sample = '第 0 轮 · 独立作答 · 部分完成';
-  assert.equal(title(sample), sample);
+  assert.equal(title(sample), '独立作答 · 部分完成');   // 没有「第 0 轮」：独立作答不算在轮数里
+  assert.equal(title('第 2 轮 · 交叉质询'), '质询 2');
   p.run("window.I18N.set('en')");
-  assert.equal(title(sample), 'Round 0 · Opening answers · Partially completed');
-  assert.equal(title('第 2 轮 · 交叉质询'), 'Round 2 · Cross-examination');
-  assert.equal(title('第 1 轮 · 交叉质询 · Partially completed'), 'Round 1 · Cross-examination · Partially completed');
+  assert.equal(title(sample), 'Opening · Partially completed');
+  assert.equal(title('第 2 轮 · 交叉质询'), 'Round 2');
+  assert.equal(title('第 1 轮 · 交叉质询 · Partially completed'), 'Round 1 · Partially completed');
   p.run("window.I18N.set('ko')");
-  assert.equal(title(sample), '0라운드 · 독립 답변 · 일부 완료');
-  assert.equal(title('第 1 轮 · 交叉质询 · 일부 완료'), '1라운드 · 교차 질의 · 일부 완료');
+  assert.equal(title(sample), '독립 답변 · 일부 완료');
+  assert.equal(title('第 1 轮 · 交叉质询 · 일부 완료'), '질의 1 · 일부 완료');
   assert.doesNotMatch(title(sample), /[\u4e00-\u9fff]/);
 });
 
@@ -1478,24 +1490,22 @@ test('I11 the display-style menu moves with the arrow keys, Home and End', () =>
   ctx.document.activeElement = null; d.open = false; press('ArrowUp'); assert.equal(ctx.document.activeElement, items[4]);
 });
 
-test('I12 filter, statistics fold and studio camera survive a reload and tolerate unreadable storage', () => {
+test('I12 filter and studio camera survive a reload and tolerate unreadable storage', () => {
   const store = new Map();
   const ctx = vm.createContext({localStorage: {getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); }}});
   const code = html.slice(html.indexOf('const ss = {'), html.indexOf('\n', html.indexOf('\n', html.indexOf('const ss = {')) + 1)) + '\n'
     + section(html, 'const NAV_FILTERS =', 'let Q =');
   vm.runInContext(code, ctx);
-  assert.equal(vm.runInContext('savedFilter()', ctx), 'all'); assert.equal(vm.runInContext('savedCamera()', ctx), 'full'); assert.deepEqual({...vm.runInContext('savedStatsOpen()', ctx)}, {});
-  vm.runInContext("ss.set('navFilter','issue'); ss.set('studioCam','seats'); ss.set('homeStats',{narrow:true,desktop:false,junk:1})", ctx);
+  assert.equal(vm.runInContext('savedFilter()', ctx), 'all'); assert.equal(vm.runInContext('savedCamera()', ctx), 'full');
+  vm.runInContext("ss.set('navFilter','issue'); ss.set('studioCam','seats')", ctx);
   assert.equal(vm.runInContext('savedFilter()', ctx), 'issue'); assert.equal(vm.runInContext('savedCamera()', ctx), 'seats');
-  assert.deepEqual({...vm.runInContext('savedStatsOpen()', ctx)}, {narrow: true, desktop: false});
-  vm.runInContext("ss.set('navFilter','bogus'); ss.set('studioCam','podium'); ss.set('homeStats',[1])", ctx);
-  assert.equal(vm.runInContext('savedFilter()', ctx), 'all'); assert.equal(vm.runInContext('savedCamera()', ctx), 'full'); assert.deepEqual({...vm.runInContext('savedStatsOpen()', ctx)}, {});
+  vm.runInContext("ss.set('navFilter','bogus'); ss.set('studioCam','podium')", ctx);
+  assert.equal(vm.runInContext('savedFilter()', ctx), 'all'); assert.equal(vm.runInContext('savedCamera()', ctx), 'full');
   const broken = vm.createContext({localStorage: {getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }}});
   vm.runInContext(code, broken);
   assert.equal(vm.runInContext("ss.set('navFilter','run'); savedFilter()", broken), 'all'); assert.equal(vm.runInContext('savedCamera()', broken), 'full');
-  // 写入点：点筛选、折叠统计、切镜头
+  // 写入点：点筛选、切镜头
   assert.match(html, /FILT = b\.dataset\.f; ss\.set\('navFilter', FILT\);/);
-  assert.match(html, /homeStatsOpen\[size\] = group\.open; ss\.set\('homeStats', homeStatsOpen\);/);
   assert.match(html, /onCamera: k => \{ if \(k === 'full' \|\| k === 'seats'\) ss\.set\('studioCam', k\);/);
   // 流向的时间范围
   const flowStore = new Map();
@@ -1615,6 +1625,7 @@ test('programs still on an old version get a notice that names them, their sessi
 });
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+const until = async (ok, ms = 2000) => { for (const end = Date.now() + ms; !ok() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 1)); };
 function dialogPanel(fetch){
   const elements = new Map(), store = new Map(), local = [], document = {createElement:() => ({click:()=>local.push('save')})};
   function el(key){
@@ -1729,7 +1740,7 @@ test('v4.10.5 Antigravity switch is local to its engine and defaults on in all l
 test('v4.10.5 starting overrides a stale offline sample without changing other jobs or the debate phase', () => {
   const p = activityPanel();
   Object.assign(p.ctx,{memberIds:()=>['codex','claude','antigravity'], T:()=>null, ago:()=>'', resetIn:()=>'', trProg:s=>s});
-  p.run(section(html,'function queueText(', 'function roomNow(') + section(html,'const CL_ERR =','const OLD_TAG'));
+  p.run(section(html,'const CL_ERR =','const OLD_TAG'));
   p.run(`D={antigravity:{running:false,starting:true},quota_view:{}};
     M.running=[{kind:'ask',state:'running',id:'a',engines:['antigravity'],ag_starting:true},
       {kind:'debate',state:'running',id:'b',engines:['claude','codex'],moderator_engine:'antigravity',moderator_note:'fallback',progress_detail:{stage:'summary'},ag_starting:true},
@@ -1740,7 +1751,7 @@ test('v4.10.5 starting overrides a stale offline sample without changing other j
     assert.equal(p.run('quotaInfo().antigravity.main'),short);
     assert.equal(p.run('phaseOf(M.running[0])'),full);
     assert.equal(p.run('phaseOf(M.running[1])'),full);
-    assert.equal(p.run('debatePhase(M.running[1]).stage'),'summary');
+    assert.equal(p.run('Live.stage(M.running[1]).stage'),'summary');
     assert.equal(p.run('phaseOf(M.running[2])'),p.run("tr('panel.st.answering')"));
   }
   // 旧版快照只有服务端的文本，没有可供切换语言的错误码。
@@ -1874,7 +1885,7 @@ for (const delayed of [false,true]) test(delayed ? 'F3 index before panel data c
     assert.match(b.ctx.handoffButton(),/data-act="handoff"/);
   }
   await b.ctx.handoffSelected();await tick();
-  for(let i=0;i<15&&!checks.length;i++)await tick();
+  await until(()=>checks.length);
   assert.deepEqual(checks,['/api/request?id='+posts[0].request_id]);
   assert.equal(b.el('#handoffDraft').value,'kept on refresh');assert.equal(b.el('#handoffDraft').readOnly,true);
   assert.equal(posts.length,1);finish(Response.json({ok:true,how:'sent'}));await tick();
@@ -1894,7 +1905,7 @@ test('F2 adopted failure reloads the target timeout before a fresh retry',async(
   const send=()=>p.el('#handoffOpen').click({preventDefault(){}});
   await open();p.choose('antigravity','.ho-tg');send();await posted;
   p.close();await open();seconds=0;finish(Response.json({ok:false,error:'failed'},{status:400}));
-  await tick();await tick();send();for(let i=0;i<30&&posts.length<2;i++)await tick();
+  await tick();await tick();send();await until(()=>posts.length>=2);
   assert.deepEqual(waits,[200000,12000]);assert.notEqual(posts[0].request_id,posts[1].request_id);
 });
 test('F2 a handoff cannot be dispatched before the draft and ID are saved',async()=>{
@@ -1918,7 +1929,7 @@ test('F2 an opened-only handoff can retry with a new ID after manual start',asyn
   p.ctx.SEL={type:'rec',key:'r'};await p.ctx.handoffSelected();await tick();p.choose('antigravity','.ho-tg');
   for(let i=1;i<=2;i++){
     p.el('#handoffOpen').click({preventDefault(){}});
-    for(let j=0;j<30&&posts.length<i;j++)await tick();
+    await until(()=>posts.length>=i);
     await tick();
   }
   assert.equal(posts.length,2);assert.notEqual(posts[0].request_id,posts[1].request_id);
@@ -1945,7 +1956,7 @@ test('F2 localize only the failed seat in the failed transcript round',()=>{
   assert.match(text,/종료 코드 17/);assert.equal(text.match(/old/g).length,1);
 });
 test('F2 debate startup failures localize each seat and keep other errors',()=>{
-  const p=panel();
+  const p=panel();Object.assign(p.ctx,{engOf:()=>'',mname:String});
   p.run(section(html,'const CL_ERR =','function quotaSampleTime('));
   p.ctx.row={seat_errors:[{seat:'甲',label:'Antigravity',start_error_code:'timeout',start_error_value:29,error:'old'},
     {seat:'乙',label:'mock',error:'busy'}]};
@@ -2169,12 +2180,12 @@ test('F2 X2-12 phone theme menu opens below its trigger with visible focus and b
   assert.match(html,/\.pmenu>button:focus-visible\{outline:2px solid var\(--focus\);outline-offset:-2px/);
 });
 test('F2 X2-23 short rails scroll as a whole with room for search, filter and list',()=>{
-  const wide=section(html,'@media (max-width:1280px){.app','@media (max-width:760px)');
-  assert.match(wide,/\.rail\{overflow:auto\b/);
-  const height=Number(wide.match(/\.nav\{min-height:(\d+)px/)?.[1]);assert.ok(height>=96+160);
+  const short=section(liveUI,'@media (max-height:860px) and (min-width:761px){','@media (prefers-reduced-motion');
+  assert.match(short,/\.rail-mid\{overflow:auto\b/);   // 只滚中间：品牌、五个导航按钮和页脚不动
+  const height=Number(short.match(/\.nav\{[^}]*min-height:(\d+)px/)?.[1]);assert.ok(height>=96+160);
 });
 test('F23b 3 scrollable rail keeps both focus edges outside the original content width',()=>{
-  const rule=section(html,'@media (max-height:860px) and (min-width:761px){','@media (max-height:640px)').match(/\.rail\{([^}]+)\}/)[1];
+  const rule=section(liveUI,'@media (max-height:860px) and (min-width:761px){','@media (prefers-reduced-motion').match(/\.rail-mid\{([^}]+)\}/)[1];
   const pad=Number(rule.match(/padding:0 (\d+)px/)?.[1]), margin=Number(rule.match(/margin:0 (-?\d+)px/)?.[1]);
   const [,width,offset]=html.match(/:focus-visible\{outline:(\d+)px solid var\(--focus\);outline-offset:(\d+)px/);
   assert.ok(pad>=Number(width)+Number(offset),rule);
@@ -2202,7 +2213,7 @@ test('F2 X2-20 unrelated refresh reuses 300 formatted turns but relevant changes
     tr:x=>x,langAttr:()=>'',againButton:()=>'',appInfo:()=>({label:'app'}),MEM:null,SVG:{},mdlText:String,parseLabel:()=>({}),
     isEng:()=>false,ecss:String,esoft:String,mname:String});
   vm.runInContext(section(html,'const esc =','const T =')+section(html,'const EV_CLS','function renderTranscript(')+
-    section(html,'function hashStr(','let WMAP')+section(html,'const RAW =','/* 正在回答 / 排队')+
+    section(html,'function hashStr(','let WMAP')+section(html,'const RAW =','const typingMsg =')+
     section(html,'function parseTopicSections(', 'function handoffProjectDir(')+section(html,'function topicTurns(', '/* 单条记录：辩论')+
     'function render(){'+section(html,'const rsig = recs.map','    const missingUnread')+
     'turns.hash ??= hashStr(turns.html);return turns;};return draw(v);}',ctx);
@@ -2317,7 +2328,7 @@ test('F2 C2-d restoring WebGL invalidates the studio shadow map',()=>{
 const d3 = require('../面板素材/vendor/d3/d3.min.js');
 function dataPanel(){
   const members=new Map(['codex','claude'].map(id=>[id,{id}]));
-  const ctx=vm.createContext({Mem:()=>members,d3, Date:class extends Date{
+  const ctx=vm.createContext({Mem:()=>members,d3, location:{protocol:'file:'}, Date:class extends Date{
     constructor(value){super(typeof value==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(value)?value+'Z':value);}
     getFullYear(){return this.getUTCFullYear();} getMonth(){return this.getUTCMonth();} getDate(){return this.getUTCDate();} getHours(){return this.getUTCHours();}
   }});
@@ -2452,7 +2463,7 @@ function rhythmPanel(){
     setTimeout(f,ms){ctx.scheduled={f,ms};},prep:st=>st});
   const run=s=>vm.runInContext(s,ctx);
   run(section(views,'function choices()','/** 芯片上的身份记号')+section(views,'function pick(id','function draw(animate)')+
-    section(views,'function refreshRhythm()', '    let timer = 0;')+'globalThis.timer=refreshRhythm;'+
+    section(views,'function refreshRhythm()', '    let rest = null;')+'globalThis.timer=refreshRhythm;'+
     'globalThis.update=({'+section(views,'update(st) { ST = st; ALL = prep(ST); if (cur', 'retheme()')+'}).update;');
   return {ctx,record,job,old};
 }
@@ -2467,24 +2478,26 @@ test('F2 X2-07 rhythm ordinary IDs prefer live sessions, only done asks get a re
     if(s==='running')assert.equal(m.notes[1].live,true);
   }
 });
-test('v4.11.1 rhythm live model: running / answered / not started / ended are told apart',()=>{
+test('v4.12 rhythm live model follows now: running / answered / not started / ended are told apart',()=>{
   const {ctx}=rhythmPanel();ctx.party=i=>'P'+i;ctx.live=[];
-  const job=(o={})=>({id:'d',kind:'debate',engines:['claude','codex'],mod:'antigravity',rounds:1,step:1,state:'running',seatDone:[true,false],title:'x',started:1,...o});
+  const seat=(seat,id,state)=>({seat,id,state,since:9}),seats=(a,b,mod='wait')=>[seat('a','claude',a),seat('b','codex',b),seat('mod','antigravity',mod)];
+  const job=(now={},o={})=>({id:'d',kind:'debate',engines:['claude','codex'],mod:'antigravity',rounds:1,state:'running',title:'x',started:1,now:{state:'running',phase:'cross',round:1,rounds:1,began:1,since:5,seats:seats('done','write'),...now},...o});
   const model=(j,lookup)=>{ctx.opts.lookup=lookup;ctx.cur={id:'d',live:j};return ctx.model();};
   let m=model(job());
   assert.equal(m.going,true);
   assert.deepEqual(JSON.parse(JSON.stringify(m.notes.filter(n=>n.c===1).map(n=>[n.li,n.run,n.done]))),[[0,false,true],[1,true,false]],'one answered, one still running');
   assert.ok(m.notes.filter(n=>n.c===0).every(n=>n.done&&!n.run),'earlier round is finished');
   assert.deepEqual(JSON.parse(JSON.stringify(m.todo.map(n=>[n.li,n.c]))),[[2,2]],'the summary is a placeholder');
-  m=model(job({step:2,seatDone:[true,true]}));
+  m=model(job({phase:'summary',seats:seats('wait','wait','write')}));
   assert.equal(m.notes.filter(n=>n.run).length,1);assert.equal(m.notes.find(n=>n.run).conclusion,true);
-  m=model(job({state:'queued'}));assert.equal(m.going,false);assert.ok(!m.notes.some(n=>n.run));assert.ok(m.todo.length>0);
-  m=model(job({ended:true}),()=>null);assert.equal(m.going,false);assert.ok(!m.notes.some(n=>n.run||n.fail),'ended without a reason: static, nothing spins');
-  m=model(job({ended:true}),()=>({sr:'exited'}));assert.ok(!m.notes.some(n=>n.run));
+  m=model(job({state:'queued',phase:null,round:0,seats:seats('wait','wait')},{state:'queued'}));assert.equal(m.going,false);assert.ok(!m.notes.some(n=>n.run));assert.ok(m.todo.length>0);
+  m=model(job({},{ended:true}),()=>null);assert.equal(m.going,false);assert.ok(!m.notes.some(n=>n.run||n.fail),'ended without a reason: static, nothing spins');
+  m=model(job({},{ended:true}),()=>({sr:'exited'}));assert.ok(!m.notes.some(n=>n.run));
   const fail=m.notes.find(n=>n.fail);assert.ok(fail&&fail.interrupted&&fail.li===1,'interruption lands on the lane that was still working');
-  m=model(job({ended:true}),()=>({state:'error',error:'boom'}));assert.equal(m.notes.find(n=>n.fail).interrupted,false);
-  m=model({id:'d',kind:'ask',engines:['claude'],asker:'codex',step:1,state:'running',started:1,title:'q'});
+  m=model(job({},{ended:true}),()=>({state:'error',error:'boom'}));assert.equal(m.notes.find(n=>n.fail).interrupted,false);
+  m=model({id:'d',kind:'ask',engines:['claude'],asker:'codex',state:'running',started:1,title:'q',now:{state:'running',phase:'ask',round:0,rounds:0,began:1,since:1,seats:[seat('answer','claude','write'),seat('ask','codex','wait')]}});
   assert.equal(m.notes.find(n=>n.run)?.li,1);assert.deepEqual(JSON.parse(JSON.stringify(m.todo.map(n=>[n.li,n.c]))),[[0,2]]);
+  m=model({...job(),now:undefined});assert.ok(!m.notes.some(n=>n.run||n.done),'a record without now: nobody is claimed to be writing or finished');
 });
 test('rhythm resolves Antigravity as an asker as well as an answerer',()=>{
   const {ctx,record}=rhythmPanel();ctx.live=[];
@@ -2502,7 +2515,7 @@ test('rhythm defers live step changes and the final receipt during a replay',()=
 });
 test('rhythm distinguishes live verification from summary and retains positions',()=>{
   const {ctx,job}=rhythmPanel();ctx.party=i=>String(i);
-  ctx.live=[{...job,kind:'debate',engines:['claude','codex'],rounds:2,step:3,mod:'codex',phase:'verify'}];
+  ctx.live=[{...job,kind:'debate',engines:['claude','codex'],rounds:2,mod:'codex',now:{state:'running',phase:'verify',round:1,rounds:2,began:1,since:5,verify:[0,1],seats:[]}}];
   ctx.ALL=[{i:'a',real:['claude','codex'],al:[[0,3],[12,21]],ml:8,ds:[[],[0,1]],vr:['found']}];ctx.pick('a');
   const m=ctx.model();
   assert.equal(m.cols[m.playhead],'dv.rh.c.verify');assert.equal(m.notes.find(n=>n.conclusion).c,2);
@@ -2594,7 +2607,8 @@ test('F2 C2-9 timeline keeps a Tab stop when only the focused dot leaves the vie
 test('hidden snapshots suspend every interval, then recover first navigation and existing cadences',()=>{
   const timers=new Map(), calls=[], listeners={};
   let id=0;
-  const ctx=vm.createContext({HTTP:true,REMOTE:false,M:null,SEL:{type:'home'},OPEN:null,location:{hash:'#job=one'},
+  const ctx=vm.createContext({HTTP:true,REMOTE:false,M:null,SEL:{type:'home'},OPEN:null,location:{hash:'#job=one'},Live:{cadence:()=>ctx.M?.running.length?1000:10000},
+    NowState:{every(fn){const i=ctx.setInterval(fn,1000);return()=>ctx.clearInterval(i);}},
     document:{hidden:true,addEventListener:(name,fn)=>listeners[name]=fn},addEventListener(){},setTimeout(){},
     setInterval(fn,ms){timers.set(++id,{fn,ms});return id;},clearInterval:i=>timers.delete(i),
     fromHash:()=>calls.push('hash'),pollData:()=>calls.push('data'),pollIndex:()=>calls.push('index'),
@@ -2611,6 +2625,31 @@ test('hidden snapshots suspend every interval, then recover first navigation and
   [...timers.values()].find(x=>x.ms===200).fn();assert.equal(calls.at(-1),'hash');
   ctx.REMOTE=true;show(false);show(true);show(true);
   assert.deepEqual(rates(),[1000,3000,60000,600000]);assert.deepEqual(calls,['data','index','live','weather']);
+});
+
+test('a language changed in the widget reaches the open panel, and the panel never undoes its own change',async()=>{
+  const page=(store,{remote=false,lang='zh',fail=false}={})=>{
+    const shown=[],timers=[],I18N={LANGS:{zh:1,en:1,ko:1},lang,set(l){I18N.lang=l;shown.push(l);store['council.lang']=l;}};let now=1000000;
+    const ctx=vm.createContext({REMOTE:remote,HTTP:true,window:{I18N},I18N,LANG:()=>I18N.lang,$:()=>null,tr:k=>k,Date:{now:()=>now},clearTimeout(){timers.length=0;},setTimeout:fn=>{timers.push(fn);return 1;},
+      writeSettings:async()=>{if(fail)throw new Error('x');},localStorage:{getItem:k=>store[k]??null,setItem(k,v){store[k]=String(v);},removeItem(k){delete store[k];}}});
+    vm.runInContext(section(html,'let panelSaveT = 0, panelPatch = {};','async function loadTools(')+section(html,'function setLang(l, {save = false}','function onLang(')+section(html,'let ADOPTED = false','function onDataExtra('),ctx);
+    // made：这份数据是第几秒生成的
+    return {data:(l,made=0)=>vm.runInContext(`followLang(${JSON.stringify(l)},${made*1000})`,ctx),pick:l=>vm.runInContext(`setLang(${JSON.stringify(l)},{save:true})`,ctx),
+      async save(at){now=at*1000;for(const fn of timers.splice(0))await fn();},shown,lang:()=>I18N.lang};
+  };
+  const disk={'council.lang':'zh'};let p=page(disk);
+  p.data('en',1);assert.equal(p.lang(),'zh');              // 第一次见到设置：这台电脑选过的语言优先
+  p.data('ko',2);assert.equal(p.lang(),'ko');              // 之后在小窗里换了，跟着换
+  p.pick('en');p.data('zh',3);assert.equal(p.lang(),'en'); // 自己刚点的，还没来得及存：小窗先一步换的也不能盖过它
+  await p.save(5);p.data('zh',4);assert.equal(p.lang(),'en'); // 存好了，但这份数据是存之前生成的
+  p.data('en',6);p.data('zh',7);assert.deepEqual(p.shown,['ko','en','zh']);
+  p.pick('en');await p.save(9);p.data('ko',12);assert.equal(p.lang(),'ko'); // 存好以后小窗马上又换了：后来的算数，以后也照常跟
+  p.data('zh',13);assert.equal(p.lang(),'zh');
+  p=page(disk);p.data('en',20);assert.equal(p.lang(),'en'); // 面板关着时在小窗里换的，打开就跟上
+  p=page({'council.lang':'zh','council.langSeen':'zh'},{fail:true});p.pick('ko');await p.save(2);p.data('zh',3);assert.equal(p.lang(),'ko');p.data('en',4);assert.equal(p.lang(),'en'); // 没存成：这一页先用着，设置里真换了再跟
+  p=page({'council.lang':'ko','council.langSeen':'zh'},{remote:true,lang:'ko'});p.data('en',1);assert.equal(p.lang(),'ko'); // 手机选过的归手机
+  const phone={};p=page(phone,{remote:true});p.data('en',1);p.data('ko',2);assert.equal(p.lang(),'ko');  // 从没选过：一直用设置里的
+  p=page(phone,{remote:true,lang:'ko'});p.data('zh',3);assert.equal(p.lang(),'zh');p.pick('en');await p.save(4);p.data('ko',5);assert.equal(p.lang(),'en');
 });
 
 test('rhythm lists only the marked conclusion sections in all three languages',()=>{
@@ -2643,7 +2682,7 @@ function rhythmClock(){
     reduced:()=>false,dark:()=>ctx.night,mix(){mixes++;return '#abc';},glowSprite(){lookups++;},
     document:{hidden:false,addEventListener:(_,fn)=>visibility=fn,removeEventListener:()=>visibility=null},
     requestAnimationFrame(fn){frame=fn;return 1;},cancelAnimationFrame(){frame=null;},
-    setInterval(fn,ms){timer=ms;return 1;},clearInterval(){timer=null;},clearTimeout(){},layoutTimer:0,
+    everySecond(){timer=1000;return()=>{timer=null;};},clearTimeout(){},layoutTimer:0,
     ro:{disconnect(){}},REDUCE:{},opts:{},pick(){},cur:null,choices(){refreshes++;return {live:[],recent:[]};}});
   const api=vm.runInContext('(function(){'+section(views,'function prepFlows()','function inspectNone()')+
     'prepFlows();globalThis.trickle=trickle;globalThis.queueTrickle=queueTrickle;'+section(views,'pick(opts.initial || null);','  /** 证据标注的颜色')+')()',ctx);

@@ -17,7 +17,7 @@ exports.benchmark = async ({run,open}, compare=false) => {
         const ready=()=>{if(typeof M!=='undefined' && M?.recs.size===800 && document.querySelector('.ov-recent .it')) window.e4Ready=performance.now(); else requestAnimationFrame(ready);};
         requestAnimationFrame(ready);
       }}));
-      await page.waitForSelector('.ov4-cal svg');await page.waitForFunction(()=>window.e4Ready);
+      await page.waitForSelector('.ov-recent .it');await page.waitForFunction(()=>window.e4Ready);
       const result=await page.evaluate(async()=>{
         const frame=()=>new Promise(requestAnimationFrame), measurements={ready:window.e4Ready};
         const measure=async(name,change,selector)=>{
@@ -37,7 +37,7 @@ exports.benchmark = async ({run,open}, compare=false) => {
         await go('stars','stars',null,'.dv-dots circle');
         await go('timeline','timeline',null,'g.it rect');
         await go('record','rec',record.id,'.msg-ai .bubble-body');
-        await go('overview','home',null,'.ov4-cal svg');
+        await go('overview','home',null,'.ov-recent .it');
         return measurements;
       });
       assert.deepEqual(errors.filter(e=>!/403/.test(e)),[]);
@@ -53,7 +53,7 @@ exports.benchmark = async ({run,open}, compare=false) => {
         window.setInterval=(fn,delay,...args)=>interval(()=>{window.e4Intervals++;fn(...args);},delay);
         new PerformanceObserver(list=>{for(const entry of list.getEntries()) window.e4Long+=entry.duration;}).observe({type:'longtask'});
       }}));
-      await page.waitForSelector('.ov4-cal svg');
+      await page.waitForSelector('.ov-recent .it');
       idle[mode]=await page.evaluate(async()=>{
         const start=performance.now(), count=window.e4Intervals, long=window.e4Long;
         await new Promise(r=>setTimeout(r,12000));const first12=window.e4Long-long;

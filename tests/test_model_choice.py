@@ -203,6 +203,20 @@ class ModelChoiceTests(CouncilEnv, unittest.TestCase):
         self.assertEqual({c[:2] for c in choices}, {('daily', 'low')})
         self.assertEqual(len({c[2] for c in choices}), 3)
 
+    def test_a_claude_version_newer_than_the_table_is_used_as_written(self):
+        def pick(model):
+            job = {'prompt':'翻译一句话', 'target':{'model':model, 'effort':'low'}}
+            return C._model_choice('claude', job, self.cfg, {})
+        for model in ('claude-sonnet-5-6', 'claude-sonnet-5-9', 'claude-opus-6', 'claude-haiku-6-1'):
+            with self.subTest(model=model):
+                self.assertNotIn('已下架', str(pick(model))); self.assertIn(model, str(pick(model)))
+        for model in ('claude-opus-4-8', 'claude-opus-5', 'claude-sonnet-5-20260101', 'claude-nova-9-9'):
+            with self.subTest(model=model):
+                self.assertIn(f'{model} 已下架，改用 Opus', str(pick(model)))
+        cfg = dict(self.cfg, claude=dict(self.cfg.get('claude') or {}, model='claude-opus-6-1', strong_model='claude-opus-4-8'))
+        rows = {r['id']: r for r in C.configured_options({**C.DEFAULTS, **cfg}, {e: C.model_capabilities(e, False) for e in C.EFFORTS})['options']['claude']}
+        self.assertEqual((rows['claude-opus-6-1']['available'], rows['claude-opus-6-1']['label'], rows['claude-opus-4-8']['available']), (True, 'Opus 6.1', False))
+
     def test_capabilities_and_native_ids(self):
         rows = C.model_options(self.cfg, persist=False)['options']
         for members in rows.values():
@@ -211,7 +225,7 @@ class ModelChoiceTests(CouncilEnv, unittest.TestCase):
         self.assertEqual([r['id'] for r in rows['codex']], ['daily', 'strong'])
         self.assertEqual(rows['codex'][1]['default_effort'], 'high')
         self.assertEqual({r['id'] for r in rows['claude']},
-                         {'opus','sonnet','haiku','fable','claude-fable-5-2','claude-opus-5-6','claude-opus-5-5','claude-sonnet-5-5','claude-haiku-5-5'})
+                         {'opus','sonnet','haiku','fable','claude-fable-5-2','claude-opus-5-6','claude-opus-5-5','claude-sonnet-5-6','claude-sonnet-5-5','claude-haiku-5-5'})
         ag = {r['id']: r for r in rows['antigravity']}
         self.assertEqual(len(ag), 8)
         self.assertNotIn('gemini-4-argon', ag)

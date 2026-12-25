@@ -190,7 +190,8 @@ module.exports = async ({run, open, json}) => {
     await page.waitForFunction(() => document.querySelector('#modal').hidden);
     assert.equal(posted.engine, 'antigravity');
   });
-  await run('失败单问保留原题，原回答者离开时如实显示材料和不可用状态', async () => {
+  /* 答完的：再问一次仍选着原来那位，如实写明不可用。出错的：原来那位已经不在，不给点了也没用的「再问一次」，直接列出现在能用的人 */
+  for (const state of ['done', 'error']) await run('失败单问保留原题，原回答者离开时如实显示材料和不可用状态' + (state === 'error' ? '：直接换一位' : ''), async () => {
     let fixture;
     const {page} = await open('', {route:(p,method) => {
       if (p === '/api/ask-preview') return json({ok:true, target:'retired', web:false, files:fixture.files, dirs:fixture.dirs, thread:fixture.thread, missing:[]});
@@ -199,22 +200,28 @@ module.exports = async ({run, open, json}) => {
           JSON.stringify(fixture.id)+'] = '+JSON.stringify(fixture)+';'};
     }});
     const id = await page.evaluate(() => [...M.recs.values()].find(r => r.kind === 'ask' && !r._tk).id);
-    fixture = {id,kind:'ask',state:'error',question:'旧成员的完整原题\n第二段',error:'fixture',answer:'',
+    fixture = {id,kind:'ask',state,question:'旧成员的完整原题\n第二段',error:state === 'error' ? 'fixture' : '',answer:state === 'error' ? '' : '旧成员的回答',
       files:['材料.pdf'],dirs:['材料目录'],thread:'原话题'};
-    await page.evaluate(id => {
+    await page.evaluate((id,state) => {
       const r=M.recs.get(id);
-      Object.assign(r,{state:'error',error:'fixture',engines:['retired'],labels:['Retired']});
+      Object.assign(r,{state,error:state === 'error' ? 'fixture' : '',engines:['retired'],labels:['Retired']});
       select({type:'rec',key:id},true);
-    },id);
-    await page.waitForSelector('.ask-again',{visible:true});
-    await page.click('.ask-again'); await page.waitForSelector('#selPrompt',{visible:true});
+    },id,state);
+    let who = 'retired';
+    if (state === 'error'){
+      await page.waitForSelector('.ja-one',{visible:true});
+      assert.equal(await page.$$eval('.ask-again,[data-ja=again]',l=>l.length),0);
+      const ids = await page.$$eval('.ja-one',l=>l.map(b=>b.dataset.e)); assert.ok(ids.length && !ids.includes('retired')); who = ids[0];
+      await page.click('.ja-one');
+    } else { await page.waitForSelector('.ask-again',{visible:true}); await page.click('.ask-again'); }
+    await page.waitForSelector('#selPrompt',{visible:true});
     assert.equal(await page.$eval('#selPrompt',t=>t.value),fixture.question);
-    assert.equal(await page.$eval('#mOk',b=>b.disabled),true);
+    if (state === 'done') assert.equal(await page.$eval('#mOk',b=>b.disabled),true);
     await page.waitForSelector('#askMaterials .material-chip');
-    assert.equal(await page.$eval('.sel-targets [aria-checked=true]', b=>b.dataset.e),'retired');
+    assert.equal(await page.$eval('.sel-targets [aria-checked=true]', b=>b.dataset.e),who);
     const info = await page.$eval('#mBody',el=>el.textContent);
     for (const text of ['Retired','材料.pdf','材料目录','原话题']) assert.ok(info.includes(text));
-    assert.equal(await page.$eval('#mOk',b=>b.disabled),true);
+    assert.equal(await page.$eval('#mOk',b=>b.disabled),state === 'done');
   });
   await run('独立记录的 Claude 回程话题在执行时建立，长草稿保留可复制原文', async () => {
     let posted;

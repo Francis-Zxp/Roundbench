@@ -364,7 +364,7 @@ class WidgetTests(unittest.TestCase):
     def test_card_and_quota_draw_readable_light_text(self):
         b, th = self.bar, widget.THEMES['light']
         b.ensure_surface(640, 600)
-        for state, tone in (('running', 'text_ok'), ('queued', 'text_warn')):
+        for state, tone in (('running', 'accent'), ('queued', 'ink2')):      # v4.12：进行中是蓝，等候是灰（颜色不再借用「完成」的绿、「警告」的黄）
             b.info['running'] = [job('A', state)]
             layout = b.layout(SLOT, 1000, {})
             layout['hits'] = []

@@ -271,7 +271,7 @@ class TaskbarStatusTests(unittest.TestCase):
         self.write_status(active)
         self.read(active)
         self.read(self.job('旧任务', 'done'))
-        self.assertIn('未知', self.notice())
+        self.assertIn(widget.result_word('unknown'), self.notice())
         _, engines = self.read(self.job('随后移除', 'done'))
         self.assertTrue(self.notice().startswith('会商完成'), self.notice())   # 后来读到回执，纠正过来
         self.assertEqual(engines['claude'], 'done')
@@ -448,7 +448,7 @@ class TaskbarStatusTests(unittest.TestCase):
         self.write_status(job, progress='自动核验文献', verify_counts={'done': 3, 'total': 12})
         self.read(job)
         self.assertEqual(set(self.bar.info['S'].values()), {'idle'})
-        self.assertEqual(widget.job_line(self.bar.info['running'][0], 1000), '核验文献 3/12')
+        self.assertEqual(widget.job_line(self.bar.info['running'][0], 1000), '核验 3/12')
 
     def test_disk_progress_detail_overrides_conflicting_summary_and_legacy_progress(self):
         job = dict(self.job('detail', 'running', kind='debate'), moderator_engine='codex',
@@ -541,14 +541,14 @@ widget.save_prefs({'lang':'ko'})
               patch.object(sys, 'argv', [widget.__file__, '--snap-states', str(output)])):
             self.assertEqual(widget.main(), 0)
         cases = ('idle', 'working', 'peek', 'card', 'done-toast', 'error-toast', 'toast-hover',
-                 'envelope', 'envelope-hover', 'wait', 'error', 'interrupted', 'unknown', 'done', 'queued', 'alert-envelope', 'reply-notice',
+                 'envelope', 'envelope-hover', 'wait', 'error', 'interrupted', 'stopped', 'unknown', 'done', 'queued', 'alert-envelope', 'reply-notice',
                  'muse', 'muse-peek', 'muse-card')
         self.assertEqual({p.name for p in output.glob('*.png')}, {'states-overview.png'} | {
             f'state-{case}-{pos}-{theme}.png' for case in cases for pos in ('taskbar', 'right') for theme in ('light', 'dark')})
         for pos in ('taskbar', 'right'):
             for theme in ('light', 'dark'):
                 gray = []
-                for state in ('wait', 'error', 'interrupted', 'unknown', 'done'):
+                for state in ('wait', 'error', 'interrupted', 'stopped', 'unknown', 'done'):
                     with Image.open(output / f'state-{state}-{pos}-{theme}.png') as im:
                         gray.append(im.convert('L').tobytes())
-                self.assertEqual(len(set(gray)), 5)
+                self.assertEqual(len(set(gray)), 6)      # 去掉颜色也分得清：六种状态的灰度图各不相同

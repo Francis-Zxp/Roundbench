@@ -217,11 +217,19 @@ async function preview(name) {
   }
   await run('总览：大数字、等轴测日历、作息环', async () => {
     const { page, errors } = await open('');
+    await page.waitForSelector('#ovDays .it', { timeout: 20000 });
+    assert.equal(await page.$('.ov4-hero'), null, '先看动态，统计点开才画');
+    await page.click('[data-ov="stats"]');
     await page.waitForSelector('.ov4-hero .ov4-n', { timeout: 20000 });
     assert.equal(await page.$$eval('.ov4-hero .ov4-n', (n) => n.length), 5);
     assert.equal(await page.$$eval('#now .rooms-h, #now [data-open]', ns => ns.length), 1);
     await page.waitForSelector('[data-iso] svg polygon');
     await page.waitForSelector('[data-clock] svg path');
+    const shown = () => page.evaluate(() => ['#ovDays', '#homeStats', '.ov-seg'].map((s) => document.querySelector(s).getClientRects().length > 0));
+    assert.deepEqual(await shown(), [false, true, true], '统计页只有统计');
+    await page.setViewport({ width: 1920, height: 1080 });
+    await page.waitForFunction(() => !document.querySelector('.ov-seg').getClientRects().length);
+    assert.deepEqual(await shown(), [true, true, false], '宽窗口两栏一起看，不用切换');
     assert.match(await page.$eval('.brand img', (n) => n.getAttribute('src')), /图标-中\.svg$/);   // 顶栏 28 像素用加粗一档的图标（v4.5.1）
     assert.deepEqual(errors, []);
   });
@@ -381,8 +389,10 @@ async function preview(name) {
     assert.ok(Math.max(...base) - Math.min(...base) <= 1, '品牌、页头标题、检查器第一个小节标题在同一条基线上：' + base.join(' / '));
     const shown = await page.$$eval('.qm', (els) => els.filter((e) => e.getClientRects().length).length);
     assert.equal(shown, await page.evaluate(() => memberIds().length), '额度卡每位成员只出现一次');
-    assert.equal(await page.$('#pbd .acs, #pbd .qcards, #pbd .ovw-rail'), null, '总览主区不再有"正在会商""额度"两节');
-    assert.ok(await page.$('#pbd .ov-recent .rowlist .it'), '最近动态是整宽列表');
+    assert.equal(await page.$('#pbd .acs, #pbd .qcards, #pbd .ovw-rail, #pbd .qm'), null, '总览主区没有旧版的卡片墙，也不再画一遍额度');
+    const [list, main] = await page.evaluate(() => ['#pbd .ov-recent .rowlist', '#ovMain'].map((s) => document.querySelector(s).getBoundingClientRect().width));
+    assert.ok(Math.abs(list - main) <= 1, '按天的历史是整宽列表：' + [list, main]);
+    assert.ok(await page.$('#pbd .ov-recent .rowlist .it'));
     assert.deepEqual(await page.evaluate(() => {
       const at = new Date().toISOString(), counts = {verified:2,doubtful:1,missing:0};
       M.recs.set('final-counts', {id:'final-counts',kind:'debate',state:'done',finished:at,verify_counts:counts});
@@ -469,6 +479,8 @@ async function preview(name) {
   });
   await run('1280×800：大数字不留孤儿格，空闲时左栏把高度留给列表', async () => {
     const { page, errors } = await open('', { w: 1280, h: 800 });
+    await page.waitForSelector('[data-ov="stats"]');
+    await page.click('[data-ov="stats"]');
     await page.waitForSelector('.ov4-hero .ov4-n', { timeout: 20000 });
     const rows = await page.$$eval('.ov4-hero .ov4-n', (ns) => { const by = {}; for (const n of ns) { const r = n.getBoundingClientRect(); (by[Math.round(r.top)] = by[Math.round(r.top)] || []).push([r.left, r.right]); } return Object.values(by); });
     assert.deepEqual(rows.map(row => row.length), [5]);
@@ -749,6 +761,10 @@ async function preview(name) {
     await page.waitForFunction(() => STATS && STATS.records.length === 0);
     assert.deepEqual(await page.evaluate(() => [M.recs.size, M.topics.size]), [0, 0]);
     assert.doesNotMatch(await page.$eval('#pbd', el => el.textContent), /-1:00|100%/);
+    const shown = () => page.evaluate(() => ['.et', '#homeStats', '.ov-seg', '.ov4-hero', '#pbd .h3'].map((s) => [...document.querySelectorAll(s)].filter((el) => el.getClientRects().length).length));
+    assert.deepEqual(await shown(), [1, 0, 0, 0, 0], '没有会商时整页就一张空桌，不摆空的标题、统计和切换');
+    await page.setViewport({ width: 1920, height: 1080 });
+    assert.deepEqual(await shown(), [1, 0, 0, 0, 0], '宽窗口也一样');
     assert.deepEqual(errors, []);
   });
   await run('搜索：打开第 31 个结果', async () => {
@@ -916,7 +932,7 @@ async function preview(name) {
     await page.waitForSelector(sw+'[aria-checked="true"]',{visible:true});
     assert.equal(await page.$eval(sw, b => b.getAttribute('aria-label')), '需要时自动打开 Antigravity');
     await page.$eval(sw,b=>b.scrollIntoView({block:'center'}));
-    assert.ok(await page.$eval(sw,b=>b.parentElement.scrollWidth<=b.parentElement.clientWidth && b.getBoundingClientRect().right<=innerWidth));
+    await page.waitForFunction(s=>{const b=document.querySelector(s);return b.parentElement.scrollWidth<=b.parentElement.clientWidth && b.getBoundingClientRect().right<=innerWidth;},{timeout:3000},sw);   // 设置页是滑进来的，等它到位再量
     if (process.env.PANEL_MODEL_SHOTS){
       fs.mkdirSync(process.env.PANEL_MODEL_SHOTS,{recursive:true});
       await page.screenshot({path:path.join(process.env.PANEL_MODEL_SHOTS,'Antigravity-360.png')});
@@ -1035,21 +1051,22 @@ async function preview(name) {
     await page.waitForSelector('.rh-note rect');
     const state=await page.evaluate(()=>{
       const r={...STATS.records.find(r=>r.k==='debate'),s:'running',e:['claude','codex'],m:'antigravity',al:[[12,98],[130,280]],ml:6039};
-      const job={id:r.i,title:r.i,kind:'debate',state:'running',engines:r.e,mod:r.m,rounds:1,phase:'verify',step:2};
+      const at=Date.now()/1000-60, now=(phase,seats)=>({v:1,state:'running',phase,round:1,rounds:1,began:at,since:at,seats,verify:[0,2]});   // v4.12：轨道照后端算好的 now 画
+      const job={id:r.i,title:r.i,kind:'debate',state:'running',engines:r.e,mod:r.m,rounds:1,now:now('verify',[])};
       RHYTHM.destroy();
       const host=document.querySelector('#rhHost');
-      RHYTHM=DataViews.mount('rhythm',host,{...STATS,records:[{...r,ml:null}]},{live:()=>[{...job,phase:'summary'}],inspect:setInsp});
-      const outline=getComputedStyle(host.querySelector('.rh-conclusion .rh-node')).strokeDasharray,running=!!host.querySelector('.rh-conclusion').outerHTML.match(/live|run/);   // 进行中：旋转虚圈加实心核（v4.11.1）
+      RHYTHM=DataViews.mount('rhythm',host,{...STATS,records:[{...r,ml:null}]},{live:()=>[{...job,now:now('summary',[{seat:'mod',id:r.m,role:'mod',state:'write',since:at,seen:at+59}])}],inspect:setInsp});
+      const outline=getComputedStyle(host.querySelector('.rh-mk .ns-ring')).strokeDasharray,running=host.querySelector('.rh-conclusion').matches('.rh-run');   // 进行中：带缺口的圈加实心核（v4.12 起全站同一个记号）
       RHYTHM.destroy();
       RHYTHM=DataViews.mount('rhythm',host,{...STATS,records:[r]},{live:()=>[job],inspect:setInsp});
       RHYTHM.retheme();
-      const current=host.querySelector('.rh-note.active'),box=host.querySelector('.dv-canvas').getBoundingClientRect();
+      const current=host.querySelector('.rh-note.rh-run'),box=host.querySelector('.dv-canvas').getBoundingClientRect();
       const overhang=host.querySelector('.rh-conclusion .rh-lab').getBoundingClientRect().right-host.querySelector('.rh-lanes rect').getBoundingClientRect().right;
-      return {outline,running,overhang,title:host.querySelector('.rh-col.current')?.textContent,visible:current?.getBoundingClientRect().right<=box.right,
+      return {outline,running,overhang,title:host.querySelector('.rh-col-run')?.textContent,visible:current?.getBoundingClientRect().right<=box.right,
         fixed:host.querySelector('.rh-name').getBoundingClientRect().x-box.x,scroll:host.querySelector('.dv-canvas').scrollLeft};
     });
     assert.ok(state.outline!=='none'&&state.running&&state.overhang<=0,JSON.stringify(state));
-    assert.equal(state.title,'文献核验');assert.ok(state.scroll>0&&state.fixed>0&&state.visible,JSON.stringify(state));
+    assert.equal(state.title,'核验');assert.ok(state.scroll>0&&state.fixed>0&&state.visible,JSON.stringify(state));
     await page.waitForFunction(()=>Math.abs(document.querySelector('#rhHost').getBoundingClientRect().x)<1);
     const drift=await page.evaluate(async()=>{
       const name=document.querySelector('#rhHost .rh-name'), origin=name.getBoundingClientRect().x;
@@ -1106,7 +1123,7 @@ async function preview(name) {
       assert.match(view.label,/结论.*3,642 字/);assert.equal(view.check,'3:'+parties);
     }
     const failedRoute=await page.evaluate(()=>{
-      const r={...STATS.records.find(r=>r.k==='ask'),e:['codex'],s:'error',al:35};
+      const r={...STATS.records.find(r=>r.k==='ask'),i:'failed-ask',e:['codex'],s:'error',al:35};   // 换一个面板里没有的编号：同一条记录，面板那份说了算
       RHYTHM.update({...STATS,records:[r]});RHYTHM.show(r.i);
       const style=s=>getComputedStyle(document.querySelector('#rhHost '+s));
       const sender=style('.rh-note[data-key="1:1"] .rh-node').stroke;

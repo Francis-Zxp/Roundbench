@@ -191,7 +191,7 @@ class TaskbarUnreadTests(unittest.TestCase):
 
     def test_card_dot_matches_queued_and_disconnected_labels(self):
         th = widget.THEMES['dark']
-        for failed, tone in ((False, 'amber'), (True, 'bad')):
+        for failed, tone in ((False, 'ink2'), (True, 'bad')):
             self.bar.info = {'running': [self.job('q', 'queued')], 'data_error': failed}
             labels, dots = self.render_card_header(1000)
             self.assertIn(self.bar.card_status(self.bar.info['running'], 1000, th)[0], labels)
@@ -259,7 +259,8 @@ class TaskbarUnreadTests(unittest.TestCase):
             widget.set_lang('zh')
 
     def test_click_opens_the_newest_unread_and_marks_it_read(self):
-        self.feed(1000, self.job('old', finished='2026-01-01 03:00:00'), self.job('new', finished='2026-01-02 03:00:00'))
+        to_user = lambda n: [{'id': n + ':1', 't': 999, 'k': 'answer', 'from': 'claude', 'to': 'user'}]
+        self.feed(1000, self.job('old', finished='2026-01-01 03:00:00', flow=to_user('old')), self.job('new', finished='2026-01-02 03:00:00', flow=to_user('new')))
         self.assertEqual(self.bar.click_target(), '#job=new')
         self.assertEqual(self.marked, [])
         self.bar.mark_read(['new'])
@@ -301,7 +302,7 @@ class TaskbarUnreadTests(unittest.TestCase):
 
     def test_preview_never_writes_and_reads_the_u_flag(self):
         with patch.object(widget, 'PREVIEW', True):
-            self.feed(1000, self.job('a', u=1), self.job('b'))
+            self.feed(1000, self.job('a', u=1, flow=[{'id': 'a:1', 't': 999, 'k': 'answer', 'from': 'claude', 'to': 'user'}]), self.job('b'))
             self.assertEqual([u['id'] for u in self.bar.unread], ['a'])
             self.assertEqual(self.bar.click_target(), '#job=a')
             self.assertEqual(self.marked, [])

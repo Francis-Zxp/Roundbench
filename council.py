@@ -26,6 +26,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import signal
@@ -40,6 +41,7 @@ import urllib.error
 import urllib.parse
 import uuid
 import unicodedata
+import zlib
 
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -47,7 +49,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = '4.11.2'   # 版本历史见 更新日志.md
+VERSION = '4.12.0'   # 版本历史见 更新日志.md
 HOME = os.path.dirname(os.path.realpath(__file__))
 REC_DIR = os.path.join(HOME, '会商记录')
 TOPIC_DIR = os.path.join(HOME, '话题')
@@ -223,7 +225,7 @@ def _aux_object(path, valid=None, *, repair=True, fallback=None, recovered=None)
     try:
         return read()
     except FileNotFoundError:
-        return {}
+        return fallback() if fallback else {}   # 正被别的进程改名的一瞬间也读不到：读备份，不要当成空设置
     except (OSError, ValueError):
         pass
     backup = fallback() if fallback else {}
@@ -238,9 +240,11 @@ def _aux_object(path, valid=None, *, repair=True, fallback=None, recovered=None)
                     if not os.path.isdir(path) and not os.access(path, os.R_OK):
                         return backup
                     saved = _archive_bad(path)
-                    if recovered:
-                        recovered(saved, backup)
-                    wjson(path, backup)
+                    if wjson(path, backup):
+                        if recovered:   # 写回去了才说已恢复
+                            recovered(saved, backup)
+                    else:
+                        _publish_failed(path, 'restore failed')
         except (OSError, CouncilError) as exc:
             _publish_failed(path, exc)
     return backup
@@ -396,14 +400,14 @@ def project_context(root, sandbox='read-only', lang='zh', write_dir=None):
     return info, '\n'.join([*lines, hint]) + '\n\n'
 
 
-def write_atomic(path, text):
+def write_atomic(path, text, tries=10):
     """先写临时文件再替换；多个进程同时写、或浏览器正在读时也不会读到半截文件。
-    返回是否写成功：目标文件一直被别的程序占着（约 1 秒）就放弃、返回 False（不抛异常，原文件不动）。"""
+    返回是否写成功：目标文件一直被别的程序占着（默认约 1 秒）就放弃、返回 False（不抛异常，原文件不动）。"""
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix='.tmp')
     try:
         with (os.fdopen(fd, 'wb') if isinstance(text, bytes) else os.fdopen(fd, 'w', encoding='utf-8')) as f:
             f.write(text)
-        for _ in range(10):
+        for _ in range(tries):
             try:
                 os.replace(tmp, path)
                 return True
@@ -425,9 +429,15 @@ _TMP_NAME = re.compile(r'tmp[a-z0-9_]{8}\.tmp')   # tempfile.mkstemp 的命名�
 
 
 def sweep_atomic_temps(max_age=3600):
-    """清掉 write_atomic 被打断后留下的临时文件：HOME 根目录、话题、交接里超过 max_age 秒的 tmp????????.tmp。返回删了几个。"""
+    """清掉 write_atomic 被打断后留下的临时文件：HOME 根目录、话题、交接、会商记录（及每条记录）、workspace 里超过 max_age 秒的 tmp????????.tmp。返回删了几个。"""
     removed, now_t = 0, time.time()
-    for folder in (HOME, TOPIC_DIR, HANDOFF_DIR):
+    folders = [HOME, TOPIC_DIR, HANDOFF_DIR, REC_DIR, WORK_DIR, os.path.join(WORK_DIR, 'panel-requests')]
+    try:
+        with os.scandir(REC_DIR) as entries:   # 每条记录里的 status.json 等也是用 write_atomic 写的
+            folders += [e.path for e in entries if e.is_dir(follow_symlinks=False) and not _is_reparse(e.stat(follow_symlinks=False))]
+    except OSError:
+        pass
+    for folder in folders:
         try:
             names = os.listdir(folder)
         except OSError:
@@ -572,7 +582,7 @@ def save_json(path, obj):
 def set_status(d, *, publish=True, new_attempt=False, **kw):
     path = os.path.join(d, 'status.json')
     terminal_error = None
-    if kw.get('state') in ('done', 'error', 'interrupted'):
+    if kw.get('state') in ENDED:
         kw['result_version'] = uuid.uuid4().hex
         kw['result_at'] = time.time()
         kw['seen_since'] = read_seen().get('since')
@@ -582,10 +592,10 @@ def set_status(d, *, publish=True, new_attempt=False, **kw):
             if st.get('state') not in STATE_ZH:
                 raise CouncilError(ui_text('任务状态无效', 'Invalid job status', '작업 상태가 유효하지 않습니다'))
             if kw.get('state') in ('queued', 'running'):
-                if new_attempt or st['state'] in ('done', 'error', 'interrupted'):
-                    st['attempt_id'] = uuid.uuid4().hex
-                    for field in ('finished', 'result_at', 'error', 'fetched_at', 'ag_starting', 'ag_start_until',
-                                  'start_error_code', 'start_error_value', 'seat_errors'):
+                if new_attempt or st['state'] in ENDED:
+                    st.update(attempt_id=uuid.uuid4().hex, attempt_at=time.time())
+                    for field in ('finished', 'result_at', 'error', 'fetched_at', 'ag_starting', 'ag_start_until', 'ag_start_at',
+                                  'start_error_code', 'start_error_value', 'seat_errors', 'phase_at', 'rounds_used', 'rejoin'):
                         st.pop(field, None)
                     Path(record_file(d, 'terminal.json')).unlink(missing_ok=True)
                 st.pop('result_version', None)
@@ -598,7 +608,7 @@ def set_status(d, *, publish=True, new_attempt=False, **kw):
             st.update(kw, updated=now())
             save_json(path, st)
         except (CouncilError, OSError) as exc:
-            if kw.get('state') in ('done', 'error', 'interrupted'):
+            if kw.get('state') in ENDED:
                 # 备用终态可修复短暂的文件占用，成功时还要核对固定结果文件。
                 try:
                     save_json(os.path.join(d, 'terminal.json'), dict(kw, updated=now()))
@@ -635,6 +645,8 @@ def _decode_attachment(raw, complete):
         if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
             return decode('utf-16'), ''
         if raw and raw.count(0) * 5 >= len(raw):
+            if raw[0::2].count(0) > raw[1::2].count(0):   # 没有 BOM：英文字母的高位 0 字节在偶数位就是大端
+                return inferred(decode('utf-16-be'), 'UTF-16 BE')
             return inferred(decode('utf-16-le'), 'UTF-16 LE')
         try:
             return decode('utf-8-sig'), ''
@@ -741,6 +753,14 @@ def build_materials(files, dirs, cfg, *, missing_paths=None):
                 raise
             missing_paths.add(f)
             continue
+        except (CouncilError, PermissionError):
+            raise
+        except Exception as exc:
+            if not f.lower().endswith('.docx'):
+                raise
+            # 损坏、加了密码、不是 Word 文件：BadZipFile、KeyError、ExpatError 等都归成一句人话
+            raise CouncilError(ui_text('这个 Word 文件打不开，可能已损坏或加了密码', 'This Word file cannot be opened. It may be damaged or password-protected.',
+                                       '이 Word 파일을 열 수 없습니다. 손상되었거나 암호가 설정되었을 수 있습니다.') + f' · {f}') from exc
         total += len(text)
         if total > cfg['limits']['total_chars']:
             raise CouncilError(ui_text('附带的文件总量太大。请少附几个文件，或改用 -d 让模型自己读取目录。',
@@ -1329,9 +1349,15 @@ def call_claude(prompt, model, effort, backend='sub', session_id=None, cwd=None,
 AG_DIR = os.path.join(os.path.expanduser('~'), '.gemini', 'antigravity')
 AG_READONLY = '【只读任务：不要修改、创建或删除任何文件，也不要运行命令或脚本；需要看文件时只读取，只在对话里作答。】'
 AG_SAFE_TOOLS = {'read_file', 'view_file', 'list_dir', 'list_directory', 'grep_search', 'find_by_name',
-                 'search_web', 'read_url_content', 'view_content_chunk'}   # 只读工具；用了其他工具会在回答后提示
+                 'search_web', 'read_url_content', 'view_content_chunk',
+                 'update_focus', 'invoke_subagent', 'manage_task', 'schedule'}   # 只读工具；用了其他工具会在回答后提示。最后四个只管它自己（状态文字、子助手、定时器），子助手做了什么另外检查
 AG_CMDLINE_LIMIT = 30000    # Windows 命令行最长约 32767 字符；更长的提示词改为写进文件，请对方自己读取
 AG_SETTLE = 4               # 出现最终回答后，再等几秒确认对方没有继续动作
+AG_HELPER_QUIET = 180       # 派出去的子助手没回信，或回信后对方没接着说：两边的记录都这么久没动静，就不再等，交回已有的话并注明
+AG_QUOTA_QUIET = 60   # 这么久没动静，就看一眼是不是额度用完了
+AG_QUOTA_STOP = 240   # 额度用完、又这么久没动静：不会再有回答了
+AG_ORPHAN_AFTER = 900       # 已投递的那一轮，对话里这么久还找不到它的标记：换了新问题就不再等它（同一个问题仍不自动重发）
+AG_QUIET_AFTER = 3600       # 那一轮已经开始，记录文件这么久没有任何变化：当作卡住了，另开新对话继续，不会和它的回答混在一起
 AG_NOT_RUNNING = ('Antigravity 没有打开：找不到正在运行的 Antigravity。请先打开 Antigravity 应用并登录 Google 账号'
                   '（打开即可，不用新建对话），然后重试。')
 
@@ -1470,11 +1496,13 @@ def activity_events(engine, ev):
             yield 'think', '', None
 
 
-def append_flow(data, k, source, target, label=''):
+def append_flow(data, k, source, target, label='', seat=None):
     flow = data.setdefault('flow', [])
     seq = int(flow[-1]['id'].rsplit(':', 1)[1]) + 1 if flow else 1
     flow.append({'id': f'{data["id"]}:{seq}', 't': time.time(), 'k': k, 'from': source, 'to': target,
                  'l': short_label(label, 30 if k == 'error' else 40)})
+    if seat:
+        flow[-1]['seat'] = seat   # a、b、c、mod、answer：同一位成员可以占两席，只看成员分不清
     del flow[:-40]
     if data.get('request_id'):
         flow[-1]['request_id'] = data['request_id']
@@ -1664,8 +1692,10 @@ class _SeatActivity:
         with self.writer.lock:
             if not isinstance(event, dict) or self.writer.closed or self.writer.bindings.get(self.seat) is not self:
                 return
+            quiet = self.writer.heard(self.seat)
             if self.engine == 'claude':
                 self.claude(event)
+                self.writer.heard_soon(quiet)
                 return
             item = event.get('item')
             ident = item.get('id') if isinstance(item, dict) else None
@@ -1683,13 +1713,14 @@ class _SeatActivity:
                 self.end(ident)
             if self.engine == 'antigravity' and event.get('type') in ('TOOL_RESPONSE', 'TOOL_RESULT'):
                 self.end(event.get('tool_call_id') or self.current)
+            self.writer.heard_soon(quiet)
 
 
 class LiveWriter:
     def __init__(self, directory, seats, *, clock=None):
         self.clock = clock or time.monotonic
         self.path = os.path.join(directory, 'live.json')
-        self.data = {'v': 1, 'id': os.path.basename(directory), 'seats': dict(seats), 'act': {}, 'flow': []}
+        self.data = {'v': 1, 'id': os.path.basename(directory), 'seats': dict(seats), 'act': {}, 'seen': {}, 'flow': []}
         self.lock = threading.RLock()
         self.timer = None
         self.due = self.last = float('-inf')
@@ -1772,9 +1803,20 @@ class LiveWriter:
             timer.daemon = True
             timer.start()
 
+    def heard(self, seat):
+        """这一席真的来了一条事件，返回之前静了多少秒。act 里的 t 会自动续期，只说明程序还在，不能当成有动静。"""
+        t, before = time.time(), self.data['seen'].get(seat)
+        self.data['seen'][seat] = t
+        return t - before if before else 0
+
+    def heard_soon(self, quiet):
+        # 没有改变活动的事件（工具参数、思考片段）平时 15 秒内写一次盘；静了很久又有动静就马上写，界面不会多说一会儿「没动静」。
+        self._schedule(self.clock() if quiet > 60 else self.last + 15)
+
     def bind(self, seat, participant):
         with self.lock:
             self.data['seats'][seat] = participant.engine
+            self.data['seen'][seat] = time.time()
             call = _SeatActivity(self, seat, participant.engine)
             self.bindings[seat] = call
             self.published.pop(seat, None)
@@ -1796,9 +1838,9 @@ class LiveWriter:
             self.data['seats'].pop(seat, None)
             self.clear(seat)
 
-    def flow(self, k, source, target, label=''):
+    def flow(self, k, source, target, label='', seat=None):
         with self.lock:
-            append_flow(self.data, k, source, target, label)
+            append_flow(self.data, k, source, target, label, seat)
             self._schedule(self.clock())
 
     def flows(self):
@@ -2523,12 +2565,15 @@ def ag_usage(rows):
     return u
 
 
-def ag_warnings(rows):
-    """只读检查：列出对方本轮用过的、不在只读白名单里的工具（写文件、改文件、运行命令等）。"""
+def ag_warnings(rows, own=()):
+    """只读检查：列出对方本轮用过的、不在只读白名单里的工具（写文件、改文件、运行命令等）。
+    own：这一轮自己的几个对话（主对话和它派出的子助手），它们之间互相捎话不用提醒。"""
     seen = []
     for r in rows:
         for tc in r.get('tool_calls') or []:
             if not isinstance(tc, dict) or tc.get('name') in AG_SAFE_TOOLS:
+                continue
+            if tc.get('name') == 'send_message' and isinstance(tc.get('args'), dict) and tc['args'].get('Recipient') in own:
                 continue
             name = short_label(tc.get('name'))
             _, detail = _tool_activity(tc.get('name'), tc.get('args'))
@@ -2543,6 +2588,10 @@ def ag_warnings(rows):
                     'Antigravity가 읽기 전용 목록 밖의 도구를 사용했습니다. 동작을 확인하세요: ') + ' · '.join(seen)[:900]]
 
 
+_AG_HELPER = re.compile(r'"conversationId":\s*"([0-9a-f-]{36})"')
+_AG_FROM = re.compile(r'\[Message\] timestamp=\S+ sender=([0-9a-f-]{36})\b')
+
+
 class _AgTurn:
     def __init__(self, before, marker):
         self.before, self.marker = before, marker
@@ -2550,6 +2599,14 @@ class _AgTurn:
         self.closed = False
         self.after = []
         self.last = None
+        self.helpers = []      # 本轮派出去的子助手（对话编号）
+        self.waiting = set()   # 其中还没回信的
+        self.said = []         # 子助手回信之前说过的话
+
+    @property
+    def open(self):
+        """它说了话，但还没说完：子助手没回信，或刚回信、它还没接着说。这句多半是“正在等子助手”，不是最终回答。"""
+        return bool(self.waiting or self.said and self.last is None)
 
     def feed(self, rows, on_line=None, on_warning=None):
         for row in rows:
@@ -2563,42 +2620,140 @@ class _AgTurn:
                 if kind == 'USER_INPUT':
                     self.closed = True
                     break
+                if kind == 'SYSTEM_MESSAGE' and self.helpers:
+                    back = set(_AG_FROM.findall(str(row.get('content') or ''))).intersection(self.helpers)
+                    if back:   # 子助手回信了：它一定会接着说，前面那句先收着
+                        self.waiting -= back
+                        text = self._text()[1]
+                        if text:
+                            self.said.append(text)
+                        self.last = None
                 if kind not in ('SYSTEM_MESSAGE', 'CHECKPOINT'):
+                    if kind == 'GENERIC' and 'Created the following subagent' in str(row.get('content') or ''):
+                        for helper in _AG_HELPER.findall(row['content']):
+                            if helper not in self.helpers:
+                                self.helpers.append(helper)
+                                self.waiting.add(helper)
                     self.last = row
                     self.after.append(row)
                     if on_line:
                         on_line(row)
                     if on_warning:
-                        for warning in ag_warnings([row]):
+                        for warning in ag_warnings([row], self.helpers):
                             on_warning(warning)
 
-    def result(self):
+    def _text(self):
         last = self.last or {}
         if last.get('type') == 'PLANNER_RESPONSE' and not last.get('tool_calls'):
             return str(last.get('status') or '').upper(), str(last.get('content') or '').strip()
         return '', ''
 
+    def result(self):
+        status, text = self._text()
+        if not self.said:
+            return status, text
+        if self.last is None:
+            return 'DONE', max(self.said, key=len)
+        if not text:
+            return status, text
+        # 回信之后只补一句短的（“子助手确认无误”），前面那段长的才是正文：一起交回，不能丢
+        return status, '\n\n'.join([t for t in self.said if len(t) > len(text)] + [text])
 
-def ag_wait(conv_id, before, hub, timeout, idle_limit, marker, on_line=None, on_warning=None):
+
+def ag_helper_rows(turn):
+    """本轮派出去的子助手各自的记录：它们用了什么工具、多少用量，也算在这次提问里。"""
+    return [row for helper in turn.helpers for row in ag_rows(helper, {}) or []]
+
+
+def _ag_log_sigs(helpers):
+    out = []
+    for helper in helpers:
+        try:
+            st = os.stat(os.path.join(AG_DIR, 'brain', helper, '.system_generated', 'logs', 'transcript_full.jsonl'))
+            out.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            out.append(None)
+    return out
+
+
+def _ag_answer(turn, conv_id):
+    """(用量, 提醒)，连子助手的一起算；没等到最后就交回的，要说明白。"""
+    rows = turn.after + ag_helper_rows(turn)
+    notes = ag_warnings(rows, (conv_id, *turn.helpers))
+    if turn.open:
+        notes.append(ui_text('Antigravity 派出的子助手没有回信，这可能不是它的最终回答。',
+                             'A helper that Antigravity started never reported back, so this may not be its final answer.',
+                             'Antigravity가 보낸 보조 에이전트의 답이 오지 않아 최종 답변이 아닐 수 있습니다.'))
+    return ag_usage(rows), notes
+
+
+_AG_THIRD = re.compile('claude|gpt', re.I)   # Antigravity 里这两家的模型另算一组额度，其余都算 Gemini 那组
+
+
+def ag_quota_out(hub, model):
+    """这个模型所在的那组额度用完了没有：用完了返回一句说明（带恢复时间），没用完或读不到返回空。"""
+    ours = not _AG_THIRD.search(str(model or ''))
+    try:
+        groups = (ag_rpc('RetrieveUserQuotaSummary', {}, hub, timeout=5).get('response') or {}).get('groups') or []
+    except CouncilError:
+        return ''
+    out = {}
+    for b in (b for g in groups if isinstance(g, dict) for b in g.get('buckets') or [] if isinstance(b, dict)):
+        kind = {'gemini-5h': 0, 'gemini-weekly': 1, '3p-5h': 0, '3p-weekly': 1}.get(b.get('bucketId'))
+        left, reset = b.get('remainingFraction'), _quota_time(b.get('resetTime'))
+        if (kind is not None and b['bucketId'].startswith('gemini') == ours and type(left) in (int, float) and left <= 0
+                and (reset is None or reset > time.time())):
+            out[kind] = reset
+    if not out:
+        return ''
+    kind = max(out)   # 两种都用完时，等的是更久的那个
+    who = ui_text('Antigravity 的', 'Antigravity is out of its ', 'Antigravity의 ') if ours else ui_text(
+        'Antigravity 里 Claude 和 GPT 模型的', 'Antigravity is out of its Claude and GPT ', 'Antigravity의 Claude·GPT 모델 ')
+    text = who + (ui_text('周额度用完了', 'weekly limit', '주간 한도를 모두 썼습니다') if kind else
+                  ui_text(' 5 小时额度用完了', '5-hour limit', '5시간 한도를 모두 썼습니다'))
+    if out[kind] is None:
+        return text + ui_text('。', '.', '.')
+    at = dt.datetime.fromtimestamp(out[kind])
+    when = f'{at:%H:%M}' if at.date() == dt.date.today() else ui_text(
+        f'{at.month}月{at.day}日 {at:%H:%M}', f'{at:%b} {at.day}, {at:%H:%M}', f'{at.month}월 {at.day}일 {at:%H:%M}')
+    return text + ui_text(f'，{when} 恢复。', f'. It resets at {when}.', f'. {when}에 초기화됩니다.')
+
+
+def _ag_low(model):
+    """上次读到的额度是不是快没了（只看本机缓存，不联网）。Claude、GPT 那一组缓存里没有，每次都再看一眼。"""
+    if _AG_THIRD.search(str(model or '')):
+        return True
+    seen = _aux_object(PANEL_STATE).get('antigravity')
+    seen = seen if isinstance(seen, dict) else {}
+    left = [float(seen[k]) for k in ('five_hour', 'weekly') if type(seen.get(k)) in (int, float)]
+    return bool(left) and min(left) <= .02
+
+
+def ag_wait(conv_id, before, hub, timeout, idle_limit, marker, on_line=None, on_warning=None, model=None, on_progress=None):
     """Only responses after this delivery's marker and before the next user message belong to us."""
-    t0 = last_change = last_alive = time.monotonic()
+    t0 = last_change = last_alive = asked_quota = time.monotonic()
     cache, seen, previous, index = {}, None, None, 0
     turn = _AgTurn(before, marker)
     while True:
         rows = ag_rows(conv_id, cache)
         t = time.monotonic()
-        if cache.get('sig') != seen:
-            seen, last_change = cache.get('sig'), t
         if rows is not None:
             if rows is not previous:
                 previous, index = rows, 0
                 turn = _AgTurn(before, marker)
             turn.feed(rows[index:], on_line, on_warning)
             index = len(rows)
+        sig = [cache.get('sig'), *_ag_log_sigs(turn.helpers)]   # 子助手在干活，也算有进展
+        if sig != seen:
+            seen, last_change = sig, t
         status, text = turn.result()
         quiet = t - last_change
-        if status == 'DONE' and text and (turn.closed or quiet >= AG_SETTLE):
-            return text, ag_usage(turn.after), ag_warnings(turn.after)
+        if status == 'DONE' and text and (turn.closed or quiet >= (AG_HELPER_QUIET if turn.open else AG_SETTLE)):
+            return text, *_ag_answer(turn, conv_id)
+        if turn.closed and not (status == 'DONE' and text):
+            # 本轮后面已经出现别的用户消息（多半是用户自己在对话里说了话），本轮不会再有回答：不要干等到超时
+            raise AgStopped(ui_text('Antigravity 这一轮被对话里的新消息打断，没有给出回答。', 'Antigravity turn was interrupted by a new message in the conversation and has no answer.',
+                                    'Antigravity의 이번 응답은 대화에 올라온 새 메시지로 중단되어 답변이 없습니다.') + f' ({conv_id})')
         if quiet >= 20 and (status in ('ERROR', 'CANCELED', 'CANCELLED') or (status == 'DONE' and not text)):
             raise AgStopped(f'Antigravity 这一轮没有给出回答（状态：{status}）。对话编号：{conv_id}')
         if turn.start is None and t - t0 > 180:
@@ -2607,6 +2762,13 @@ def ag_wait(conv_id, before, hub, timeout, idle_limit, marker, on_line=None, on_
         if t - t0 > timeout:
             raise CouncilError(f'Antigravity 超过 {timeout} 秒还没答完，已停止等待。对话 {conv_id} 可能仍在 Antigravity 里运行，'
                                '可以在它的 Agent Manager 里查看。')
+        if model and quiet >= AG_QUOTA_QUIET and t - asked_quota >= AG_QUOTA_QUIET:
+            # 额度用完时它停在半路，日志里什么也不写：别干等到超时。最后一段回答可能正在写，多等几分钟再下结论
+            asked_quota, out = t, ag_quota_out(hub, model)
+            if out and quiet >= AG_QUOTA_STOP:
+                raise AgStopped(out)
+            if out and on_progress:
+                on_progress(out)
         if t - last_change > idle_limit:
             raise CouncilError(f'Antigravity 已经 {idle_limit} 秒没有任何进展，已停止等待（对话 {conv_id}）。'
                                '请在 Antigravity 的 Agent Manager 里看看：是不是在等你确认某个操作，或者额度用完了。')
@@ -2687,12 +2849,17 @@ def check_ag_pending(conv_id, pending, rows, cache, lang, hub, digest, request_k
         old.feed(rows)
     status, answer = old.result()
     restarted = pending.get('host_pid') and hub.get('pid') and pending['host_pid'] != hub['pid']
-    stable = AG_SETTLE == 0 or cache.get('sig') and time.time() - cache['sig'][2] / 1e9 >= AG_SETTLE
+    if old.open:   # 子助手还没回信：这句不是最终回答，对方换过进程也不能拿它当答案
+        changed = max([cache['sig'][2] if cache.get('sig') else 0, *(x[1] for x in _ag_log_sigs(old.helpers) if x)])
+        restarted, stable = False, time.time() - changed / 1e9 >= AG_HELPER_QUIET
+    else:
+        stable = AG_SETTLE == 0 or cache.get('sig') and time.time() - cache['sig'][2] / 1e9 >= AG_SETTLE
     same = (pending['request_key'] == request_key if pending.get('request_key')
             else pending.get('prompt_sha') == digest)
     if status == 'DONE' and answer and (old.closed or restarted or stable):
         if same:
-            return dict(text=answer, session_id=conv_id, usage=ag_usage(old.after), warnings=ag_warnings(old.after))
+            usage, notes = _ag_answer(old, conv_id)
+            return dict(text=answer, session_id=conv_id, usage=usage, warnings=notes)
         # 有请求键的话题必须先归档旧回答，不能在这里放行覆盖。
         if not request_key:
             return
@@ -2709,9 +2876,60 @@ def _ag_model_fetch_failed(result):
 
 
 def _ag_rejected(result):
+    # 对方明确拒收，或连接根本没建立（拒绝连接、令牌无效）：这条消息没有送到，票据可以清掉，重试不会重复
     return bool(re.search(r'\b(?:quota (?:exceeded|exhausted)|resource.?exhausted|invalid.?argument|'
-                          r'(?:unknown|invalid|unsupported) model|model (?:not found|invalid))\b',
+                          r'(?:unknown|invalid|unsupported) model|model (?:not found|invalid)|'
+                          r'(?:connection|actively) refused|unauthenticated|csrf)\b',
                           str(result.get('error', '')), re.I))
+
+
+def ag_ticket_abandoned(ticket, conv_id, same_question):
+    """这张还没有结论的票据，是不是已经等不到了？是就返回它的对话编号（可能是空串），否则返回 None。
+    有凭据才放弃：本轮已经开始，而且 ① 后面出现了别的用户消息（被打断），② 承载它的 Antigravity 进程已经不在（关闭、重启、关机），
+    或 ③ 记录文件长时间没有任何变化（卡住）；或者回执之后很久仍找不到本轮的标记，而且这次问的是另一个问题。
+    同一个问题、没有任何凭据时从不放弃，免得重复投递。放弃后调用方另开新对话：对方旧的那一轮哪怕还会继续写，也写在旧对话里，不会和新回答混在一起。"""
+    if not ticket.get('turn'):
+        return None
+    current = time.time()
+    try:
+        conv = conv_id or pending_ag_conversation(ticket, None)
+    except CouncilError:
+        conv = None
+    if conv:
+        cache = {}
+        rows = ag_rows(conv, cache)
+        old = _AgTurn(ticket.get('before', -1), f'[council-turn {ticket["turn"]}]')
+        if rows is not None:
+            old.feed(rows)
+        status, answer = old.result()
+        if status == 'DONE' and answer and not old.open or status in ('ERROR', 'CANCELED', 'CANCELLED'):
+            return None   # 已有结论：照常放行或归档（只说了“在等子助手”不算结论）
+        if old.start is not None:
+            host = ticket.get('host_pid')
+            if old.closed or host and ag_process(host) is False:
+                return conv
+            return conv if cache.get('sig') and current - cache['sig'][2] / 1e9 >= AG_QUIET_AFTER else None
+    if not same_question and current - (ticket.get('sent_at') or current) >= AG_ORPHAN_AFTER:
+        return conv or ''
+    return None
+
+
+def _release_ag_ticket(jp, engine, ticket, conv):
+    """放弃等不到的票据：它的对话记进 previous，这个话题之后在新对话里继续（带上话题前情）。其余内容不动。"""
+    with topic_meta_lock(jp):
+        fresh = require_topic(jp)
+        current = fresh['sessions'].get(engine) or {}
+        if current.get('pending') == ticket:
+            previous = list(current.get('previous') or [])
+            for old in (current.get('id'), conv):
+                if old and old not in previous:
+                    previous.append(old)
+            if previous:
+                fresh['sessions'][engine] = {'previous': previous}
+            else:
+                fresh['sessions'].pop(engine, None)
+            save_topic(jp, fresh)
+        return fresh
 
 
 def call_antigravity(prompt, model, conv_id=None, timeout=1800, log_path=None, title=None, effort=None,
@@ -2768,6 +2986,9 @@ def call_antigravity(prompt, model, conv_id=None, timeout=1800, log_path=None, t
     else:
         before = -1
         proj = ag_project_id(hub, log_path, project_root)
+    out = _ag_low(model) and ag_quota_out(hub, model)
+    if out:
+        raise CouncilError(out)   # 发过去也只会停在半路：直接说明几点恢复
     ticket = {'turn': turn_id, 'before': before, 'sent_at': time.time(), 'delivery': 'unknown'}
     ticket.update(prompt_sha=digest, host_pid=hub.get('pid'))
     if request_key:
@@ -2810,7 +3031,7 @@ def call_antigravity(prompt, model, conv_id=None, timeout=1800, log_path=None, t
     if 'error' in j:
         raise CouncilError(ag_error(j, hub))
     try:
-        text, usage, warns = ag_wait(conv_id, before, hub, timeout, idle, marker, on_line, on_warning)
+        text, usage, warns = ag_wait(conv_id, before, hub, timeout, idle, marker, on_line, on_warning, model, on_progress)
     except AgStopped:
         if on_pending:
             on_pending(conv_id, None)
@@ -2992,7 +3213,9 @@ def _model_choice(engine, job, cfg, quota, rows=None):
             model = default['id']
         elif engine == 'antigravity':
             model, _ = ag_model_pair(model)
-    row = by_id.get(model, default)
+    row = by_id.get(model) or unlisted_model(engine, model)
+    if model not in by_id and not row['available']:
+        row = default
     notices = []
     if row['id'] != model:
         label = row['label']
@@ -3148,6 +3371,22 @@ def _normalized_topic_name(value):
     return value or full   # 纯标点的名字去掉后是空串：改用原名，「。。。」和「！！！」才不会合成一个话题
 
 
+def _topic_title(path, st):
+    """一个话题文件的 (签名, 原名, 规范化名)，文件没动过就不重读；读不出来时后两项是 None。"""
+    sig = st.st_mtime_ns, st.st_size
+    hit = _TOPIC_TITLES.get(path)
+    if not hit or hit[0] != sig:
+        settled = _settled(sig)
+        title = (read_topic(path) or {}).get('name')
+        hit = (sig, title, _normalized_topic_name(title) if isinstance(title, str) else None)
+        if len(_TOPIC_TITLES) > 4096:
+            _TOPIC_TITLES.clear()
+        if settled and title is not None:   # 读不出来可能只是那一刻被占着，下次再试
+            _TOPIC_TITLES[path] = hit
+            _SUM_NEW.add(path)
+    return hit
+
+
 def _topic_titles(directory):
     rows, live = [], set()
     try:
@@ -3161,15 +3400,8 @@ def _topic_titles(directory):
             stat_result = entry.stat()
         except OSError:
             continue
-        sig = (stat_result.st_mtime_ns, stat_result.st_size)
         live.add(entry.path)
-        hit = _TOPIC_TITLES.get(entry.path)
-        if not hit or hit[0] != sig:
-            title = (read_topic(entry.path) or {}).get('name')
-            hit = (sig, title, _normalized_topic_name(title) if isinstance(title, str) else None)
-            if len(_TOPIC_TITLES) > 4096:
-                _TOPIC_TITLES.clear()
-            _TOPIC_TITLES[entry.path] = hit
+        hit = _topic_title(entry.path, stat_result)
         if hit[2] is not None:
             rows.append((Path(entry.path).stem, hit[1], hit[2]))
     return rows
@@ -3187,13 +3419,14 @@ def thread_key(name, topic_dir=None):
         for candidate in (key, short):
             path = os.path.join(directory, candidate + '.json')
             try:
-                os.lstat(path)
+                st = os.lstat(path)
             except FileNotFoundError:
                 continue
             except OSError as exc:
                 raise CouncilError(ui_text('无法核对话题，请重试', 'Cannot verify topic. Please retry',
                                            '주제를 확인하지 못했습니다. 다시 시도하세요') + ' ' + path) from exc
-            if candidate == key or require_topic(path).get('name') == name:
+            title = None if candidate == key else _topic_title(path, st)[1]
+            if candidate == key or (require_topic(path).get('name') if title is None else title) == name:
                 return candidate
     wanted = _normalized_topic_name(name)
     matches = []
@@ -3251,6 +3484,9 @@ class TopicBusy(CouncilError):
     pass
 
 
+_HELD_TOPICS = set()   # 这个进程自己占着的话题（面板服务正在删除的）
+
+
 @contextmanager
 def ThreadLock(path):
     # 保留旧版本正在使用的 PID 锁。新锁始终由内核释放，不删除或替换锁文件。
@@ -3259,12 +3495,18 @@ def ThreadLock(path):
     with file_lock(path + '.lck', wait=False):
         if _plain_sig(path) is not None and pid_alive(_read(path).strip()):
             raise TopicBusy(ui_text('请等这个话题的上一轮结束。', 'Wait for the previous turn to finish.', '이전 차례가 끝날 때까지 기다리세요.'))
-        yield
+        key = os.path.splitext(os.path.basename(path))[0]
+        _HELD_TOPICS.add(key)
+        try:
+            yield
+        finally:
+            _HELD_TOPICS.discard(key)
 
 
-def topic_busy(key):
+def topic_busy(key, probe=True):
+    """probe=False：没有哪个提问会占着它，不必去抢一次锁；其他核对照旧。"""
     path = os.path.join(TOPIC_DIR, key + '.lock')
-    if _plain_sig(path + '.lck') is None:
+    if _plain_sig(path + '.lck') is None or not probe:
         return _plain_sig(path) is not None and pid_alive(_read(path).strip())
     try:
         with ThreadLock(path):
@@ -3335,7 +3577,7 @@ def _pending_tickets(tickets, cfg, unreadable_since=None):
                     continue
             else:
                 unreadable_since.pop(rid, None)
-            if st['state'] not in ('done', 'error', 'interrupted') and st.get('stale_reason') != 'exited':
+            if st['state'] not in ENDED and st.get('stale_reason') != 'exited':
                 pending.append(rid)
     return pending
 
@@ -3471,6 +3713,20 @@ def job_asker(job):
     return flow_member((job.get('origin') or {}).get('app'))
 
 
+def call_tokens(engine, usage):
+    """一次调用的 [输入（含缓存）, 其中缓存, 输出]，拿不到为 None。Codex 的输入已经含缓存，Claude 和 Antigravity 的不含。"""
+    vals = _stats_usage(engine, usage)
+    if not vals or vals[0] is None or vals[2] is None:
+        return None
+    read = vals[1] or 0
+    return [vals[0] + (0 if engine == 'codex' else read + (vals[4] or 0)), read, vals[2]]
+
+
+def total_cost(rows):
+    """几次调用的 [输入, 其中缓存, 输出, 次数] 合成 status.json 的 cost；一次都拿不到就没有这个字段。"""
+    return {'cost': dict(zip(('in', 'cached', 'out', 'calls'), map(sum, zip(*rows))))} if rows else {}
+
+
 class JobRun:
     """一次运行共用一个活动写入器；主线程提交阶段，适配器可从多个席位提交活动和告警。"""
     def __init__(self, d, job):
@@ -3491,6 +3747,11 @@ class JobRun:
                 print(line, file=sys.stderr, flush=True)
         self.asker = job_asker(job)
         self.failed_engine = seats.get('ask', 'system')
+        self.failed_seat = self.phase = self.rounds_used = None
+        if job.get('kind') == 'debate':
+            saved = rjson(os.path.join(d, 'status.json'))
+            if isinstance(saved, dict) and saved.get('partial_round') is not None and isinstance(saved.get('flow'), list):
+                self.live.data['flow'] = saved['flow']   # 续跑：还没开始就出错时，也不能丢掉之前的流水
         self.root = project_root(job, self.cfg)
         self.project, self.prefix = project_context(self.root, job.get('sandbox', 'read-only'),
                                                     lang=(self.cfg.get('panel') or {}).get('lang', 'zh'),
@@ -3498,17 +3759,37 @@ class JobRun:
         if job.get('raw'):
             self.prefix = ''
         self.warnings = []
+        self.spent = {}   # 辩论到现在的用量，写进 status.json，接着跑时接着加
         self.lock = threading.RLock()
+
+    def spend(self, p, result):
+        used = call_tokens(p.engine, result.get('usage'))
+        if used:
+            with self.lock:
+                own = p.engine == 'codex' and result.get('session_id')   # Codex 给的是整个会话的累计值：每个会话只留最新的
+                key = f'{p.engine}·{own}' if own else p.engine
+                old = self.spent.get(key) or [0, 0, 0, 0]
+                self.spent[key] = (used if own else [a + b for a, b in zip(used, old)]) + [old[3] + 1]
 
     def status(self, **kw):
         with self.lock:
+            if self.spent:
+                kw.setdefault('spent', self.spent)
             if self.call_seconds > self.cfg['limits']['call_timeout_seconds']:
                 kw['call_timeout_seconds'] = self.call_seconds
             if self.choices:
                 kw['choice_lines'] = self.choices
             if self.project:
                 kw['project'] = self.project
-            if kw.get('state') in ('done', 'error', 'interrupted'):
+            detail = kw.get('progress_detail')
+            if detail:
+                phase = 'round' if detail['stage'] == 'partial' else detail['stage'], detail.get('round')
+                if phase != self.phase:
+                    self.phase = phase
+                    kw['phase_at'] = time.time()   # 这一阶段从什么时候开始
+            if self.rounds_used is not None:
+                kw['rounds_used'] = self.rounds_used   # 实际质询了几轮：提前达成一致时比计划少
+            if kw.get('state') in ENDED:
                 if self.root:
                     kw['project_after'] = project_context(self.root)[0]
                 self.live.finish()   # 终态可见后，MCP 或面板才可以追加签收
@@ -3517,7 +3798,7 @@ class JobRun:
             set_status(self.d, flow=self.live.flows(), **kw)
 
     def ag_starting(self, until):
-        self.status(ag_starting=bool(until), ag_start_until=until or None)
+        self.status(ag_starting=bool(until), ag_start_until=until or None, ag_start_at=time.time() if until else None)
 
     def ask(self, seat, p, prompt, **kw):
         self.live.bind(seat, p)
@@ -3542,7 +3823,13 @@ class JobRun:
                 raise CouncilError(f'{p.label()} · {exc}') from exc
             for message in result.get('warnings') or []:
                 warn(message)
+            if seat != 'ask':
+                self.spend(p, result)
             return result
+        except Exception:
+            if seat == 'ask':
+                self.failed_seat = 'answer'
+            raise
         finally:
             self.live.clear(seat)
 
@@ -3556,7 +3843,9 @@ def tracked_job(d, job, execute):
         raise
     except (Exception, KeyboardInterrupt) as exc:
         msg = str(exc) if isinstance(exc, CouncilError) else f'{type(exc).__name__}：{exc}'
-        run.live.flow('error', run.failed_engine, run.asker, msg)
+        if job.get('kind') == 'ask' and isinstance(exc, AgStartupError):
+            run.failed_seat = 'answer'   # 还没发出问题，但确实是这一席没能启动
+        run.live.flow('error', run.failed_engine, run.asker, msg, run.failed_seat)
         state = 'interrupted' if isinstance(exc, KeyboardInterrupt) else 'error'
         partial = isinstance(exc, PartialRoundError)
         details = exc.details if isinstance(exc, AgStartupError) else {}
@@ -3585,14 +3874,45 @@ def _record_ag_choice(job, seat, participant, run, choice):
             run.status(publish=False, choice_lines=run.choices, actual_seats=run.actual_seats)
 
 
+def _rejoin_ag_turn(ticket, conv, participant, run, seat, model):
+    """用户停过这一场又接着跑：Antigravity 那边其实没停，接着等原来那一轮写完，不重复投递。返回（结果，对话编号）。
+    停的时候还没送到的（没有回执，对话里也找不到这一轮），返回空结果，由调用方重新问。"""
+    lang, marker = run.cfg['panel'].get('lang'), f'[council-turn {ticket["turn"]}]'
+    try:
+        conv = conv or pending_ag_conversation(ticket, lang)
+    except CouncilError:
+        return None, None
+    cache = {}
+    rows = ag_rows(conv, cache)
+    try:
+        return check_ag_pending(conv, ticket, rows, cache, lang, {}, None, participant.request_key), conv
+    except CouncilError:
+        if ticket.get('delivery') != 'accepted' and not any(marker in str(r.get('content') or '') for r in rows or ()):
+            return None, conv
+    idle = int((run.cfg.get('antigravity') or {}).get('idle_timeout_seconds') or 900)
+    run.live.bind(seat, participant)   # 等的时候照样看得到它在做什么、额度是不是用完了
+    try:
+        text, usage, warnings = ag_wait(conv, ticket['before'], ag_hub(), call_limit(run.cfg, participant.effort), idle, marker,
+                                        getattr(participant, 'on_line', None), None, model,
+                                        lambda message: run.status(progress=message))
+    finally:
+        run.live.clear(seat)
+    return dict(text=text, session_id=conv, usage=usage, warnings=warnings), conv
+
+
 def _recover_ag_request(job, seat, participant, run, saved):
     ticket = saved.get('pending') or {}
     if ticket.get('request_key') != participant.request_key:
         return
     lang = run.cfg['panel'].get('lang')
-    conv = saved.get('id') or pending_ag_conversation(ticket, lang)
-    cache = {}
-    result = check_ag_pending(conv, ticket, ag_rows(conv, cache), cache, lang, {}, None, participant.request_key)
+    if getattr(run, 'rejoin', False):
+        used = saved if saved.get('model') else vars(participant)
+        result, conv = _rejoin_ag_turn(ticket, saved.get('id'), participant, run, {'target': 'ask', 'moderator': 'mod'}.get(seat, seat),
+                                       ag_model_id(used.get('model'), used.get('effort')))
+    else:
+        conv = saved.get('id') or pending_ag_conversation(ticket, lang)
+        cache = {}
+        result = check_ag_pending(conv, ticket, ag_rows(conv, cache), cache, lang, {}, None, participant.request_key)
     if result:
         choice = {k: saved[k] for k in ('model', 'effort', 'auto', 'choice_note', 'choice_i18n') if k in saved}
         _record_ag_choice(job, seat, participant, run, choice)
@@ -3628,8 +3948,17 @@ def resolve_pending_ag(job, seat, participant, run, number=0):
         participant.request_key = _ag_request_key(job['id'], seat, number, job.get('question') or job.get('prompt'))
         file = record_file(run.d, f'ag-{seat}-{number}.json')
         saved = rjson_strict(file, os.path.basename(file))
-        participant.recovered = _recover_ag_request(job, seat, participant, run, saved)
         ticket = saved.get('pending') or {}
+        participant.abandoned = ag_ticket_abandoned(ticket, saved.get('id'), True) is not None
+        if participant.abandoned:
+            saved = {k: v for k, v in saved.items() if k not in ('pending', 'id')}   # 等不到了：这一席另开新对话
+            save_json(file, saved)
+            participant.session_id = None
+        try:
+            participant.recovered = _recover_ag_request(job, seat, participant, run, saved)
+        except AgStopped:
+            save_json(file, {k: v for k, v in saved.items() if k != 'pending'})   # 那一轮确定没有回答了：放开旧票据，下次接着跑就重新问
+            raise
         if seat == 'target' and 'job_id' in ticket:
             _ag_retry_snapshot(job, run, ticket, participant.recovered)
         if participant.recovered:
@@ -3681,7 +4010,8 @@ def _repair_topic_md(mp, info):
     if not info.get('md_gap'):
         return
     try:
-        text = _return_text(_read(mp)) if os.path.isfile(mp) else ''
+        # 按原始字节读：文件里的 \r\r\n 用通用换行读会变成两个换行，对不上 _return_text(block)，以前的每一轮都会再追加一遍
+        text = _return_text(Path(mp).read_bytes().decode('utf-8')) if os.path.isfile(mp) else ''
     except (OSError, UnicodeError):
         return
     missing = [block for block in (*(_turn_markdown(t) for t in info.get('turns') or [] if isinstance(t, dict)),
@@ -3742,7 +4072,7 @@ def _run_ask(d, job, run):
     write_cwd = job.get('cwd') if job.get('sandbox') == 'workspace-write' else None
     cwd = write_cwd or run.root or job.get('cwd') or engine_cwd(p.engine)
     p.title = f'会商台·{slug(job.get("thread") or job["prompt"], 24)}'
-    lock, tinfo = nullcontext(), None
+    lock, tinfo, before = nullcontext(), None, [0, 0, 0]
     if job.get('thread'):
         jp, mp, lp = thread_paths(job['thread'])
         lock = topic_turn(d, job['thread'], jp, lp, cfg)
@@ -3765,6 +4095,10 @@ def _run_ask(d, job, run):
                 if ref and ref == ticket.get('job_id') and _same_panel_question(ticket['question'], question):
                     question = ticket['question']
                 p.request_key = _ag_request_key(scope, p.engine, number, question)
+                stale = ag_ticket_abandoned(ticket, session.get('id'), ticket.get('request_key') == p.request_key)
+                if stale is not None:
+                    tinfo = _release_ag_ticket(jp, p.engine, ticket, stale)
+                    session, ticket = tinfo['sessions'].get(p.engine) or {}, {}
                 # 普通重试只匹配上一轮，面板再问还可明确指向更早的失败记录。
                 for i in reversed(range(number)):
                     turn = turns[i]
@@ -3836,6 +4170,8 @@ def _run_ask(d, job, run):
                 p.session_id = s.get('id')
                 cwd = s.get('cwd') or cwd
                 p.pending = s.get('pending')
+                if p.engine == 'codex' and p.session_id:
+                    before = s.get('used')   # Codex 给的是整个会话的累计值，要减去之前用掉的；不知道就不写用量
             seen = _turns_seen(tinfo.get('turns') or [], p.engine, s)
             notes_n = (s or {}).get('notes_seen', 0)
             if recovered:
@@ -3888,7 +4224,7 @@ def _run_ask(d, job, run):
                 sent = _read(record_file(record_file(REC_DIR, original), 'prompt.md')) or job['prompt']
         if not restored:
             wtext(os.path.join(d, 'prompt.md'), sent)
-        run.live.flow('ask', run.asker, p.engine, job['prompt'])
+        run.live.flow('ask', run.asker, p.engine, job['prompt'], 'answer')
         run.status(state='running', cwd=cwd, progress=f'等待 {p.label()} 回答')
         t0 = time.time()
         if recovered:
@@ -3897,6 +4233,7 @@ def _run_ask(d, job, run):
         else:
             r = run.ask('ask', p, prompt, cwd=cwd, dirs=job['dirs'], persist=bool(job.get('thread')), sandbox=job['sandbox'],
                         timeout=call_limit(cfg, p.effort), log_path=os.path.join(d, 'call.log'))
+        used = call_tokens(p.engine, r.get('usage'))
         ans = r['text'] if archived else r['text'] + ''.join(f'\n\n{ui_text(*WARNING_PREFIXES)}{w}' for w in r.get('warnings') or [])
         ans_path = os.path.join(d, 'answer.md')
         footer = ''.join('\n\n> ' + line for line in choice_lines(job))
@@ -3922,15 +4259,18 @@ def _run_ask(d, job, run):
                         saved['config_dir'] = config_dir
                     if previous:
                         saved['previous'] = previous
+                    if used and p.engine == 'codex':
+                        saved['used'] = used
                     fresh['sessions'][p.engine] = saved
                 _save_topic_answer(jp, mp, job['thread'], fresh, {
                     'id': job['id'], 'engine': p.engine, 'from': job.get('source', '终端'),
                     'to': p.label(), 'question': job['prompt'], 'answer': ans})
         export = export_result(d, job)
-        run.live.flow('answer', p.engine, run.asker)
+        run.live.flow('answer', p.engine, run.asker, seat='answer')
+        spent = [a - b for a, b in zip(used, before)] if used and before else [-1]
         run.status(state='done', progress='完成', finished=now(), answer_file=ans_path,
                    sessions=[{'engine': p.engine, 'id': p.session_id, 'cwd': cwd}] if tinfo and p.session_id else [],
-                   seconds=round(time.time() - t0), usage=r.get('usage'), **export)
+                   seconds=round(time.time() - t0), usage=r.get('usage'), **total_cost([[*spent, 1]] if min(spent) >= 0 else []), **export)
         return ans + footer
 
 
@@ -4019,9 +4359,40 @@ def explicit_relay_spec(spec):
     return len(parts) == 3 and bool(parts[1] and parts[2]) and 'auto' not in parts[1:]
 
 
+# 和模板一样用中文写给参与者；接在题目和规则后面
+STANCE_RULES = {
+    'pro': '【你的立场：正方】\n这一场由你为题目里的主张辩护：找出支持它的最强论据和证据，正面回应质疑，不要中途改当裁判。',
+    'con': '【你的立场：反方】\n这一场由你反驳题目里的主张：找出反对它的最强论据、反例和风险，指出论证里站不住的地方，不要中途改当裁判。',
+    'neutral': '【你的立场：中立】\n这一场你不站任何一边：分别衡量支持和反对的证据，指出各方站不住的地方，再说证据更支持哪一边。',
+}
+STANCE_HONEST = '\n立场只决定你替谁论证，不放松对诚实的要求：不编造，不歪曲，不隐瞒对己方不利的关键证据；证据确实不支持时要如实承认，并说明还剩下什么成立。'
+
+
+def checked_stances(stances, seats):
+    """{"a": "pro", "b": "con", "c": "neutral"}，可以只给一部分；也认三种语言的名称。"""
+    if stances is None:
+        return {}
+    names = {name.lower(): key for key, labels in STANCES.items() for name in (key, *labels)}
+    if not isinstance(stances, dict) or any(k not in tuple(seats) or not isinstance(v, str) or v.strip().lower() not in names
+                                            for k, v in stances.items()):
+        raise CouncilError(ui_text('立场要写成 {"a": "pro", "b": "con"}，可选 pro、con、neutral，席位只能是这一场有的',
+                                   'Write stances as {"a": "pro", "b": "con"} with pro, con, or neutral, for seats in this debate only',
+                                   '입장은 {"a": "pro", "b": "con"} 형식으로 쓰고 pro, con, neutral 중에서 고르세요. 이번 토론에 있는 자리만 쓸 수 있습니다'))
+    return {k: names[v.strip().lower()] for k, v in stances.items()}
+
+
+def stance_line(stances):
+    return '、'.join(f'{n} {STANCES[stances[k]][0]}' for k, n in zip('abc', '甲乙丙') if k in stances)
+
+
+def debate_defaults(cfg):
+    """辩论没有指明时用的席位、主持人和轮数。"""
+    return {k: cfg['debate'].get(k) for k in ('moderator', 'rounds', 'a', 'b')}
+
+
 def create_debate_job(question, template='通用', rounds=None, a=None, b=None, moderator=None, files=(), dirs=(),
                       strong=False, claude_backend=None, out_dir=None, verify=None, web=False, source='终端', c=None,
-                      origin=None, project_dir=None):
+                      origin=None, project_dir=None, stances=None, request_id=None, before_effect=None):
     """c 不为空时是三方辩论：甲、乙、丙。origin：发起会商的窗口（面板按它区分颜色）。"""
     guard()
     cfg = load_cfg()
@@ -4033,20 +4404,22 @@ def create_debate_job(question, template='通用', rounds=None, a=None, b=None, 
         raise CouncilError(ui_text(f'没有这个模板：{template}（可用：{"、".join(TEMPLATES)}）',
                                    f'No such template: {template} (available: {", ".join(TEMPLATES)})',
                                    f'해당 템플릿이 없습니다: {template} (사용 가능: {", ".join(TEMPLATES)})'))
-    rounds = int(cfg['debate']['rounds'] if rounds is None else rounds)
+    defaults = debate_defaults(cfg)
+    rounds = int(defaults['rounds'] if rounds is None else rounds)
     if not 0 <= rounds <= 4:
         raise CouncilError(ui_text('交叉质询轮数只能是 0–4。', 'Cross-examination rounds must be 0–4.', '교차 질의 라운드는 0–4만 가능합니다.'))
-    specs = (a or cfg['debate']['a'], b or cfg['debate']['b']) + ((c,) if c else ())
+    specs = (a or defaults['a'], b or defaults['b']) + ((c,) if c else ())
     A, B, *rest = (Participant(s, cfg, strong, claude_backend, web=web) for s in specs)
     C3 = rest[0] if rest else None
     for P, selected in zip((A, B, C3), (a, b, c)):
         if P:
             check_relay(P, explicit_relay_spec(selected))
-    mod = cfg['debate']['moderator'] if moderator is None else moderator
+    mod = defaults['moderator'] if moderator is None else moderator
     M = None if mod in ('none', '无', '') else Participant(mod, cfg, strong, claude_backend)
     if M:
         check_relay(M, explicit_relay_spec(moderator))
     claude_fallback = Participant('claude', cfg, strong, backend='sub')
+    stances = checked_stances(stances, 'abc' if c else 'ab')
     materials = build_materials(files, dirs, cfg)
     job = {'kind': 'debate', 'created': now(), 'source': source, 'question': question,
            'template': t, 'rounds': rounds, 'moderator': None, 'strong': bool(strong),
@@ -4057,6 +4430,10 @@ def create_debate_job(question, template='通用', rounds=None, a=None, b=None, 
         job['project_dir'] = os.path.abspath(project_dir)
     if origin:
         job['origin'] = origin
+    if stances:
+        job['stances'] = stances
+    if request_id:
+        job['request_id'] = request_id
     seats = {'a': A, 'b': B, 'c': C3, 'moderator': M, 'claude_fallback': claude_fallback}
     adaptive = any(p and 'auto' in (p.model, p.effort) for p in seats.values())
     context, quota = choice_context(job, cfg) if adaptive else (job, {})
@@ -4064,6 +4441,8 @@ def create_debate_job(question, template='通用', rounds=None, a=None, b=None, 
         if participant:
             job[key] = participant.selected(context, cfg, quota, 'moderator' if key in ('moderator', 'claude_fallback') else 'debater')
     require_seen()
+    if before_effect:
+        before_effect()
     d = create_record('辩', question, job, materials)
     refresh(d)
     ensure_taskbar()
@@ -4099,6 +4478,12 @@ def run_debate(d, job):
 DEBATE_STAGES = {'独立作答': ('独立作答', 'Independent answers', '독립 답변'), '交叉质询': ('交叉质询', 'Cross-examination', '교차 질의')}
 
 
+def _statement_md(n, label, entry):
+    """一份发言在 transcript.md 里的样子；没交成的写原因。"""
+    return (f'\n### {n}（{label}）\n\n' + (entry.get('text') if 'text' in entry else '⚠ ' + entry['error']) + '\n'
+            + ''.join(f'\n{ui_text(*WARNING_PREFIXES)}{w}\n' for w in entry.get('warnings', [])))
+
+
 def _run_debate(d, job, run):
     cfg = run.cfg
     P = [Participant.from_dict(job['a'], cfg), Participant.from_dict(job['b'], cfg)]
@@ -4114,6 +4499,8 @@ def _run_debate(d, job, run):
         X.title = f'会商台·辩论{n}·{slug(job["question"], 20)}'
     o_name, x_name, w_open, w_cross = TEMPLATES[job['template']]
     rules_o, rules_x = adapt(fill(tpl('规则'), 字数=w_open)), adapt(fill(tpl('规则'), 字数=w_cross))
+    stances = {k: v for k, v in (job.get('stances') or {}).items() if v in STANCE_RULES}
+    side = ['\n\n' + STANCE_RULES[stances[k]] + STANCE_HONEST if k in stances else '' for k in 'abc'[:len(P)]]
     materials = job_materials(d, job, cfg)
     T = os.path.join(d, 'transcript.md')
     M = Participant.from_dict(job['moderator'], cfg) if job.get('moderator') else None
@@ -4130,8 +4517,11 @@ def _run_debate(d, job, run):
                 tail = f.read().decode('utf-8').replace('\r\n', '\n')
             saved_summary = re.search(r'\n## 主持人总结（([^\n]+)）\n\n(.+)\n\Z', tail, re.S)
     run.actual_seats = dict(previous.get('actual_seats') or {})
+    run.rejoin = bool(previous.get('rejoin'))
+    run.spent = previous.get('spent') or {}
     if retry is None:
         wtext(T, f'# 会商记录\n\n- 问题：{job["question"]}\n- 模板：{job["template"]}　交叉质询最多 {job["rounds"]} 轮\n'
+                 + (f'- 立场：{stance_line(stances)}\n' if stances else '')
                  + ''.join(f'- {n}：{"Antigravity" if X.engine == "antigravity" else X.label()}\n' for n, X in zip(N, P))
                  + f'- 主持人：{"Antigravity" if moderator == "antigravity" else mlabel}（只看到"{"、".join(N)}"，不知道谁是谁）\n- 开始：{now()}\n')
     else:
@@ -4176,7 +4566,9 @@ def _run_debate(d, job, run):
             if i in session_models:
                 model, session_id = session_models.pop(i)
                 if not getattr(P[i], 'recovered', None):
-                    P[i].session_id = session_id if model == ag_model_id(P[i].model, P[i].effort) else None
+                    # 刚放弃了等不到的旧对话：不能又把它接回来，要带上前几轮的内容另开新对话
+                    keep = model == ag_model_id(P[i].model, P[i].effort) and not getattr(P[i], 'abandoned', False)
+                    P[i].session_id = session_id if keep else None
             if number and P[i].engine == 'antigravity' and not P[i].session_id:
                 excerpt = materials if len(materials) <= 8000 else materials[:6000] + '\n…\n' + materials[-2000:]
                 question, source, speech = ui_text(
@@ -4189,7 +4581,7 @@ def _run_debate(d, job, run):
                            log_path=os.path.join(d, f'{N[i]}.log'))
 
         for i in missing:
-            run.live.flow('assign', moderator, P[i].engine)
+            run.live.flow('assign', moderator, P[i].engine, seat='abc'[i])
         detail = {'stage': 'round', 'round': number, 'done': len(results), 'total': len(P)}
         run.status(state='running', progress=f'{stage} · {"、".join(N[i] for i in missing)}', progress_detail=detail)
         offset = previous['partial_offset'] if number == retry else os.path.getsize(T)
@@ -4206,15 +4598,16 @@ def _run_debate(d, job, run):
                     results[n] = {'error': str(e)}
                     if isinstance(e, AgStartupError):
                         results[n].update(e.details)
-                    run.failed_engine = X.engine
+                    run.failed_engine, run.failed_seat = X.engine, 'abc'[i]
+                    run.live.flow('error', X.engine, moderator, str(e), 'abc'[i])   # 马上记下：别的席位可能还要写很久
                 else:
                     results[n] = {'text': r['text'], 'warnings': r.get('warnings') or [], 'session_id': X.session_id}
                     if X.engine == 'antigravity':
                         results[n].update(model=X.model, effort=X.effort, label=X.label())
-                    run.live.flow('statement', X.engine, moderator)
+                    run.live.flow('statement', X.engine, moderator, seat='abc'[i])
                     stance = disagreement(r['text']) if number else None
                     if stance:
-                        run.live.flow(stance, X.engine, moderator if three else P[1 - i].engine)
+                        run.live.flow(stance, X.engine, moderator if three else P[1 - i].engine, seat='abc'[i])
                 save_json(checkpoint, {**saved, **results})
                 submitted = sum('text' in entry for entry in results.values())
                 run.status(progress=f'{stage} · {submitted}/{len(P)}', progress_detail=dict(detail, done=submitted),
@@ -4227,8 +4620,7 @@ def _run_debate(d, job, run):
             entry = results[n]
             label = entry.get('label') or (original_labels[i] if n in saved and 'text' in saved[n] else X.label())
             last_labels[i] = label
-            chunks.append(f'\n### {n}（{label}）\n\n' + (entry.get('text') if 'text' in entry else '⚠ ' + entry['error']) + '\n')
-            chunks.extend(f'\n{ui_text(*WARNING_PREFIXES)}{w}\n' for w in entry.get('warnings', []))
+            chunks.append(_statement_md(n, label, entry))
         if number == retry:
             # 失败轮保持可读，直到重试结果可以一次替换。
             with open(T, 'rb') as f:
@@ -4253,12 +4645,19 @@ def _run_debate(d, job, run):
         return '\n\n'.join(f'【{N[k]}的意见】\n{o}' for k, o in enumerate(outs) if k != i)
 
     po = fill(adapt(tpl(o_name)), 问题=job['question'], 材料=materials, 规则=rules_o)
-    wtext(os.path.join(d, '提示_开场.md'), run.prefix + po)
-    outs = ask_all([po] * len(P), 0, '独立作答')
-    hist, early = [(0, outs)], False
+    wtext(os.path.join(d, '提示_开场.md'), run.prefix + po + ''.join(f'\n\n（{n}）{s}' for n, s in zip(N, side) if s))
+    outs = ask_all([po + s for s in side], 0, '独立作答')
+    hist, early, wrapped = [(0, outs)], False, False
     x_tpl = adapt(tpl(x_name))
     for r in range(1, job['rounds'] + 1):
-        prompts = [fill(x_tpl, 轮次=r, 对方=others(i, outs), 规则=rules_x) for i in range(len(P))]
+        asked = rjson(record_file(d, 'status.json')) or {}
+        if (retry is None or r > retry) and asked.get('wrapup') and r > (asked.get('wrapup_after') or 0):
+            wrapped = True   # 用户要求到此收尾：不再开新一轮。接着跑时，按下时正在进行的那一轮照常补完，哪怕还没人交稿
+            if not saved_summary:
+                append(T, '\n> ' + ui_text('按要求到此收尾，不再开新一轮。', 'Wrapped up on request. No further rounds.',
+                                           '요청에 따라 여기서 마무리합니다. 새 라운드는 열지 않습니다.') + '\n')
+            break
+        prompts = [fill(x_tpl, 轮次=r, 对方=others(i, outs), 规则=rules_x) + side[i] for i in range(len(P))]
         outs = ask_all(prompts, r, '交叉质询')
         hist.append((r, outs))
         if all(converged(o) for o in outs):
@@ -4269,6 +4668,7 @@ def _run_debate(d, job, run):
 
     body = ''
     fallback_choice = None
+    run.rounds_used = len(hist) - 1
     if saved_summary:
         mlabel, body = saved_summary.groups()
         used = previous.get('moderator_used', job['moderator'])
@@ -4291,6 +4691,9 @@ def _run_debate(d, job, run):
         extra = tpl('主持_选题附加') if job['template'] == '选题' else ''
         if three:
             m_tpl, extra = three_way_mod(m_tpl), extra.replace('双方', '各方')
+        if stances:
+            extra += (f'\n\n【立场安排】{stance_line(stances)}。立场是事先分配的，只说明谁负责论证哪一边，不代表他们自己的判断；'
+                      '评判仍然只看论证和证据。')
         pm = fill(m_tpl, 问题=job['question'], 记录=record_md, 附加=extra)
         try:
             resolve_pending_ag(job, 'moderator', M, run)
@@ -4303,6 +4706,7 @@ def _run_debate(d, job, run):
         except CouncilError as e:
             # 三方任何一个都能当主持人；指定的那位出错时，依次请另外两位接手
             errs = [f'{M.label()}：{e}']
+            run.live.flow('error', M.engine, 'user', str(e), 'mod')
             for alt in [x for x in member_engines() if x != M.engine]:
                 try:
                     if alt == 'claude' and 'claude_fallback' in job:
@@ -4337,13 +4741,14 @@ def _run_debate(d, job, run):
                     break
                 except CouncilError as e2:
                     errs.append(f'{alt}：{e2}')
+                    run.live.flow('error', alt, 'user', str(e2), 'mod')
             else:
                 body, mlabel = f'（主持人总结失败：{"；".join(errs)}。请直接阅读完整记录。）', '无'
                 moderator = 'user'
                 run.live.remove_seat('mod')
                 used = None
         if moderator != 'user':
-            run.live.flow('summary', moderator, 'user')
+            run.live.flow('summary', moderator, 'user', seat='mod')
         run.status(moderator_used=used, summary_offset=os.path.getsize(T))
         append(T, f'\n## 主持人总结（{mlabel}）\n\n{body}\n')
         write_view(d)
@@ -4360,8 +4765,9 @@ def _run_debate(d, job, run):
     w1 = codex_weekly_used() if uses_codex else None
     S = os.path.join(d, 'summary.md')
     head = (f'# 会商结论\n\n- 问题：{job["question"]}\n- ' + '　'.join(f'{n}：{label}' for n, label in zip(N, last_labels))
+            + (f'\n- 立场：{stance_line(stances)}（事先分配）' if stances else '')
             + f'\n- 主持人：{mlabel}\n'
-            f'- 交叉质询：{len(hist) - 1} 轮{"（" + ("三方" if three else "双方") + "提前达成一致）" if early else ""}'
+            f'- 交叉质询：{len(hist) - 1} 轮{"（" + ("三方" if three else "双方") + "提前达成一致）" if early else "（按要求提前收尾）" if wrapped else ""}'
             f'　用时：约 {max(1, round((time.time() - t0) / 60))} 分钟\n'
             + (f'- Codex 周额度已用：{w0}% → {w1}%\n' if w0 is not None and w1 is not None else '')
             + ''.join(f'- ⚠ {w["seat"]} · {w["engine"]}：{w["message"]}\n' for w in run.warnings)
@@ -4371,7 +4777,7 @@ def _run_debate(d, job, run):
           + ''.join('\n> ' + line + '\n' for line in choice_lines(dict(job, moderator=fallback_choice or job.get('moderator')))))
     export = export_result(d, job)
     run.status(state='done', progress=ui_text(*STATE_LABELS['done']), progress_detail={'stage': 'done'}, finished=now(), summary_file=S, transcript=T,
-               partial_round=None, partial_offset=None, error=None, seat_errors=None, **export,
+               partial_round=None, partial_offset=None, error=None, seat_errors=None, spent=None, **total_cost(list(run.spent.values())), **export,
                seconds=round(time.time() - t0),
                sessions=[{'engine': X.engine, 'id': X.session_id} for X in P if X.session_id])   # 删除记录时一并清理
     return S
@@ -4395,6 +4801,10 @@ def extract_refs(texts, cap=40):
                 in_refs = False
                 continue
             s = re.sub(r'^(?:[-*•·]|\d+(?:\.(?!\d)|[、)）])|\[\d+\])\s*', '', line).strip()
+            if (out and s == line and re.fullmatch(r'\S{1,80}', line)
+                    and re.search(r'(?i)(?:[-/]|\bdoi\s*[:：]?|doi\.org/?|\b10\.\d{4,9})$', out[-1])):
+                out[-1] += line   # DOI 在行尾断开，这一行是它的后半截：接上，不要拿前半截去查
+                continue
             # 无 DOI 时只接受作者、年份、题名齐全的引文，不能把普通段落当成检索词。
             if not re.search(r'\b10\.\d{4,9}/\S+', s):
                 ref = re.match(r'^([^\d\W].{0,180}?)[\s,(（，.]+(?:19|20)\d{2}[a-z]?\s*[)）.,:，。：]+\s*\S.{2,}', s)
@@ -4414,8 +4824,18 @@ def extract_refs(texts, cap=40):
 def _get_json(url, timeout=15):
     from urllib import request
     req = request.Request(url, headers={'User-Agent': 'ai-council/' + VERSION})
-    with request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode('utf-8'))
+    for attempt in range(3):
+        try:
+            with request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 503) or attempt == 2:
+                raise
+            try:   # 检索服务限流：按它说的等一下再试，最多再试两次
+                wait = min(5, max(1, int(e.headers.get('Retry-After')))) if e.headers else 1
+            except (TypeError, ValueError):
+                wait = 1 + attempt
+            time.sleep(wait)
 
 
 def _tokens(s):
@@ -4443,10 +4863,66 @@ _VERDICT_TEXT = {
 }
 
 
+# DOI 的末尾没有固定写法：Markdown 链接、反引号、竖线、中文括号、中日韩引号、网址参数都可能紧贴在它后面。
+# 先按「不可能属于 DOI 的符号」切出最可能的写法，再保留一个只按空白切的宽松写法；核验时依次试，不要拿被截歪的字符串去判「不存在」。
+_DOI_START = re.compile(r'10\.\d{4,9}/')
+_DOI_STOP = re.compile('[\\s<>"\'`|“”‘’「」『』《》〈〉【】（），；：、。！？…\u3000-\u303f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]')
+
+
+def _doi_trim(s, url=False):
+    close, stack = {')': '(', ']': '[', '}': '{'}, []
+    for i, ch in enumerate(s):
+        if ch in '([{':
+            stack.append(ch)
+        elif ch in close:
+            if stack and stack[-1] == close[ch]:
+                stack.pop()
+            else:
+                s = s[:i]   # 没有配对的右括号：它属于 DOI 外面的写法，如 [doi](网址)、(doi:…)
+                break
+    if url:
+        s = re.split(r'[?#]', s, maxsplit=1)[0]   # 网址里的参数和锚点
+    while s and (_DOI_STOP.match(s[-1]) or s[-1] in '.,;:!?*_~([{'):
+        s = s[:-1]   # 紧贴在后面的标点、括号、引号
+    return s
+
+
+def _doi_candidates(line, start):
+    """从 start 起取出可能的 DOI 写法（最可能的在前）和「疑似被截断」的标记。"""
+    rest = line[start:]
+    url = bool(re.search(r'(?i)(?:https?://|www\.)\S*$', line[:start]))
+    loose = re.match(r'\S+', rest)[0]
+    stop = _DOI_STOP.search(loose)
+    found = []
+    for text in (loose[:stop.start()] if stop else loose, loose):
+        doi = _doi_trim(text, url)
+        if _DOI_START.match(doi) and len(doi.split('/', 1)[1]) > 1 and doi not in found:
+            found.append(doi)
+    broken = not found or found[0].endswith(('-', '/'))   # 行尾断开的 DOI 只剩前半截
+    return found or [_doi_trim(loose, url)], broken
+
+
+def _doi_registered(doi):
+    """DOI 注册中心（doi.org）里有没有这个 DOI：True / False；查不了（网络、限流、没写清）返回 None。OpenAlex 不收录所有 DOI，所以它的 404 不能直接当成不存在。"""
+    try:
+        reply = _get_json('https://doi.org/api/handles/' + urllib.parse.quote(doi, safe='/:'))
+    except urllib.error.HTTPError as e:
+        return False if e.code == 404 else None
+    except Exception:
+        return None
+    code = reply.get('responseCode') if isinstance(reply, dict) else None
+    return True if code == 1 else False if code == 100 else None
+
+
 def verify_ref(line):
     doi_m = None
     try:
-        doi_m = re.search(r'10\.\d{4,9}/[^\s<>，；。]+', line)
+        doi_m = _DOI_START.search(line)
+        if not doi_m:   # 全角数字、被网址编码的斜杠
+            tidy = unicodedata.normalize('NFKC', line).replace('%2F', '/').replace('%2f', '/')
+            if _DOI_START.search(tidy):
+                line = tidy
+                doi_m = _DOI_START.search(line)
         if not doi_m and not re.search(r'[A-Za-z]{4,}', line):
             return '— 中文文献，请人工核实', ''
         citation = (line[:doi_m.start()] if doi_m else line).strip()
@@ -4467,19 +4943,30 @@ def verify_ref(line):
             clean = lambda s: ''.join(ch for ch in (s or '').casefold() if ch.isalnum())
             return float(bool(clean(title)) and clean(title) == clean(candidate))
         if doi_m:
-            doi = doi_m.group(0)
-            pairs = {')': '(', '）': '（', ']': '[', '}': '{'}
-            while True:
-                doi = doi.rstrip('.,;:!?。！？：、”’"')
-                end = doi[-1]
-                if end not in pairs or doi.count(end) <= doi.count(pairs[end]):
-                    break
-                doi = doi[:-1]
-            w = _get_json('https://api.openalex.org/works/doi:' + urllib.parse.quote(doi, safe='/:'))
-            if not title:
-                return '✅ DOI 存在', _fmt(w)
-            ok = similarity(w.get('title')) >= 0.8
-            return ('✅ DOI 存在，标题相符' if ok else '⚠️ DOI 存在，但对应的论文标题不同'), _fmt(w)
+            candidates, broken = _doi_candidates(line, doi_m.start())
+            gone, first = [], None
+            for doi in candidates:
+                try:
+                    w = _get_json('https://api.openalex.org/works/doi:' + urllib.parse.quote(doi, safe='/:'))
+                except urllib.error.HTTPError as e:
+                    if e.code != 404:
+                        raise
+                    gone.append(doi)
+                    continue
+                ok = not title or similarity(w.get('title')) >= 0.8
+                result = (('✅ DOI 存在，标题相符' if title else '✅ DOI 存在') if ok else '⚠️ DOI 存在，但对应的论文标题不同'), _fmt(w)
+                if ok:
+                    return result
+                first = first or result   # 标题对不上：再试一下另一种写法，都不行才报这个
+            if first:
+                return first
+            # OpenAlex 没有它。OpenAlex 不收录所有 DOI，写法也可能切歪了：只有 DOI 注册中心也明确说没有，才说不存在
+            known = [_doi_registered(doi) for doi in gone]
+            if any(known):
+                return '✅ DOI 存在', ''
+            if all(k is False for k in known) and not broken:
+                return '❌ 这个 DOI 不存在', ''
+            return '— 未能核验', ''
         guess = title[:200]
         api = 'https://api.openalex.org/works?per-page=5&'
         res = _get_json(api + 'filter=title.search:' + urllib.parse.quote(guess)).get('results') or []
@@ -4505,7 +4992,7 @@ def verify_ref(line):
             return '❓ 只找到相近的', _fmt(best)
         return '❌ 没找到，可能是编造或记错', ''
     except urllib.error.HTTPError as e:
-        return ('❌ 这个 DOI 不存在', '') if (e.code == 404 and doi_m) else ('— 未能核验（网络）', '')
+        return '— 未能核验（网络）', ''
     except OSError:
         return '— 未能核验（网络）', ''
     except Exception:
@@ -4614,7 +5101,7 @@ def codex_quota():
     """取主额度最近一次采样。顶层保留周窗口字段，five_hour 为同次采样的 5 小时窗口。"""
     profile = codex_home()
     files = []
-    for path in glob.iglob(os.path.join(profile, 'sessions', '*', '*', '*', 'rollout-*.jsonl')):
+    for path in glob.iglob(os.path.join(glob.escape(profile), 'sessions', '*', '*', '*', 'rollout-*.jsonl')):
         try:
             files.append((os.path.getmtime(path), path))
         except OSError:
@@ -4685,11 +5172,16 @@ def pid_birth(pid):
     return None
 
 
-def _require_runner_start(d, st, pid=None):
+def _require_runner_start(d, st, pid=None, token=None):
     if st['state'] == 'queued' and not st.get('stale_reason'):
         if not st.get('pid') and not st.get('runner_claimed'):
             return
-        if pid and st.get('pid') == pid and st.get('runner_claimed') is False:
+        if st.get('runner_token'):
+            # 虚拟环境、uv 的 python.exe 只是转发器，真正的执行进程号和记下的不同：有令牌就只认令牌，不看进程号。
+            # 令牌随机、只交给自己启动的那个进程；父进程号对得上但没有令牌的，不能认领。
+            if token and st.get('runner_claimed') is False and str(st['runner_token']) == str(token):
+                return
+        elif pid and st.get('pid') == pid and st.get('runner_claimed') is False:
             return
     if st.get('stale_reason') == 'exited':
         # Older runners checkpointed seats before storing the transcript offset.
@@ -4713,7 +5205,7 @@ def _require_runner_start(d, st, pid=None):
 
 
 @contextmanager
-def _runner_claim(d, pid=None):
+def _runner_claim(d, pid=None, token=None):
     d = _panel_record_dir(d)
     with file_lock(record_file(d, 'flow.lock')):
         marker = record_file(d, 'deleting.json')
@@ -4725,14 +5217,14 @@ def _runner_claim(d, pid=None):
             os.remove(marker)
         before = read_job_status(d)
         try:
-            _require_runner_start(d, before, pid)
+            _require_runner_start(d, before, pid, token)
             if before.get('stale_reason') == 'exited':
                 set_status(d, publish=False, partial_round=before['partial_round'], partial_offset=before['partial_offset'])
             yield before
         except (Exception, KeyboardInterrupt) as exc:
             current = rjson(record_file(d, 'status.json')) or {}
             if (current.get('state') == 'queued' and not current.get('runner_claimed')
-                    and (not current.get('pid') or current['pid'] == pid)):
+                    and (not current.get('pid') or current['pid'] == pid or token and current.get('runner_token') == token)):
                 msg = ui_text('任务启动失败', 'Job launch failed', '작업 시작 실패') + f' · {exc}'
                 set_status(d, publish=False, state='error', progress=msg, error=msg, finished=now())
             raise
@@ -4740,6 +5232,8 @@ def _runner_claim(d, pid=None):
 
 # 中间进程：启动执行进程后立刻退出，执行进程的父进程就不在了。宿主关窗时按进程树结束（taskkill /T），
 # DETACHED_PROCESS 仍是发起方的子进程会被一起杀；断开父子关系才不会连带。CREATE_BREAKAWAY_FROM_JOB 在这台机器上被拒绝，不能用。
+# 能做到的只有「断开父子关系」，管不到作业对象：发起方若在设了「关闭即结束」又不许子进程脱离的作业里，后台任务仍会随它一起结束
+# （不改用 WMI 启动就绕不开；常见宿主的作业都允许脱离，实测正常）。所以说「后台任务和发起的窗口分开」，别说「彻底分开」。
 _DETACH_LAUNCHER = (
     'import subprocess,sys\n'
     'log,cwd,flags=sys.argv[1],sys.argv[2],int(sys.argv[3])\n'
@@ -4751,12 +5245,12 @@ _DETACH_LAUNCHER = (
     'sys.stdout.flush()\n')
 
 
-def start_detached(argv, cwd, log_path=os.devnull, flags=DETACHED):
+def start_detached(argv, cwd, log_path=os.devnull, flags=DETACHED, env=None):
     """起一个不属于本进程后代的后台进程，输出写进 log_path，返回它的 pid。"""
     with open(log_path, 'ab') as log:
         # python -c 会先从当前文件夹找模块，那里常常是用户的项目，里面的 types.py、locale.py 会被执行：-I 不看当前文件夹，cwd 也不留在那里
         mid = subprocess.Popen([sys.executable, '-I', '-S', '-c', _DETACH_LAUNCHER, log_path, cwd, str(flags), *argv], cwd=HOME,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, close_fds=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, close_fds=True, env=env,
                                creationflags=NO_WINDOW if IS_WIN else 0)
     try:
         line = mid.stdout.readline()
@@ -4792,11 +5286,12 @@ def _kill_pid(pid):
 def spawn_runner(d):
     with _runner_claim(d) as before:
         try:
+            token = uuid.uuid4().hex   # 一次性认领令牌：只通过环境变量交给自己启动的执行进程
             pid = start_detached([sys.executable, '-X', 'utf8', os.path.abspath(__file__), 'run', d], HOME,
-                                 os.path.join(d, 'runner.log'))
+                                 os.path.join(d, 'runner.log'), env={**os.environ, RUNNER_TOKEN_ENV: token})
             try:
                 set_status(d, publish=False, state='queued', pid=pid, pid_birth=pid_birth(pid), runner_claimed=False,
-                           new_attempt=before.get('stale_reason') == 'exited')
+                           runner_token=token, new_attempt=before.get('stale_reason') == 'exited')
             except (OSError, CouncilError):
                 if pid_alive(pid):
                     _kill_pid(pid)
@@ -4831,14 +5326,18 @@ def open_window(d):
     return True
 
 
+RUNNER_TOKEN_ENV = 'ROUNDBENCH_RUNNER_TOKEN'
+
+
 def run_job(d):
-    with _runner_claim(d, os.getpid()) as before:
+    with _runner_claim(d, os.getpid(), os.environ.pop(RUNNER_TOKEN_ENV, None)) as before:
         registered = rjson(record_file(d, 'job.json'))
         waiting = isinstance(registered, dict) and registered.get('kind') == 'ask' and registered.get('thread')
         set_status(d, publish=False, state='queued' if waiting else 'running', pid=os.getpid(),
-                   pid_birth=pid_birth(os.getpid()), runner_claimed=True, new_attempt=before.get('stale_reason') == 'exited')
-    if before['state'] == 'error' or before.get('partial_round') is not None:
-        _notify_live(d, time.time())
+                   pid_birth=pid_birth(os.getpid()), runner_claimed=True, runner_token=None,
+                   new_attempt=before.get('stale_reason') == 'exited')
+    if before['state'] == 'error' or before.get('partial_round') is not None or before.get('rejoin'):
+        _notify_live(d, time.time())   # 实况不再盯着已经结束的：接着跑要告诉它一声
     if not isinstance(registered, dict) or registered.get('kind') != 'ask':
         refresh(d)
     try:
@@ -4855,10 +5354,221 @@ def run_job(d):
         raise CouncilError(msg) from e
 
 
+# ---------------------------------------------------------------- 用户的三个操作：停止、到此收尾、接着跑
+def _end_process(pid, birth, timeout=5):
+    """结束一个执行进程，返回它是否已经不在了。核对创建时间和结束用同一个句柄：进程号被别的程序重用时绝不误伤。"""
+    if not (IS_WIN and birth) or int(pid) == os.getpid():
+        return False
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    handle = k32.OpenProcess(0x0001 | 0x1000 | 0x100000, False, int(pid))   # 结束、查询、等待
+    if not handle:
+        return ctypes.get_last_error() == 87   # 已经没有这个进程；其余错误（例如没有权限）都算没结束
+    handle = wintypes.HANDLE(handle)
+    try:
+        times = [ctypes.c_ulonglong() for _ in range(4)]
+        if not k32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return False
+        if str(times[0].value) != str(birth):
+            return True   # 原来的进程早就不在了，这个号现在属于别的程序：不碰它
+        k32.TerminateProcess(handle, 1)
+        return k32.WaitForSingleObject(handle, int(timeout * 1000)) == 0
+    finally:
+        k32.CloseHandle(handle)
+
+
+@contextmanager
+def _decide(d, refuse):
+    """在锁里改一场会商的去向。refuse(状态, job) 说明现在为什么不能做，能做就返回空。
+    取锁前后各看一次：等锁时别的操作先生效了（换了一次运行）就不再动它，同时来的停止和接着跑因此只有一个生效。"""
+    d = _panel_record_dir(d)
+    job = rjson(record_file(d, 'job.json'))
+    job = job if isinstance(job, dict) else {}
+    before = read_job_status(d)
+    why = refuse(before, job)
+    if why:
+        raise CouncilError(why)
+    with file_lock(record_file(d, 'flow.lock')):
+        st = read_job_status(d)
+        why = refuse(st, job)
+        if st.get('attempt_id') != before.get('attempt_id'):
+            why = ui_text('状态刚刚变了，请再看一眼', 'The status just changed. Check it again.', '방금 상태가 바뀌었습니다. 다시 확인하세요.')
+        if why:
+            raise CouncilError(why)
+        yield d, st, job
+
+
+def _not_running(st):
+    """不在进行中（也不在排队）时说明原因。"""
+    if st.get('stale_reason') == 'unreadable':
+        return ui_text('暂时无法读取完整状态', 'The full status is unavailable', '전체 상태를 읽을 수 없습니다')
+    if st['state'] not in ('queued', 'running') or st.get('stale_reason') == 'exited':
+        return ui_text('这一场不在进行中', 'This session is not running', '진행 중인 회의가 아닙니다') + f' · {status_label(st)}'
+
+
+def _close_round(d, job, st, now_seats):
+    """停在一轮中间：把这一轮已经交的发言写进会商记录，返回断点。写法和「部分完成」一样，接着跑时整段替换。"""
+    detail = st.get('progress_detail') or {}
+    number = detail.get('round')
+    if job.get('kind') != 'debate' or detail.get('stage') != 'round' or type(number) is not int:
+        return {}
+    saved = rjson(record_file(d, f'round-{number}.json'))
+    if not isinstance(saved, dict) or not any(isinstance(v, dict) and v.get('text') for v in saved.values()):
+        return {}   # 这一轮还没人交稿：断点仍是上一轮
+    cfg, path = load_cfg(), record_file(d, 'transcript.md')
+    raw = Path(path).read_bytes()
+    offset = st.get('partial_offset')
+    if st.get('partial_round') != number or type(offset) is not int:
+        header = re.search(fr'(?m)^## 第 {number} 轮 · '.encode(), raw)
+        offset = header.start() if header else len(raw)
+    chunks, errors = [], []
+    for key, n in zip('abc', '甲乙丙'):
+        if not job.get(key):
+            continue
+        entry = saved.get(n) if isinstance(saved.get(n), dict) else {}
+        label = entry.get('label') or _label(job[key], cfg)
+        if 'text' not in entry:
+            failed = 'error' in entry and now_seats.get(key) == 'fail'
+            entry = entry if failed else {'error': ui_text(*STATE_LABELS['stopped'])}
+            errors.append(dict(entry, round=number, seat=n, label=label) if failed else None)
+        chunks.append(_statement_md(n, label, entry))
+    title = ('交叉质询' if number else '独立作答') + (' · ' + partial_label() if errors else '')
+    prefix = raw[:offset].decode('utf-8').replace('\r\n', '\n')
+    if not write_atomic(path, f'{prefix}\n## 第 {number} 轮 · {title}\n' + ''.join(chunks)):
+        raise CouncilError(ui_text('无法保存', 'Could not save', '저장할 수 없음') + f' · {path}')
+    return dict(partial_round=number, partial_offset=offset, seat_errors=[e for e in errors if e] or None)
+
+
+def _leave_ag_turn(rid, job):
+    """停掉的那一问还在 Antigravity 里写：这个话题以后换一段新对话，不等它，也不会和它混在一起。"""
+    jp = thread_paths(job['thread'])[0]
+    with topic_meta_lock(jp):
+        info = read_topic(jp) or {}
+        session = (info.get('sessions') or {}).get('antigravity') or {}
+        if (session.get('pending') or {}).get('job_id') == rid:
+            old = [x for x in (*(session.get('previous') or []), session.get('id')) if x]
+            info['sessions'].pop('antigravity')
+            if old:
+                info['sessions']['antigravity'] = {'previous': list(dict.fromkeys(old))}
+            save_topic(jp, info)
+            return True
+    return False
+
+
+def stop_job(d, by='panel'):
+    """用户按了停止：结束这一场的执行进程（它启动的引擎在它的作业对象里，随它一起结束），已经交的发言留着。
+    Antigravity 是用户自己开着的应用，不是我们启动的子进程：只是不再等它，left 里会写明。"""
+    with _decide(d, lambda st, job: '' if st['state'] == 'stopped' else _not_running(st)) as (d, st, job):
+        rid = os.path.basename(d)
+        if st['state'] == 'stopped':
+            return {'id': rid, 'state': 'stopped'}
+        if st.get('pid') and not _end_process(st['pid'], st.get('pid_birth')):
+            raise CouncilError(ui_text('没能停下执行进程，请稍后再试', 'Could not stop the runner. Try again shortly.',
+                                       '실행 프로세스를 멈추지 못했습니다. 잠시 후 다시 시도하세요.') + f' · PID {st["pid"]}')
+        live = rjson(record_file(d, 'live.json'))
+        live = live if isinstance(live, dict) else {}
+        try:
+            flow = _merged_flow(rid, live.get('flow') or [], st.get('flow') or [])
+        except CouncilError:
+            flow = st.get('flow') or []
+        st = dict(st, flow=flow)
+        rows = {row['seat']: row for row in job_now(job, st, live)['seats']}
+        try:
+            point = _close_round(d, job, st, {k: row['state'] for k, row in rows.items()})
+        except (CouncilError, OSError, UnicodeError) as exc:
+            _publish_failed(record_file(d, 'transcript.md'), exc)   # 进程已经结束，状态一定要写成已停止；发言仍在 round-N.json 里
+            point = {}
+        set_status(d, publish=False, state='stopped', progress=ui_text(*STATE_LABELS['stopped']), finished=now(), flow=flow, **point)
+        if live:
+            save_json(record_file(d, 'live.json'), dict(live, t=time.time(), act={}, flow=flow))
+        left = [row['id'] for row in rows.values() if row['state'] == 'write' and row['id'] == 'antigravity']
+        if job.get('thread') and (job.get('target') or {}).get('engine') == 'antigravity':
+            try:   # 看话题里的票据是不是这一问的，不看画面上的状态：时钟不准时状态可能算不出来
+                if _leave_ag_turn(rid, job):
+                    left = ['antigravity']
+            except (CouncilError, OSError) as exc:
+                _publish_failed(thread_paths(job['thread'])[0], exc)
+        version = result_version(rjson(record_file(d, 'status.json')) or {})
+    if version:
+        mark_seen([rid], by, {rid: version})   # 自己按的停止不算未读
+    _notify_live(d, time.time())
+    refresh(d)
+    return {'id': rid, 'state': 'stopped', **({'left': left[:1]} if left else {})}
+
+
+def wrapup_job(d):
+    """到此收尾：这一轮交完稿就由主持人总结，不再开新一轮。"""
+    def refuse(st, job):
+        if job.get('kind') != 'debate':
+            return ui_text('只有辩论可以提前收尾', 'Only debates can be wrapped up early', '토론만 일찍 마무리할 수 있습니다')
+        why = _not_running(st)
+        if not why and (st.get('progress_detail') or {}).get('stage') != 'round':
+            why = ui_text('现在没有正在进行的一轮', 'No round is in progress', '진행 중인 라운드가 없습니다')
+        if not why and 'phase_at' not in st:   # 旧版执行进程不认这个要求
+            why = ui_text('这一场是旧版本启动的，不能提前收尾', 'This session was started by an older version and cannot be wrapped up early',
+                          '이전 버전에서 시작한 회의라 일찍 마무리할 수 없습니다')
+        return why
+    with _decide(d, refuse) as (d, st, _):
+        set_status(d, publish=False, wrapup=True, wrapup_after=(st.get('progress_detail') or {}).get('round'))
+    _notify_live(d, time.time())
+    refresh(d)
+    return {'id': os.path.basename(d), 'state': st['state'], 'wrapping': True}
+
+
+def control_text(r):
+    """停止、到此收尾之后的一两行说明，命令行和 MCP 共用。"""
+    if r.get('wrapping'):
+        return ui_text('这一轮结束就收尾，不再开新一轮', 'The debate will wrap up after the current round', '이번 라운드가 끝나면 마무리합니다') + f' · {r["id"]}'
+    lines = [ui_text(*STATE_LABELS['stopped']) + f' · {r["id"]}']
+    if r.get('left'):
+        lines.append(ui_text('Antigravity 会在自己的窗口里写完这一条', 'Antigravity will finish this reply in its own window',
+                             'Antigravity는 자체 창에서 이 답변을 마저 작성합니다'))
+    d = os.path.join(REC_DIR, r['id'])
+    return '\n'.join(filter(None, (*lines, resume_hint(d, read_job_status(d)))))
+
+
+def _require_resume(d, st):
+    """这场辩论能不能接着跑，不能就报错。停止的总能接着跑：一份发言都没留下就从头开始。旧记录会在检查时补出断点（写进 st）。"""
+    if st['state'] in ('queued', 'running') and st.get('stale_reason') != 'exited':
+        raise CouncilError(ui_text('这一场还在进行中', 'This session is still running', '아직 진행 중인 회의입니다'))
+    if st['state'] != 'stopped':
+        return _require_runner_start(d, st)
+    if rjson_strict(record_file(d, 'job.json'), 'job.json ').get('kind') != 'debate':
+        raise CouncilError(ui_text('只有辩论可以接着跑', 'Only debates can be resumed', '토론만 이어서 진행할 수 있습니다'))
+
+
+def reopen_debate(d):
+    """准备接着跑：停止的辩论放回排队（换一个新的运行编号），出错和中断的原样留给执行进程认领。"""
+    def refuse(st, job):
+        try:
+            _require_resume(d, st.copy())
+        except (CouncilError, OSError) as exc:
+            if st['state'] in ENDED or st.get('stale_reason') in ('exited', 'unreadable'):
+                return ui_text('这场辩论没有可续跑的进度', 'No resumable debate checkpoint', '이어서 진행할 토론 기록이 없습니다')
+            return str(exc)
+    with _decide(d, refuse) as (d, st, _):
+        if st['state'] == 'stopped':
+            set_status(d, publish=False, state='queued', progress=ui_text(*STATE_LABELS['queued']), rejoin=True, pid=None, pid_birth=None,
+                       runner_claimed=None, submitter_pid=os.getpid(), submitter_birth=pid_birth(os.getpid()))
+    return d
+
+
+def resume_job(d):
+    d = reopen_debate(d)
+    spawn_runner(d)
+    return {'id': os.path.basename(d), 'state': 'queued'}
+
+
 def record_file(d, name):
     path = os.path.join(os.path.realpath(d), name)
-    if os.path.normcase(os.path.realpath(path)) != os.path.normcase(path):
-        raise CouncilError(ui_text('记录文件位置无效', 'Invalid record file location', '기록 파일 위치가 잘못되었습니다'))
+    real = os.path.realpath(path)
+    if os.path.normcase(real) != os.path.normcase(path):
+        # 文件刚被别的进程建出来时，realpath 会带着 \\?\ 前缀返回：这不是换了位置，去掉前缀再比
+        plain = lambda p: re.sub(r'(?i)^\\\\\?\\(?!unc\\)', '', os.path.normcase(p))
+        if plain(real) != plain(path):
+            raise CouncilError(ui_text('记录文件位置无效', 'Invalid record file location', '기록 파일 위치가 잘못되었습니다'))
     return path
 
 
@@ -4891,7 +5601,8 @@ def resolve(idarg, record_only=False):
     return d
 
 
-STATE_ZH = {'queued': '排队中', 'running': '进行中', 'done': '完成', 'error': '出错', 'interrupted': '已中断'}
+STATE_ZH = {'queued': '排队中', 'running': '进行中', 'done': '完成', 'error': '出错', 'interrupted': '已中断', 'stopped': '已停止'}
+ENDED = ('done', 'error', 'interrupted', 'stopped')   # 不会再变的状态。stopped 是用户自己按的停止，不是出错
 
 
 def _job_status(d, cfg, *, kind=None, started=None, snapshot=None):
@@ -4904,7 +5615,7 @@ def _job_status(d, cfg, *, kind=None, started=None, snapshot=None):
         return st
 
     st = read(snapshot)
-    if st['state'] not in ('done', 'error', 'interrupted') and os.path.isfile(record_file(d, 'terminal.json')):
+    if st['state'] not in ENDED and os.path.isfile(record_file(d, 'terminal.json')):
         terminal = rjson(record_file(d, 'terminal.json'))
         terminal = terminal if isinstance(terminal, dict) else {}
         completed = False
@@ -4914,7 +5625,7 @@ def _job_status(d, cfg, *, kind=None, started=None, snapshot=None):
                 kind = job.get('kind') if isinstance(job, dict) else ''
             name = {'ask': 'answer.md', 'debate': 'summary.md'}.get(kind)
             completed = name and os.path.isfile(record_file(d, name))
-        if completed or terminal.get('state') in ('error', 'interrupted'):
+        if completed or terminal.get('state') in ('error', 'interrupted', 'stopped'):
             recovered = {**st, **terminal}
             recovered.pop('stale_reason', None)
             recovered.pop('queue', None)
@@ -5016,7 +5727,7 @@ def read_job_status(d, cfg=None, *, kind=None, started=None, snapshot=None):
 
 STATE_LABELS = {'queued': ('排队中', 'Queued', '대기 중'), 'running': ('进行中', 'Running', '진행 중'),
                 'done': ('完成', 'Done', '완료'), 'error': ('出错', 'Error', '오류'),
-                'interrupted': ('已中断', 'Interrupted', '중단됨')}
+                'interrupted': ('已中断', 'Interrupted', '중단됨'), 'stopped': ('已停止', 'Stopped', '중지됨')}
 STATE_UNKNOWN = ('待核实', 'Unconfirmed', '확인 필요')
 
 
@@ -5102,10 +5813,10 @@ def export_result(d, job, out=None):
 
 
 def resume_hint(d, st):
-    if st.get('state') not in ('error', 'interrupted') and st.get('stale_reason') != 'exited':
+    if st.get('state') not in ('error', 'interrupted', 'stopped') and st.get('stale_reason') != 'exited':
         return ''
     try:
-        _require_runner_start(d, st.copy())   # 旧记录可能在检查时补出断点，不能改写展示用的状态。
+        _require_resume(d, st.copy())   # 旧记录可能在检查时补出断点，不能改写展示用的状态。
     except (CouncilError, OSError):
         return ''
     return ui_text('继续辩论', 'Resume debate', '토론 이어서 진행') + ' · council resume ' + os.path.basename(d)
@@ -5156,12 +5867,18 @@ def _result_body(d, st):
             with open(record_file(d, 'transcript.md'), encoding='utf-8') as fh:
                 text += '\n\n' + fh.read()
         return text
-    if st.get('state') == 'interrupted' or st.get('stale_reason') == 'exited':
+    if st.get('state') in ('interrupted', 'stopped') or st.get('stale_reason') == 'exited':
         rid = os.path.basename(d)
-        text = ui_text(f'会商已中断，运行进程已经退出。编号：{rid}',
-                       f'The session was interrupted. Its runner exited. ID: {rid}',
-                       f'회의가 중단되었고 실행 프로세스가 종료되었습니다. ID: {rid}')
-        if st.get('progress'):
+        stopped = st.get('state') == 'stopped'
+        text = (ui_text(f'会商已按要求停止，不是出错。用户没有要求就不要重新提交。编号：{rid}',
+                        f'The session was stopped on request. This is not an error. Do not resubmit it unless the user asks. ID: {rid}',
+                        f'요청에 따라 회의를 중지했습니다. 오류가 아닙니다. 사용자가 요청하지 않으면 다시 제출하지 마세요. ID: {rid}') if stopped else
+                ui_text(f'会商已中断，运行进程已经退出。编号：{rid}',
+                        f'The session was interrupted. Its runner exited. ID: {rid}',
+                        f'회의가 중단되었고 실행 프로세스가 종료되었습니다. ID: {rid}'))
+        if stopped and job.get('kind') == 'ask' and os.path.isfile(record_file(d, 'answer.md')):
+            text += '\n' + ui_text('回答已经写好', 'The answer had been written', '답변은 이미 작성되었습니다') + ' · ' + record_file(d, 'answer.md')
+        if st.get('progress') and not stopped:
             text += '\n' + ui_text('最后进度', 'Last progress', '마지막 진행 상태') + ' · ' + progress_text(st)
         transcript = record_file(d, 'transcript.md')
         record = transcript if os.path.isfile(transcript) else os.path.abspath(d)
@@ -5213,7 +5930,7 @@ def threads_text():
     if not os.path.isdir(TOPIC_DIR):
         return none
     rows = []
-    for f in sorted(glob.glob(os.path.join(TOPIC_DIR, '*.json')), key=os.path.getmtime, reverse=True):
+    for f in sorted(glob.glob(os.path.join(glob.escape(TOPIC_DIR), '*.json')), key=os.path.getmtime, reverse=True):
         t = read_topic(f)
         if t is None:
             rows.append(os.path.basename(f) + '　' + ui_text('话题记录无法读取', 'Topic record unreadable', '주제 기록을 읽을 수 없습니다', lang=lang))
@@ -5489,7 +6206,8 @@ def _ag_panel_fetch():
             for m in configs:
                 if ag_label_slug(str(m.get('label') or '')) == selected_id:
                     q = m.get('quotaInfo') or {}
-                    sample('model', q.get('remainingFraction'), q.get('resetTime'), m.get('label'))
+                    # 用完时它只给恢复时间、不带剩余：那就是 0，不能当成没读到、继续显示以前的数
+                    sample('model', q.get('remainingFraction', 0 if q.get('resetTime') else None), q.get('resetTime'), m.get('label'))
                     break
         except CouncilError:
             info['samples']['model']['error'] = 'rpc_failed'
@@ -5606,7 +6324,7 @@ def quota_view(data, now, *, raw=False):
     data = obj(data)
     selected = {e: {} for e in ('claude', 'codex', 'antigravity')}
 
-    def add(engine, k, used, at, reset, src, sample, name=''):
+    def add(engine, k, used, at, reset, src, sample, name='', length=None):
         at = _quota_time(at)
         if at is None or at > now or type(used) not in (int, float) or not 0 <= used <= 100:
             return
@@ -5620,6 +6338,9 @@ def quota_view(data, now, *, raw=False):
             return
         selected[engine][key] = dict(k=k, used=used if raw else round(used), at=at, reset=resets, stale_at=at + (900 if k == 'five_hour' else 3600),
                                       gone_at=resets or at + (18000 if k == 'five_hour' else 604800), src=src, name=key[2])
+        length = length or {'five_hour': 18000, 'weekly': 604800}.get(k)
+        if length:   # 窗口多长（秒）：和 reset 一起算出时间走到哪了。单个模型的窗口多长不一定知道，就不写
+            selected[engine][key]['len'] = length
         if key[0]:
             selected[engine][key]['account'] = hashlib.sha256(key[0].encode()).hexdigest()[:12]
 
@@ -5634,7 +6355,8 @@ def quota_view(data, now, *, raw=False):
             k, name = 'model', win.get('name') or field.removeprefix('seven_day_').title()
         else:
             continue
-        add('claude', k, win.get('used'), at, win.get('resets_at'), 'live', live, name)
+        add('claude', k, win.get('used'), at, win.get('resets_at'), 'live', live, name,
+            604800 if field.startswith('seven_day') else None)
 
     desk = obj(data.get('claude_quota'))
     for sample in desk.get('samples', []) if isinstance(desk.get('samples'), list) else [desk]:
@@ -5711,7 +6433,7 @@ def merge_job_status(summary, st, lang=None):
     s = dict(summary)
     for k in ('stale', 'stale_reason', 'ag_starting', 'progress_detail', 'verify_counts', 'queue', 'result_version', 'result_at'):
         s.pop(k, None)
-    for key in ('start_error_code', 'start_error_value', 'seat_errors'):
+    for key in ('start_error_code', 'start_error_value', 'seat_errors', 'cost'):
         s.pop(key, None)
         if key in st:
             s[key] = st[key]
@@ -5742,7 +6464,7 @@ def merge_job_status(summary, st, lang=None):
     return s
 
 
-def job_summary(d, cfg, *, readonly=False, status=None, job=None):
+def job_summary(d, cfg, *, readonly=False, status=None, job=None, find=None):
     if job is None:
         job = rjson(os.path.join(d, 'job.json'))
     if not job:
@@ -5758,7 +6480,7 @@ def job_summary(d, cfg, *, readonly=False, status=None, job=None):
     if st.get('request_id'):
         s['request_id'] = st['request_id']
     if job.get('thread') and not readonly:
-        s['thread_key'] = _summary_thread_key(job['thread'])
+        s['thread_key'] = (find or _summary_thread_key)(job['thread'])
     if isinstance(job.get('ref'), dict) and isinstance(job['ref'].get('id'), str) and job['ref']['id']:
         s['rf'] = job['ref']['id']   # 从哪条记录里选中一句交给另一位提问的
     if job.get('kind') == 'ask':
@@ -5802,6 +6524,269 @@ def job_summary(d, cfg, *, readonly=False, status=None, job=None):
                 s['delivery'] = {k: event[k] for k in ('id', 't', 'k', 'from', 'to')}
                 break
     return s
+
+
+# ---------------------------------------------------------------- 谁在做什么（now）
+# 全软件只在这里推断一次：面板数据.js、/api/live、设计预览都带着它，小窗也调用 job_now()。前端用 面板素材/状态.js 解释。
+# 只看传进来的字典；拿不准的字段一律不写，状态拿不准就是 unknown，绝不猜。时间都是秒。
+STANCES = {'pro': ('正方', 'For', '찬성'), 'con': ('反方', 'Against', '반대'), 'neutral': ('中立', 'Neutral', '중립')}
+_SEAT_KEYS = {'甲': 'a', '乙': 'b', '丙': 'c'}
+
+
+def _now_round(order, engines, flow, fresh):
+    """本轮各席：最后一串连续的 assign 是这一轮派的活，数它后面的交稿和出错。
+    返回 (这一轮从什么时候起, {席位: (状态, 从什么时候起)})。fresh 之前的派活是续跑前的，没交的算还没轮到。"""
+    end = len(flow)
+    while end and flow[end - 1]['k'] != 'assign':
+        end -= 1
+    start = end
+    while start and flow[start - 1]['k'] == 'assign':
+        start -= 1
+    batch, after = flow[start:end], flow[end:]
+    sent = {e['seat']: e for e in batch if e.get('seat') in engines}
+    if not sent:   # 旧流水不带席位：按成员对应，同一位成员占两席时按先后
+        for engine in dict.fromkeys(engines.values()):
+            own = [k for k in order if engines[k] == engine]
+            sent.update(zip(own, [e for e in batch if e['to'] == engine][-len(own):]))
+    back = {}
+    for e in after:
+        seat = e.get('seat')
+        if e['k'] == 'statement' and seat is None:
+            seat = next((k for k in order if k in sent and k not in back and engines[k] == e['from']), None)
+        if e['k'] in ('statement', 'error') and seat in engines:
+            back.setdefault(seat, e)
+    result = {}
+    for k in order:
+        e, r = sent.get(k), back.get(k)
+        if r and r['k'] == 'statement':
+            result[k] = 'done', r['t']
+        elif not sent:
+            result[k] = 'wait', None
+        elif e is None:   # 这一轮没再派给他：续跑时已经保存了他的发言
+            result[k] = 'done', _last_statement(k, engines, flow)
+        elif e['t'] < fresh:
+            result[k] = 'wait', None
+        else:
+            result[k] = ('fail', r['t']) if r else ('write', e['t'])
+    begun = [e['t'] for e in sent.values() if e['t'] >= fresh]
+    return (min(begun) if begun else None), result
+
+
+def _last_statement(seat, engines, flow):
+    alone = list(engines.values()).count(engines[seat]) == 1
+    return next((e['t'] for e in reversed(flow) if e['k'] == 'statement'
+                 and (e.get('seat') == seat or 'seat' not in e and alone and e['from'] == engines[seat])), None)
+
+
+def job_now(job, st, live=None, d=None, at=None):
+    """一场会商此刻的样子：谁在写、谁交了稿、第几轮、从什么时候起。
+
+    job 是 job.json，st 是 read_job_status() 或 job_status_readonly() 的结果，live 是 live.json；给了 d（记录目录）才判断能不能接着跑。
+    缺文件、旧格式、坏数据都不报错。"""
+    at = time.time() if at is None else at
+    job, st, live = (x if isinstance(x, dict) else {} for x in (job, st, live))
+
+    def when(value):
+        if isinstance(value, str):
+            try:
+                value = _ts(value)
+            except (OverflowError, OSError):
+                return None
+        # 电脑时钟往回拨过，刚记下的时间就会落在「以后」：一天以内照常算数，更远的是坏数据
+        return round(value, 3) if type(value) in (int, float) and 0 < value <= at + 86400 else None
+
+    def latest(*values):
+        return max(filter(None, map(when, values)), default=None)
+
+    def events(source):
+        flow = source.get('flow')
+        # 时间一律先取整到毫秒再比先后：别处的时间都取过整，差几十微秒的两件事不能因此比反
+        return [dict(e, t=when(e['t'])) for e in (flow if isinstance(flow, list) else ())
+                if isinstance(e, dict) and type(e.get('t')) in (int, float) and when(e['t'])
+                and all(isinstance(e.get(k), str) for k in ('k', 'from', 'to')) and isinstance(e.get('seat', ''), str)]
+
+    def part(source, key):
+        value = source.get(key)
+        return value if isinstance(value, dict) else {}
+
+    def count(value):
+        return value if type(value) is int and 0 <= value < 100000 else None
+
+    reason, state, kind = st.get('stale_reason'), st.get('state'), job.get('kind')
+    state = ('interrupted' if reason == 'exited' else 'unknown' if reason or not isinstance(state, str) or state not in STATE_ZH
+             else state)
+    if reason == 'unreadable' or kind not in ('ask', 'debate'):
+        return {'v': 1, 'state': state, 'phase': None, 'seats': []}
+    ended = state in ENDED
+    starting = state == 'running' and st.get('ag_starting') is True
+
+    def newest(rows):
+        tail = str(rows[-1].get('id')).rpartition(':')[2] if rows else ''
+        return (rows[-1]['t'], int(tail) if tail.isascii() and tail.isdecimal() and len(tail) < 19 else 0) if rows else (0, 0)
+
+    flow = max(events(live), events(st), key=newest)   # live.json 攒着写，可能比 status.json 旧半秒
+    acts, heard = part(live, 'act'), part(live, 'seen')
+    ns, fresh = job.get('created_ns'), when(st.get('attempt_at')) or 0
+    began = when(ns / 1e9 if type(ns) is int and 0 < ns < 10 ** 21 else None) or when(st.get('started')) or when(job.get('created'))
+    end = (when(st.get('result_at')) or when(st.get('finished'))) if ended else None
+    if state == 'interrupted' and not end:   # 进程没了，没人记下结束时间：取最后一次有动静
+        end = latest(st.get('updated'), flow[-1]['t'] if flow else None, *heard.values())
+    phase_at, app_at = when(st.get('phase_at')), when(st.get('ag_start_at'))
+    seats, failed = [], []
+
+    def last(kinds, seat=None, after=0):
+        return next((e for e in reversed(flow) if e['k'] in kinds and e['t'] >= after and seat in (None, e.get('seat'))), None)
+
+    def add(name, engine, role, what, since=None):
+        if not isinstance(engine, str) or not engine:
+            return
+        key = 'ask' if name == 'answer' else name
+        if what == 'write' and starting and engine == 'antigravity':
+            what, since = 'start', latest(since, app_at)
+        row, act = {'seat': name, 'id': engine, 'role': role, 'state': what}, part(acts, key)
+        if when(since):
+            row['since'] = when(since)
+        stance = part(job, 'stances').get(name)
+        if role == 'seat' and isinstance(stance, str) and stance in STANCES:
+            row['stance'] = stance
+        if what in ('write', 'start'):
+            busy = (state == 'running' and what == 'write' and type(act.get('t')) in (int, float)
+                    and when(act['t']) and at - act['t'] <= 60)
+            # 旧版的 live.json 没有 seen：续期的 t 只能证明程序还在，但总比误报「没动静」好
+            seen = latest(since, heard.get(key), act['t'] if busy and key not in heard else None)
+            if seen:
+                row['seen'] = seen
+            if busy and isinstance(act.get('k'), str):
+                row['doing'] = act['k']
+                if isinstance(act.get('l'), str) and act['l']:
+                    row['what'] = act['l']
+        elif what in ('done', 'fail'):
+            if 'since' in row:
+                row['seen'] = row['since']
+            if what == 'fail':
+                failed.append(engine)
+        seats.append(row)
+
+    out = {'v': 1, 'state': state, 'phase': None, 'round': 0, 'rounds': 0}
+    if kind == 'ask':
+        sent, act = last(('ask',)), part(acts, 'ask')
+        back = last(('answer',) if state == 'done' else ('error',))
+        since = None
+        if state == 'queued':
+            what = 'wait'
+        elif state == 'done':
+            what, since = 'done', back['t'] if back else end
+        elif state == 'error':   # 只有真发给他了、或他的程序没启动起来，才算他没答上
+            blamed = back and back.get('seat') == 'answer' or st.get('start_error_code') or sent and 'seat' not in sent
+            what, since = ('fail', back['t'] if back else end) if blamed else ('wait', None)
+        elif sent or act or starting:
+            what, since = 'write', sent['t'] if sent else act.get('since')
+        else:
+            what = 'wait'
+        out['phase'] = None if state in ('queued', 'done') else 'ask'
+        add('answer', part(job, 'target').get('engine'), 'answer', what, since)
+        try:
+            asker = job_asker(job)
+        except (AttributeError, TypeError):
+            asker = 'user'
+        if asker != 'user':
+            add('ask', asker, 'ask', 'wait')
+        phase_since = seats[0].get('since') if seats else None
+    else:
+        order = [k for k in 'abc' if isinstance(part(job, k).get('engine'), str)]
+        engines = {k: job[k]['engine'] for k in order}
+        detail = part(st, 'progress_detail')
+        stage, number = detail.get('stage'), count(detail.get('round'))
+        used = count(st.get('rounds_used'))
+        batch_at, now_seats = _now_round(order, engines, flow, fresh)
+        if state == 'queued' or state == 'done':
+            phase, number = None, used if state == 'done' else 0
+        elif stage in ('summary', 'verify'):
+            phase, number = stage, used if used is not None else count(st.get('partial_round'))
+        elif stage in ('round', 'partial') and number is not None:
+            if stage == 'round' and phase_at and batch_at and batch_at > phase_at:
+                number += 1   # 新一轮的活已经派出去，status.json 还差几十毫秒没写
+            phase = 'cross' if number else 'open'
+        else:
+            phase, number = 'open' if state == 'running' else None, 0
+        out.update(phase=phase, rounds=count(job.get('rounds')) or 0)
+        if number is None:
+            out.pop('round')   # 旧记录没写实际质询了几轮
+        else:
+            out['round'] = number
+        errors = {_SEAT_KEYS.get(e.get('seat')) for e in (st.get('seat_errors') if isinstance(st.get('seat_errors'), list) else ())
+                  if isinstance(e, dict) and isinstance(e.get('seat'), str) and e.get('round') == number}
+        for k in order:
+            if state == 'done':
+                what, since = 'done', _last_statement(k, engines, flow)
+            elif state == 'queued' or phase in ('summary', 'verify'):
+                what, since = 'wait', None
+            else:
+                what, since = now_seats[k]
+                if what in ('write', 'wait') and k in errors and ended:
+                    what, since = 'fail', None
+            add(k, engines[k], 'seat', what, since)
+        moderator = part(job, 'moderator')
+        if moderator:
+            replaced = part(st, 'moderator_used')
+            lost = 'moderator_used' in st and not replaced   # 三位都没总结成
+            summed = last(('summary',), after=phase_at if phase == 'summary' and phase_at else batch_at or 0)
+            broken = [e for e in flow if e['k'] == 'error' and e.get('seat') == 'mod' and e['t'] >= fresh]
+            what, since = 'wait', None
+            if phase == 'summary' or state == 'done':
+                if lost:
+                    what, since = 'fail', broken[-1]['t'] if broken else None
+                elif summed or state == 'done':
+                    what, since = 'done', summed['t'] if summed else None
+                elif phase_at or not fresh:
+                    what = 'write'
+                    since = latest(phase_at or max((t for t in (_last_statement(k, engines, flow) for k in order) if t), default=None),
+                                   broken[-1]['t'] if broken else None)
+            failed.extend(e['from'] for e in broken)
+            add('mod', (summed or {}).get('from') or (replaced or moderator).get('engine'), 'mod', what, since)
+        phase_since = (batch_at or fresh or began if phase in ('open', 'cross') else
+                       phase_at or max((e['t'] for e in flow if e['k'] in ('statement', 'summary')), default=None))
+        if phase == 'verify' and count(detail.get('done')) is not None and count(detail.get('total')) is not None:
+            out['verify'] = [detail['done'], detail['total']]
+    if starting and out['phase'] in ('ask', 'open') and {row['state'] for row in seats} & {'start', 'write', 'done'} == {'start'}:
+        out['state'] = 'starting'
+    since = end if ended else fresh or began if state == 'queued' else phase_since
+    times = dict(began=began, since=since,
+                 seen=end if ended else latest(began, since, flow[-1]['t'] if flow else None, *(row.get('seen') for row in seats),
+                                               st.get('updated') if out['phase'] == 'verify' else None))
+    out.update({k: when(v) for k, v in times.items() if when(v)})
+    out['seats'] = seats
+    ahead = count(part(st, 'queue').get('ahead'))
+    if state == 'queued' and ahead is not None:
+        out['ahead'] = ahead
+    if failed:
+        out['failed'] = list(dict.fromkeys(failed))
+    if st.get('wrapup') and state == 'running' and out['phase'] in ('open', 'cross'):
+        out['wrapping'] = True
+    if d and kind == 'debate' and state in ('error', 'interrupted', 'stopped'):
+        point = resume_point(d, st, len(order))
+        if point:
+            out['resume'] = point
+    return out
+
+
+def resume_point(d, st, size):
+    """这场辩论能从断点接着跑时，返回从哪里接、已经保存了几份发言；不能就返回 None。"""
+    st = st.copy()
+    try:
+        _require_resume(d, st)   # 旧记录可能在检查时补出断点，不能改写展示用的状态
+    except (CouncilError, OSError, ValueError, KeyError, TypeError):
+        return None
+    detail = st.get('progress_detail') if isinstance(st.get('progress_detail'), dict) else {}
+    number = st.get('partial_round')
+    if type(number) is not int:   # 停下时一份发言都没有：从头开始
+        return {'phase': 'open', 'round': 0, 'saved': 0}
+    if detail.get('stage') in ('summary', 'verify'):
+        return {'phase': detail['stage'], 'round': number, 'saved': (number + 1) * size}
+    if type(detail.get('round')) is int and detail['round'] >= number:
+        number = detail['round']
+    done = detail.get('done') if type(detail.get('done')) is int else 0
+    return {'phase': 'cross' if number else 'open', 'round': number, 'saved': number * size + min(max(done, 0), size)}
 
 
 _TURN_RE = re.compile(r'(?m)^## \d{4}-\d{2}-\d{2} (?!\d{2}:\d{2}:\d{2} · 带回 · )')   # 带回段落不算问答轮数
@@ -5864,7 +6849,7 @@ def _return_markdown(mp, note, *, repair=False):
     return _return_text(updated.decode('utf-8'))
 
 
-def add_topic_note(topic, text, source, files=None, engine=None, client=None, request_id=None, before_effect=None):
+def add_topic_note(topic, text, source, files=None, engine=None, client=None, request_id=None, before_effect=None, handoff_id=None):
     """给已有的话题追加一段"带回"：话题 md 里是 '## 时间 · 带回 · 来源' 加正文，话题 json 的 notes 里记一条。
     不算问答轮数；下次在这个话题里提问时，没看过它的成员会先看到它（见 run_ask）。"""
     text = _return_text(text).strip() if isinstance(text, str) else ''
@@ -5913,9 +6898,56 @@ def add_topic_note(topic, text, source, files=None, engine=None, client=None, re
             _append_topic_md(jp, mp, info, _note_markdown(entry))
         sender = prior or entry
         topic_flow(topic, 'return', flow_member(sender.get('engine') or sender['from']), info.get('asker') or 'user',
-                   request_id=request_id)
+                   request_id=request_id, handoff_id=handoff_id)
     refresh()
     return info.get('name') or topic
+
+
+def _replace_return_block(mp, old, new):
+    """话题 Markdown 里把 old 那一段带回换成 new（同一条，位置不变）。换过了就什么也不做；找不到原段才补写到末尾。"""
+    try:
+        raw = Path(mp).read_bytes()
+    except FileNotFoundError:
+        raw = b''
+    mark = _return_mark(old['request_id'])
+    if _note_markdown(new) + mark in _return_text(raw.decode('utf-8')):
+        return
+    pattern = rb'(?:\r\r\n|\r\n|\r(?!\r?\n)|\n)'.join(re.escape(s.encode()) for s in (_note_markdown(old) + mark).split('\n'))
+    found = list(re.finditer(pattern, raw))
+    if not found:
+        _return_markdown(mp, new, repair=True)
+        return
+    hit = found[-1]
+    newline = b'\r\n' if b'\r\n' in hit.group(0) else b'\n'
+    updated = raw[:hit.start()] + (_note_markdown(new) + mark).replace('\n', '\r\n' if newline == b'\r\n' else '\n').encode() + raw[hit.end():]
+    if not write_atomic(mp, updated):
+        raise CouncilError(ui_text('带回正文尚未写入', 'The returned update was not saved', '가져온 진행 내용을 저장하지 못했습니다'))
+
+
+def update_topic_note(topic, request_id, text):
+    """把已带回的那一条（按 request_id 找）改成新的全文：话题 json 和 Markdown 里仍是这一条，不新增。返回是否改了。
+    先改 Markdown 再改 json：中途断了，下一次重做同一步也不会出错。"""
+    text = _return_text(text).strip() if isinstance(text, str) else ''
+    if not 1 <= len(text) <= NOTE_MAX:
+        raise CouncilError(f'带回的内容要 1–{NOTE_MAX} 字。')
+    jp, mp, _ = thread_paths(topic)
+    if not os.path.exists(jp):
+        raise CouncilError(ui_text('找不到这个话题。', 'Topic not found.', '해당 주제를 찾을 수 없습니다.'))
+    with topic_meta_lock(jp):
+        info = read_topic(jp)
+        notes = info.get('notes') if info and isinstance(info.get('notes'), list) else []
+        note = next((n for n in notes if isinstance(n, dict) and n.get('request_id') == request_id), None)
+        if note is None:
+            raise CouncilError(ui_text('找不到这条带回。', 'Brought-back note not found.', '해당 가져오기를 찾을 수 없습니다.'))
+        if _return_text(note.get('text') or '').strip() == text:
+            return False
+        _replace_return_block(mp, note, dict(note, text=text))
+        note['text'] = text
+        info['updated'] = now()
+        save_topic(jp, info)
+    write_thread_view(topic)
+    refresh()
+    return True
 
 
 def _turn_engine(turn):
@@ -6201,7 +7233,8 @@ def _toml_servers(text):
             return servers if isinstance(servers, dict) else {}
     # 没有 tomllib（3.9/3.10）或解析失败：去掉注释后按段保守判断
     servers, current = {}, None
-    for line in text.splitlines():
+    lines = iter(text.splitlines())
+    for line in lines:
         stripped = line.strip()
         if stripped.startswith('#'):
             continue
@@ -6220,7 +7253,16 @@ def _toml_servers(text):
         if key[1] == 'enabled':
             current['enabled'] = not re.match(r'false\b', key[2])
         elif key[1] in ('command', 'args'):
-            current['args'] += [a or c for a, c in re.findall(r'"([^"]*)"|\'([^\']*)\'', key[2])]
+            value = key[2]
+            for _ in range(40):   # args 写成多行数组：读到方括号配平为止（最多 40 行，字符串里带方括号时不至于吞掉后面的段）
+                if value.count('[') <= value.count(']'):
+                    break
+                more = next(lines, None)
+                if more is None:
+                    break
+                if not more.strip().startswith('#'):
+                    value += '\n' + more
+            current['args'] += [a or c for a, c in re.findall(r'"([^"]*)"|\'([^\']*)\'', value)]
     return servers
 
 
@@ -6276,9 +7318,9 @@ def handoff_targets_info():
 
 def muse_reply_note(reply):
     """给 Muse 的回写要求（它读写本机文件，但不能调用 Roundbench）。"""
-    return ui_text(f'把完整回答（新结论、改过的文件、待定问题）写进文件 {reply}，UTF-8 编码；写完后最后一行单独写“{MUSE_END}”。写不了文件就把回答直接发在聊天里。',
-                   f'Write your complete answer (findings, changed files, open questions) to {reply} as UTF-8, and put \"{MUSE_END}\" alone on the last line when done. If you cannot write files, send the answer in the chat.',
-                   f'전체 답변(새 결론, 수정한 파일, 남은 질문)을 UTF-8로 {reply}에 쓰고, 끝나면 마지막 줄에 “{MUSE_END}”만 따로 적으세요. 파일을 쓸 수 없으면 답변을 채팅에 그대로 보내세요.')
+    return ui_text(f'把完整回答（新结论、改过的文件、待定问题）写进文件 {reply}，UTF-8 编码；写完后最后一行单独写 {MUSE_END}（不加引号和别的符号）。写不了文件就把回答直接发在聊天里。',
+                   f'Write your complete answer (findings, changed files, open questions) to {reply} as UTF-8, and put {MUSE_END} alone on the last line when done (no quotes or other symbols). If you cannot write files, send the answer in the chat.',
+                   f'전체 답변(새 결론, 수정한 파일, 남은 질문)을 UTF-8로 {reply}에 쓰고, 끝나면 마지막 줄에 {MUSE_END}만 따로 적으세요(따옴표나 다른 기호 없이). 파일을 쓸 수 없으면 답변을 채팅에 그대로 보내세요.')
 
 
 def handoff_footer(target, topic, has_tool, reply=None):
@@ -6650,11 +7692,16 @@ MUSE_END = '【完】'
 MUSE_PACKAGES_KEY = r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages'
 MUSE_INLINE_MAX = 30000          # 超过就让 Muse 先读简报文件
 MUSE_REPLY_MAX = 200000          # 回答文件字数上限
-MUSE_QUIET_SECONDS = 10          # 没有「【完】」时，文件这么久没变化也算写完
+MUSE_QUIET_SECONDS = 180         # 没有「【完】」时，文件这么久没变化才算写完（话题里带「可能不完整」的提示，文件再变会补成同一条）
+MUSE_FAIL_QUIET_SECONDS = 30     # 编码认不出的文件，这么久没变化才下结论
 MUSE_WAIT_DAYS = 14
-MUSE_GUEST_SECONDS = 3600   # 面板上最多显示「在干活」这么久：不知道用户有没有粘贴
+MUSE_GUEST_SECONDS = 3600        # 交出超过这么久还没带回：状态是 late（不再消失，一直列到收回或到期）
+MUSE_WATCH_SECONDS = 6 * 3600    # 带回之后继续看这么久：文件又变了，就把话题里的同一条改成新内容
+MUSE_SERVICE_SECONDS = 24 * 3600 # 等待中的交接让面板服务不因闲置退出的最长时间
+MUSE_RETURNS_MAX = 30
+MUSE_LEDGER_MAX = 200            # 登记表里最多留这么多条带回记录（等待中的从不删）
 _MUSE_CACHE = [None, 0.0]
-_MUSE_STABLE = {}                # 交接编号 → (大小, 修改时间, 首次看到的时刻)；只在内存里，重启后重新计时
+_MUSE_STABLE = {}                # 旧版的内存计时；现在计时写在登记表里（重启不丢），只为兼容老测试保留
 
 
 def muse_aumid():
@@ -6773,17 +7820,31 @@ def _handoff_muse(brief, topic, title, sender, request_id, before_effect):
     r.update(launched=True, state='delivered')
     handoff_id = uuid.uuid4().hex[:12]
     flow_id = ''
+    noted = False
     try:
-        note_handoff(name, 'muse', path, '', request_id=request_id, extra={'id': handoff_id, 'reply_file': reply})
+        note_handoff(name, 'muse', path, '', request_id=request_id, extra={'id': handoff_id, 'reply_file': reply, 'from': sender})
+        noted = True
     except Exception as exc:
         _publish_failed(path, exc)
     try:
         flow_id = topic_flow(name, 'handoff', sender, 'muse', request_id=request_id) or ''
     except Exception as exc:
         _publish_failed(path, exc)
+    if not muse_aumid():   # 没装 Muse：它写不了回答文件，不登记成「在干活」，回答要用户手动带回
+        r['reply_watch'] = False
+        return r
     try:
-        muse_register({'id': handoff_id, 'topic': name, 'brief_file': path, 'reply_file': reply, 'at': now(),
-                       'ts': time.time(), 'flow_id': flow_id, 'from': sender})
+        info = read_topic(jp) or {}
+        item = {'id': handoff_id, 'topic': name, 'brief_file': path, 'reply_file': reply, 'at': now(), 'ts': _muse_now(), 'flow_id': flow_id,
+                'from': sender, 'topic_created': info.get('created'), 'key': os.path.splitext(os.path.basename(jp))[0], 'noted': noted}
+        for attempt in range(3):
+            try:
+                muse_register(item)
+                break
+            except Exception:
+                if attempt == 2:
+                    raise
+                time.sleep(0.3)
     except Exception as exc:
         _publish_failed(path, exc)
         r['reply_watch'] = False
@@ -6799,22 +7860,139 @@ def muse_result_text(r):
                     'Muse를 열지 못했습니다. 직접 열고 아래 글을 붙여 넣으세요.'))
     return '\n'.join([head, ui_text('话题：', 'Topic: ', '주제: ') + r['topic'],
                       ui_text('回答文件：', 'Reply file: ', '답변 파일: ') + r['reply_file'],
-                      ui_text('内容会发到 Meta。', 'The text is sent to Meta.', '내용은 Meta로 전송됩니다.'), '', r['text']])
+                      ui_text('内容会发到 Meta。', 'The text is sent to Meta.', '내용은 Meta로 전송됩니다.'),
+                      *([ui_text(f'回答不会自动带回，要自己带回：Muse 写好后，请在话题「{r["topic"]}」里点“带回”，选 Muse 并粘贴。',
+                                 f'The reply will not be brought back automatically. When Muse is done, open “{r["topic"]}”, choose Bring back, select Muse and paste it.',
+                                 f'답변이 자동으로 돌아오지 않습니다. Muse가 끝나면 「{r["topic"]}」 주제에서 가져오기를 눌러 Muse를 선택하고 붙여 넣으세요.')]
+                        if r.get('reply_watch') is False else []), '', r['text']])
+
+
+def _muse_now():
+    """交接的所有计时（登记、安静、期限、迟到）都读这里；测试可以换成假时钟。"""
+    return time.time()
 
 
 def _muse_registry():
     return os.path.join(HANDOFF_DIR, 'muse待收回.json')
 
 
-def _muse_items():
-    data = rjson(_muse_registry())
-    items = data.get('items') if isinstance(data, dict) else None
-    return [i for i in items if isinstance(i, dict) and isinstance(i.get('id'), str)] if isinstance(items, list) else []
+# 一份交接的状态（登记表里的一项）：
+#   等待 out（回答文件还没出现）→ writing（出现了、没写完）→ 带回 returned（话题里有了完整的一条）
+#   或 failed（话题里留了一条说明，带文件路径）；等不到的：late（超过 60 分钟，仍然等）→ 14 天后 failed（expired）。
+#   话题被删、换成同名新话题、用户已手动带回：不用再等，直接去掉（没有带回记录）。
+#   returned / failed 之后再看 MUSE_WATCH_SECONDS：文件又变了，就把话题里的同一条改成新内容（不新增）。
+#   登记表里 status 为空＝还在等；status 为 returned / failed 的留作带回记录（muse_returns），14 天后清掉。
+#   项里的 obs＝[大小, 修改时间, 首次看到这个样子的时间]：判断「安静了多久」，写在文件里，换进程、重启都不丢。
+def _muse_path_ok(path):
+    return (isinstance(path, str) and path.endswith('.回答.md')
+            and os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(os.path.abspath(HANDOFF_DIR)))
+
+
+def _muse_valid(i):
+    return isinstance(i, dict) and isinstance(i.get('id'), str) and isinstance(i.get('topic'), str) and isinstance(i.get('reply_file'), str)
+
+
+def _muse_rebuild():
+    """登记表坏了：从各话题 json 里的 handoffs（交给 muse 的那几条）和 notes（带回的）重建。只取 14 天内的。"""
+    items, at = [], _muse_now()
+    try:
+        names = [n for n in os.listdir(TOPIC_DIR) if n.endswith('.json')]
+    except OSError:
+        return items
+    for n in names:
+        info = read_topic(os.path.join(TOPIC_DIR, n))
+        if not info or not isinstance(info.get('name'), str):
+            continue
+        notes = {x.get('request_id'): x for x in info.get('notes') or [] if isinstance(x, dict) and isinstance(x.get('request_id'), str)}
+        for h in info.get('handoffs') or []:
+            if not (isinstance(h, dict) and h.get('to') == 'muse' and isinstance(h.get('id'), str) and isinstance(h.get('reply_file'), str)):
+                continue
+            ts = _ts(h.get('at'))
+            if ts is None or at - ts > MUSE_WAIT_DAYS * 86400:
+                continue
+            item = {'id': h['id'], 'topic': info['name'], 'brief_file': h.get('file') or '', 'reply_file': h['reply_file'], 'at': h.get('at'),
+                    'ts': ts, 'flow_id': '', 'from': h.get('from') or '', 'topic_created': info.get('created'), 'key': n[:-5]}
+            done = notes.get('muse-' + h['id'])
+            if done:
+                item['status'] = 'returned'
+                item['res'] = {'at': _ts(done.get('at')) or ts, 'sha': _muse_sha(done.get('text')), 'final': True}
+            elif ('muse-fail-' + h['id']) in notes:
+                continue   # 失败的说明已在话题里，不必再等
+            items.append(item)
+    return items
+
+
+def _muse_sha(text):
+    return hashlib.sha256(_return_text(str(text or '')).strip().encode('utf-8')).hexdigest()[:16]
+
+
+def _muse_load(*, repair=False, tries=6):
+    """读登记表（list）。读不出来（被占用、损坏）抛 CouncilError，绝不返回空表去覆盖它。
+    repair=True（调用方要持有登记锁）：损坏的先存一份 .坏-时间 再从话题重建；缺字段的项存档后去掉。"""
+    path = _muse_registry()
+    for attempt in range(tries):
+        try:
+            with open(path, 'rb') as f:
+                raw = f.read()
+            break
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            if attempt + 1 == tries:
+                raise CouncilError(ui_text('Muse 登记文件暂时读不出来，这次没有改它：', 'The Muse registry cannot be read right now, so nothing was changed: ',
+                                           'Muse 등록 파일을 지금 읽을 수 없어 변경하지 않았습니다: ') + path) from exc
+            time.sleep(0.15)
+    try:
+        data = json.loads(raw.decode('utf-8-sig'))
+        items = data.get('items') if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise ValueError('items')
+    except (ValueError, UnicodeDecodeError) as exc:
+        if not repair:
+            raise CouncilError(ui_text('Muse 登记文件损坏：', 'The Muse registry is damaged: ', 'Muse 등록 파일이 손상되었습니다: ') + path) from exc
+        _muse_archive(path)
+        rebuilt = _muse_rebuild()
+        _muse_save(rebuilt)
+        return rebuilt
+    good = [i for i in items if _muse_valid(i)]
+    if repair and len(good) != len(items):
+        _muse_archive(path)   # 有缺字段的项：留一份原样的，再去掉它们
+        _muse_save(good)
+    return good
+
+
+def _muse_archive(path):
+    """复制（不是改名）：先留住原样，登记表随后由新内容原子替换。"""
+    base = path + dt.datetime.now().strftime('.坏-%Y%m%d-%H%M%S')
+    dest = base
+    while os.path.lexists(dest):
+        dest = base + '-' + uuid.uuid4().hex[:8]
+    try:
+        shutil.copy2(path, dest)
+    except OSError as exc:
+        raise CouncilError(ui_text('Muse 登记文件损坏，存档失败：', 'The Muse registry is damaged and could not be archived: ',
+                                   'Muse 등록 파일이 손상되었고 보관하지 못했습니다: ') + path) from exc
+    return dest
+
+
+_MUSE_LAST = [None]   # 最近一次读到的登记表：一时读不到（被占用）时，小窗和面板沿用它
+
+
+def _muse_items(strict=False):
+    """登记表里的全部项（等待中的和带回记录）。strict=True 读不出来就抛错；否则沿用上一次读到的。"""
+    try:
+        items = _muse_load(tries=6 if strict else 1)
+    except CouncilError:
+        if strict:
+            raise
+        return list(_MUSE_LAST[0] or [])
+    _MUSE_LAST[0] = items
+    return items
 
 
 def _muse_save(items):
     if items:
-        save_json(_muse_registry(), {'v': 1, 'items': items})
+        save_json(_muse_registry(), {'v': 2, 'items': items})
     else:
         try:
             os.remove(_muse_registry())
@@ -6825,24 +8003,84 @@ def _muse_save(items):
 def muse_register(item):
     os.makedirs(HANDOFF_DIR, exist_ok=True)
     with file_lock(_muse_registry() + '.lock'):
-        _muse_save([i for i in _muse_items() if i['id'] != item['id']] + [item])
+        items = _muse_load(repair=True)   # 读不出来就抛错：这一份没登记成，别的绝不受影响
+        items = [i for i in items if i['id'] != item['id']]
+        for gone in [i for i in items if i.get('status')][:max(0, len(items) + 1 - MUSE_LEDGER_MAX)]:
+            items.remove(gone)   # 只清最旧的带回记录
+        _muse_save(items + [item])
     _muse_guests_changed()
 
 
+def _muse_waiting(items):
+    return [i for i in items if not i.get('status')]
+
+
 def muse_guests(at=None):
-    """正在替我们干活的外来成员（目前只有 Muse）：登记着还没收回的交接。超过 60 分钟没回答就不再列出（仍照常等待收回）。"""
-    at = time.time() if at is None else at
+    """正在替我们干活的外来成员（目前只有 Muse）：登记着还没带回的交接。
+    out＝只知道文字复制了、应用打开了；writing＝回答文件已经出现、还没写完；late＝交出超过 60 分钟还没带回（一直列到收回、14 天到期）。"""
+    at = _muse_now() if at is None else at
     out = []
-    for item in _muse_items():
+    for item in _muse_waiting(_muse_items()):
         since = item.get('ts')
-        if type(since) not in (int, float) or not 0 <= at - since <= MUSE_GUEST_SECONDS or not isinstance(item.get('topic'), str):
+        if type(since) not in (int, float) or not _muse_valid(item):
             continue
-        guest = {'id': 'muse', 'state': 'working', 'topic': item['topic'], 'job': 'topic-' + thread_key(item['topic']),
-                 'since': int(since), 'handoff': item['id']}
+        since = min(since, at)   # 时钟往回拨过：当作刚交出，不让它消失
+        if at - since > MUSE_WAIT_DAYS * 86400:
+            continue
+        seen, state = since, 'out'
+        if _muse_path_ok(item['reply_file']):
+            try:
+                st = os.stat(item['reply_file'])
+                if stat.S_ISREG(st.st_mode) and st.st_size > 0:
+                    state, seen = 'writing', min(max(since, st.st_mtime), at)
+            except OSError:
+                pass
+        if at - since > MUSE_GUEST_SECONDS and not (state == 'writing' and at - seen <= 60):
+            state = 'late'
+        guest = {'id': 'muse', 'state': state, 'topic': item['topic'], 'job': 'topic-' + thread_key(item['topic']),
+                 'since': int(since), 'seen': int(seen), 'handoff': item['id']}
         if isinstance(item.get('from'), str) and item['from']:
             guest['from'] = item['from']   # 交出方（成员编号或 user）：小屋里让它做交接、等待的动作
         out.append(guest)
     return out
+
+
+def muse_returns(at=None):
+    """带回记录（面板数据的 returns）：最近 30 条、14 天内；话题已删的不列。失败的带 fail 和 path；未读的带 u。"""
+    at = _muse_now() if at is None else at
+    seen = read_seen()
+    since = seen.get('since')
+    out = []
+    for item in _muse_items():
+        res = item.get('res')
+        if not item.get('status') or not isinstance(res, dict) or not _muse_valid(item) or type(res.get('at')) not in (int, float):
+            continue
+        t = res['at']
+        if at - t > MUSE_WAIT_DAYS * 86400:
+            continue
+        key = item.get('key')
+        if not isinstance(key, str) or not key:
+            try:
+                key = thread_key(item['topic'])
+            except CouncilError:
+                continue
+        if not os.path.exists(os.path.join(TOPIC_DIR, key + '.json')):
+            continue
+        entry = {'id': 'ret-' + item['id'], 'from': 'muse', 'topic': item['topic'], 'key': key, 't': int(t),
+                 'to': item.get('from') if isinstance(item.get('from'), str) and item.get('from') else 'user'}
+        if res.get('fail'):
+            entry.update(fail=res['fail'], path=item['reply_file'])
+        if since and t >= since and entry['id'] not in (seen.get('ids') or {}):
+            entry['u'] = 1
+        out.append(entry)
+    out.sort(key=lambda e: (-e['t'], e['id']))
+    return out[:MUSE_RETURNS_MAX]
+
+
+def muse_service_needed(at=None):
+    """面板服务闲置退出前问一句：还有没带回、没过一天的交接就别退（过了一天的，下一次任何 Roundbench 调用会顺手收）。"""
+    at = _muse_now() if at is None else at
+    return any(type(i.get('ts')) in (int, float) and at - i['ts'] <= MUSE_SERVICE_SECONDS for i in _muse_waiting(_muse_items()))
 
 
 def _muse_guests_changed():
@@ -6855,119 +8093,357 @@ def _muse_guests_changed():
         _publish_failed(PANEL_DATA, exc)
 
 
-def _muse_read_reply(item):
-    """('wait', '') 还没写完；('done', 正文)；('fail', 原因)。只读登记的那个确切文件。"""
+def muse_sync_panel():
+    """登记里有交接、面板数据里却没有 guests / returns（旧版进程把文件覆盖成了旧格式）：重写一次。返回是否写了。"""
+    if is_preview() or not os.path.exists(_muse_registry()) or not _muse_items():
+        return False
+    try:
+        with open(PANEL_DATA, encoding='utf-8') as f:
+            text = f.read()
+    except OSError:
+        return False
+    if '"guests"' in text and '"returns"' in text:
+        return False
+    try:
+        return bool(write_panel())
+    except Exception as exc:
+        return _publish_failed(PANEL_DATA, exc)
+
+
+_MUSE_OPP = [0.0]
+
+
+def collect_muse_opportunistic():
+    """任何 Roundbench 调用（提问、查状态、看话题、列表）开头顺手收一次，面板服务没开也照样带回。
+    没有登记表就什么也不读；3 秒内只做一次。"""
+    if is_preview() or not os.path.exists(_muse_registry()):
+        return 0
+    at = time.monotonic()
+    if 0 <= at - _MUSE_OPP[0] < 3:
+        return 0
+    _MUSE_OPP[0] = at
+    done = 0
+    try:
+        done = collect_muse_replies()
+    except Exception as exc:
+        _publish_failed(_muse_registry(), exc)
+    try:
+        muse_sync_panel()
+    except Exception as exc:
+        _publish_failed(PANEL_DATA, exc)
+    return done
+
+
+_MUSE_MARKS = (MUSE_END, '[完]', '［完］')
+_MUSE_DECOR = '"\'“”‘’「」『』*_`~ \t。.!！-—>•·'
+
+
+def _muse_split_marker(text):
+    """(正文, 是否写了结束标记)。标记在最后一个非空行：两边的引号、星号、句号都不算；后面多一行 ``` 也认。"""
+    lines = _return_text(text).rstrip().split('\n')
+    fenced = False
+    while lines and (not lines[-1].strip() or set(lines[-1].strip()) == {'`'} and len(lines[-1].strip()) >= 3):
+        fenced = fenced or bool(lines[-1].strip())
+        lines.pop()
+    if not lines or lines[-1].strip(_MUSE_DECOR).replace(' ', '') not in _MUSE_MARKS:
+        return text, False
+    lines.pop()
+    if fenced:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if lines and set(lines[-1].strip()) == {'`'} and len(lines[-1].strip()) >= 3:
+            lines.pop()
+    return '\n'.join(lines).rstrip(), True
+
+
+def _muse_korean_default():
+    try:
+        import ctypes
+        return ctypes.windll.kernel32.GetACP() == 949
+    except Exception:
+        return False
+
+
+def _muse_decode(raw):
+    """(文本, 末尾被截断) 或 (None, False)。认：带 BOM 的 UTF-8/16/32；没有 BOM 的 UTF-8；没有 BOM 的 UTF-16（空字节多）；GBK；CP949。
+    不完整的末尾字节不当成错：写到一半的文件不会被误读成别的编码。"""
+    import codecs
+
+    def run(encoding):
+        d = codecs.getincrementaldecoder(encoding)('strict')
+        text = d.decode(raw, final=False)
+        return text, bool(d.getstate()[0])
+
+    try:
+        if raw.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+            return run('utf-32')
+        if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            return run('utf-16')
+        if raw and raw.count(0) * 5 >= len(raw):
+            return run('utf-16-le' if raw[1::2].count(0) >= raw[0::2].count(0) else 'utf-16-be')
+    except UnicodeDecodeError:
+        return None, False
+    try:
+        return run('utf-8-sig')
+    except UnicodeDecodeError:
+        pass
+    results = {}
+    for encoding in ('gb18030', 'cp949'):
+        try:
+            results[encoding] = run(encoding)
+        except UnicodeDecodeError:
+            pass
+    if not results:
+        return None, False
+    zh, ko = results.get('gb18030'), results.get('cp949')
+    if zh and ko:
+        # 两种都读得通：韩文字节按 GBK 读成一堆生僻汉字，中文字节按 CP949 读成零散的韩文和汉字夹杂。
+        # 文字够长就看韩文占多少；太短认不准，就按本机系统编码（PowerShell 的 > 和 Set-Content 写的正是它）。
+        letters = [ch for ch in ko[0].replace(MUSE_END, '') if ch.isalpha() and not ch.isascii()]
+        hangul = sum('가' <= ch <= '힣' for ch in letters)
+        korean = hangul * 100 >= len(letters) * 90 if len(letters) >= 8 else _muse_korean_default()
+        pick = ko if korean else zh
+    else:
+        pick = zh or ko
+    return (None, False) if '\x00' in pick[0] else pick
+
+
+def _muse_reason(code, path):
+    here = ui_text('回答文件：', 'Reply file: ', '답변 파일: ') + path
+    reason = {
+        'link': ui_text('回答文件是链接或特殊文件，没有读取', 'The reply file is a link or special file and was not read', '답변 파일이 링크 또는 특수 파일이라 읽지 않았습니다'),
+        'size': ui_text(f'回答文件超过 {MUSE_REPLY_MAX} 字，没有读取', f'The reply file is over {MUSE_REPLY_MAX} characters and was not read',
+                        f'답변 파일이 {MUSE_REPLY_MAX}자를 넘어 읽지 않았습니다'),
+        'encoding': ui_text('回答文件的编码认不出来（能认 UTF-8、UTF-16、GBK、CP949）', 'The reply file encoding was not recognised (UTF-8, UTF-16, GBK and CP949 are supported)',
+                            '답변 파일의 인코딩을 알 수 없습니다 (UTF-8, UTF-16, GBK, CP949 지원)'),
+        'empty': ui_text(f'回答文件里只有结束标记“{MUSE_END}”，没有内容', f'The reply file has only the end marker “{MUSE_END}” and no content',
+                         f'답변 파일에 종료 표시 “{MUSE_END}”만 있고 내용이 없습니다'),
+        'expired': ui_text(f'等了 {MUSE_WAIT_DAYS} 天，Muse 还没有写出回答', f'Waited {MUSE_WAIT_DAYS} days and Muse has not written a reply',
+                           f'{MUSE_WAIT_DAYS}일을 기다렸지만 Muse가 답변을 쓰지 않았습니다'),
+    }[code]
+    return reason + '\n' + here
+
+
+def _muse_look(item, at):
+    """看一眼登记的那个回答文件（只读这个确切的文件）。返回：
+    ('wait', None, sig) 还没有可收的；('ok', (正文, 是否有结束标记), sig)；('fail', 原因代码, sig)。
+    顺手把「这个样子首次看到的时间」记在 item['obs'] 里，用来判断安静了多久。"""
     path = item.get('reply_file')
-    if (not isinstance(path, str) or not path.endswith('.回答.md')
-            or os.path.normcase(os.path.dirname(os.path.abspath(path))) != os.path.normcase(os.path.abspath(HANDOFF_DIR))):
-        return 'fail', ui_text('回答文件位置无效', 'Invalid reply file location', '답변 파일 위치가 올바르지 않습니다')
+    if not _muse_path_ok(path):
+        return 'fail', 'link', None
     try:
         st = os.lstat(path)
-    except FileNotFoundError:
-        return 'wait', ''
     except OSError:
-        return 'wait', ''
+        return 'wait', None, None
     if stat.S_ISLNK(st.st_mode) or getattr(st, 'st_file_attributes', 0) & 0x400 or not stat.S_ISREG(st.st_mode):
-        return 'fail', ui_text('回答文件是链接或特殊文件，没有读取', 'The reply file is a link or special file and was not read',
-                               '답변 파일이 링크 또는 특수 파일이라 읽지 않았습니다')
+        return 'fail', 'link', None
+    sig = [st.st_size, st.st_mtime_ns]
     if st.st_size == 0:
-        return 'wait', ''
+        return 'wait', None, sig
     if st.st_size > MUSE_REPLY_MAX * 4:
-        return 'fail', ui_text(f'回答文件超过 {MUSE_REPLY_MAX} 字，没有读取', f'The reply file is over {MUSE_REPLY_MAX} characters and was not read',
-                               f'답변 파일이 {MUSE_REPLY_MAX}자를 넘어 읽지 않았습니다')
+        return 'fail', 'size', sig
+    obs = item.get('obs')
+    if not (isinstance(obs, list) and len(obs) == 3 and obs[:2] == sig and type(obs[2]) in (int, float)):
+        first = at if isinstance(obs, list) else min(at, st.st_mtime)   # 第一次看到：文件早就不动了就从它的修改时间算
+        item['obs'] = obs = sig + [first]
+    elif obs[2] > at + 300:
+        obs[2] = at   # 时钟往回拨过
+    quiet = max(0.0, at - obs[2])
     try:
         raw = Path(path).read_bytes()
+        after = os.lstat(path)
     except OSError:
-        return 'wait', ''
-    key = (st.st_size, st.st_mtime_ns)
-    seen = _MUSE_STABLE.get(item['id'])
-    if not seen or seen[:2] != key:
-        seen = _MUSE_STABLE[item['id']] = (*key, time.monotonic())
-    try:
-        text = raw.decode('utf-8-sig')
-    except UnicodeDecodeError:
-        text = None
-    quiet = time.monotonic() - seen[2] >= MUSE_QUIET_SECONDS
-    if text is not None and len(text) > MUSE_REPLY_MAX:
-        return 'fail', ui_text(f'回答文件超过 {MUSE_REPLY_MAX} 字，没有读取', f'The reply file is over {MUSE_REPLY_MAX} characters and was not read',
-                               f'답변 파일이 {MUSE_REPLY_MAX}자를 넘어 읽지 않았습니다')
-    if text is not None and text.rstrip().endswith(MUSE_END):
-        return 'done', text.rstrip()[:-len(MUSE_END)].strip()
-    if not quiet:
-        return 'wait', ''
+        return 'wait', None, sig
+    if [after.st_size, after.st_mtime_ns] != sig or len(raw) != sig[0]:
+        return 'wait', None, sig   # 读的时候又变了：下一轮再看
+    text, cut = _muse_decode(raw)
     if text is None:
-        return 'fail', ui_text('回答文件不是 UTF-8 编码', 'The reply file is not UTF-8', '답변 파일이 UTF-8이 아닙니다')
-    return ('done', text.strip()) if text.strip() else ('wait', '')
+        return ('fail', 'encoding', sig) if quiet >= MUSE_FAIL_QUIET_SECONDS else ('wait', None, sig)
+    if len(text) > MUSE_REPLY_MAX:
+        return 'fail', 'size', sig
+    body, final = _muse_split_marker(text)
+    final = final and not cut
+    if final:
+        if body.strip():
+            return 'ok', (body.strip(), True), sig
+        return ('fail', 'empty', sig) if quiet >= MUSE_QUIET_SECONDS else ('wait', None, sig)
+    if not text.strip():
+        return 'wait', None, sig
+    return ('ok', (text.strip(), False), sig) if quiet >= MUSE_QUIET_SECONDS else ('wait', None, sig)
+
+
+def _muse_fit(item, text, warn=''):
+    """带回的正文放进话题：太长就截断并写明完整内容在哪个文件；没有结束标记的加一句提示。"""
+    path = item['reply_file']
+    limit = NOTE_MAX - (len(warn) + 2 if warn else 0)
+    if len(text) > limit:
+        tail = '\n\n' + ui_text(f'…（回答较长，完整内容在 {path}）', f'… (long reply; full text in {path})', f'… (긴 답변입니다. 전체 내용은 {path})')
+        text = text[:limit - len(tail)].rstrip() + tail
+    return text + ('\n\n' + warn if warn else '')
+
+
+def _muse_unfinished(item):
+    path = item['reply_file']
+    return ui_text(f'（没有看到结束标记“{MUSE_END}”，回答可能不完整。回答文件：{path}）',
+                   f'(No end marker “{MUSE_END}” was seen, so the reply may be incomplete. Reply file: {path})',
+                   f'(종료 표시 “{MUSE_END}”가 없어 답변이 불완전할 수 있습니다. 답변 파일: {path})')
+
+
+def _muse_put(item, text, failure=False):
+    """把这一条放进话题：没有就新增；已经有（上次没来得及记登记）而文字不同，就改成新文字，同一条。返回 'new' / 'updated' / 'same'。"""
+    source = 'Roundbench' if failure else 'Muse'
+    rid = ('muse-fail-' if failure else 'muse-') + item['id']
+    jp, mp, _ = thread_paths(item['topic'])
+
+    def prior():
+        info = read_topic(jp) or {}
+        return next((n for n in info.get('notes') or [] if isinstance(n, dict) and n.get('request_id') == rid), None)
+    old = prior()
+    if old is not None and _muse_sha(old.get('text')) != _muse_sha(text):
+        update_topic_note(item['topic'], rid, text)
+        return 'updated'
+    if old is not None and _return_markdown(mp, old) is not None:
+        return 'same'
+    try:   # 没有就新增；话题里已经有、只是正文文件上次没写上的，再调一次只补缺的那部分，不会重复
+        add_topic_note(item['topic'], text, source, engine=None if failure else 'muse', request_id=rid,
+                       handoff_id=None if failure else item.get('flow_id') or None)
+    except CouncilError:
+        note = prior()
+        if note is None or _return_markdown(mp, note) is None:
+            raise   # 正文还没写进去（文件正被占用）：留着，下一轮再补
+        _publish_failed(jp, 'return flow')   # 带回已经存进话题，只是传递记录没写上：不重来、不重复
+    return 'new' if old is None else 'same'
+
+
+_MUSE_TOPIC = {}   # 话题 json 路径 -> (签名, 内容)：每 10 秒看一遍等待中的交接，话题没变就不重新解析
+
+
+def _muse_topic_info(jp):
+    sig = _sig(jp)[0]
+    if sig is None:
+        return None
+    hit = _MUSE_TOPIC.get(jp)
+    if hit and hit[0] == sig:
+        return hit[1]
+    info = read_topic(jp)
+    if len(_MUSE_TOPIC) > 64:
+        _MUSE_TOPIC.clear()
+    _MUSE_TOPIC[jp] = (sig, info)
+    return info
 
 
 def _muse_already_returned(item, info, items):
     """用户已经手动带回过这次交接：流水里有指向它的带回，或只有这一份待收回时话题里已有交接之后的 Muse 带回。"""
     key = 'topic-' + thread_key(item['topic'])
     try:
-        flow = (rjson(record_file(record_file(REC_DIR, key), 'live.json')) or {}).get('flow') or []
+        live = rjson(record_file(record_file(REC_DIR, key), 'live.json'))
+        flow = live.get('flow') if isinstance(live, dict) else []
+        flow = flow if isinstance(flow, list) else []
     except CouncilError:
         flow = []
     if item.get('flow_id') and any(isinstance(e, dict) and e.get('k') == 'return' and e.get('handoff_id') == item['flow_id'] for e in flow):
         return True
-    alone = sum(1 for i in items if i.get('topic') == item['topic']) == 1
+    alone = sum(1 for i in _muse_waiting(items) if i.get('topic') == item['topic']) == 1
     # 自动收回的带回（编号以 muse- 开头）属于别的交接，不能算成这一次的
     return alone and any(isinstance(n, dict) and n.get('engine') == 'muse' and not str(n.get('request_id') or '').startswith('muse-')
                          and str(n.get('at') or '') >= str(item.get('at') or '~') for n in info.get('notes') or [])
 
 
-def _muse_note(item, text, failure=False):
-    source = 'Roundbench' if failure else 'Muse'
-    rid = ('muse-fail-' if failure else 'muse-') + item['id']
-    if len(text) > NOTE_MAX:
-        tail = '\n\n' + ui_text(f'…（回答较长，完整内容在 {item["reply_file"]}）', f'… (long reply; full text in {item["reply_file"]})',
-                                f'… (긴 답변입니다. 전체 내용은 {item["reply_file"]})')
-        text = text[:NOTE_MAX - len(tail)].rstrip() + tail
-    add_topic_note(item['topic'], text, source, engine=None if failure else 'muse', request_id=rid)
+def _muse_replaced(item, info):
+    """话题被删掉、又建了同名的新话题：创建时间不同，或话题里已经没有这一份交接的记录（记录只留最近 50 条，满了就不用这一条）。"""
+    if item.get('topic_created') is not None and info.get('created') != item['topic_created']:
+        return True
+    hs = info.get('handoffs') if isinstance(info.get('handoffs'), list) else []
+    return bool(item.get('noted')) and len(hs) < 50 and not any(isinstance(h, dict) and h.get('id') == item['id'] for h in hs)
+
+
+def _muse_step(item, items, at):
+    """处理一份交接（item 可能被原地改动）。返回 (还要留的 item 或 None, 新带回了几条)。"""
+    status, res = item.get('status'), item.get('res') if isinstance(item.get('res'), dict) else {}
+    done_at = res.get('at') if type(res.get('at')) in (int, float) else at
+    if status:
+        if at - done_at > MUSE_WAIT_DAYS * 86400:
+            return None, 0   # 带回记录到期
+        if at - done_at > MUSE_WATCH_SECONDS:
+            return item, 0   # 观察期过了：只留作记录（话题删了，muse_returns 自己不列）
+    jp = thread_paths(item['topic'])[0]
+    info = _muse_topic_info(jp)
+    if info is None:
+        return None, 0   # 话题被删了
+    if _muse_replaced(item, info):
+        return None, 0   # 同名的新话题：旧任务的回答不属于它
+    if status:
+        try:
+            st = os.lstat(item['reply_file'])
+            if res.get('sig') == [st.st_size, st.st_mtime_ns]:
+                return item, 0   # 文件没变：不用读
+        except OSError:
+            return item, 0
+        kind, a, sig = _muse_look(item, at)
+        if kind == 'ok':
+            body, final = a
+            text = _muse_fit(item, body, '' if final else _muse_unfinished(item))
+            _muse_put(item, text)
+            item['status'] = 'returned'
+            item['res'] = {'at': done_at if status == 'returned' else at, 'sig': sig, 'sha': _muse_sha(text), 'final': final}
+            return item, int(status == 'failed')
+        return item, 0
+    if _muse_already_returned(item, info, items):
+        return None, 0
+    kind, a, sig = _muse_look(item, at)
+    if kind == 'wait':
+        since = item.get('ts')
+        if type(since) in (int, float) and at - since > MUSE_WAIT_DAYS * 86400:
+            kind, a = 'fail', 'expired'
+        else:
+            return item, 0
+    if kind == 'ok':
+        body, final = a
+        text = _muse_fit(item, body, '' if final else _muse_unfinished(item))
+        _muse_put(item, text)
+        item['status'] = 'returned'
+        item['res'] = {'at': at, 'sig': sig, 'sha': _muse_sha(text), 'final': final}
+    else:
+        text = ui_text('Muse 的回答没有收回：', 'Muse reply was not collected: ', 'Muse 답변을 가져오지 못했습니다: ') + _muse_reason(a, item['reply_file'])
+        _muse_put(item, text, failure=True)
+        item['status'] = 'failed'
+        item['res'] = {'at': at, 'sig': sig, 'sha': _muse_sha(text), 'fail': a}
+    return item, 1
 
 
 def collect_muse_replies():
-    """serve 的周期任务：收回 Muse 写好的回答。没有待收回的交接就什么也不读。返回收回（含失败留言）的条数。"""
+    """收回 Muse 写好的回答（面板服务每 10 秒一次，任何 Roundbench 调用也会顺手来一次）。
+    没有登记表就什么也不读。返回新收回（含失败说明）的条数。一份出错不影响别的；话题暂时写不进就留着下次再试。"""
     if is_preview() or not os.path.exists(_muse_registry()):
         return 0
     try:
-        lock = file_lock(_muse_registry() + '.lock', wait=False)
-        with lock:
-            items = _muse_items()
-            keep, done = [], 0
+        with file_lock(_muse_registry() + '.lock', wait=False):
+            items = _muse_load(repair=True)
+            before = json.dumps(items, sort_keys=True)
+            at, keep, done, failed = _muse_now(), [], 0, None
             for item in items:
                 try:
-                    verdict = _muse_collect_one(item, items)
-                except (CouncilError, OSError, ValueError):
-                    verdict = 'wait'   # 暂时写不进话题（被占用等）：保留，下个周期再试
-                if verdict == 'wait':
+                    new, n = _muse_step(item, items, at)
+                except Exception as exc:   # 暂时写不进话题（被占用等）、话题文件异常：留着，下个周期再试
                     keep.append(item)
-                else:
-                    _MUSE_STABLE.pop(item['id'], None)
-                    done += verdict == 'done'
-            if keep != items:
+                    failed = failed or exc
+                    continue
+                if new is not None:
+                    keep.append(new)
+                done += n
+            changed = json.dumps(keep, sort_keys=True) != before
+            if changed:
                 _muse_save(keep)
-                _muse_guests_changed()
-            return done
+            if failed is not None:
+                _publish_failed(_muse_registry(), failed)
     except TopicBusy:
         return 0
-
-
-def _muse_collect_one(item, items):
-    """'done'：已收回；'gone'：不用再等（话题没了、已手动带回、超时）；'wait'：继续等。失败原因已留言也算 'done'。"""
-    jp = thread_paths(item['topic'])[0]
-    info = read_topic(jp) if os.path.exists(jp) else None
-    if info is None:
-        return 'gone'
-    if _muse_already_returned(item, info, items):
-        return 'gone'
-    kind, body = _muse_read_reply(item)
-    if kind == 'wait':
-        return 'gone' if time.time() - float(item.get('ts') or 0) > MUSE_WAIT_DAYS * 86400 else 'wait'
-    if kind == 'fail':
-        _muse_note(item, ui_text('Muse 的回答没有收回：', 'Muse reply was not collected: ', 'Muse 답변을 가져오지 못했습니다: ') + body, failure=True)
-    else:
-        _muse_note(item, body)
-    return 'done'
+    except (CouncilError, OSError) as exc:
+        _publish_failed(_muse_registry(), exc)
+        return 0
+    if changed:
+        _muse_guests_changed()   # 放开锁再重写面板数据：正要登记新交接的进程不用等它
+    return done
 
 
 def _legacy_topic_hints():
@@ -7133,7 +8609,10 @@ class _SeenLock:
         return not owner.isdigit() or not pid_alive(owner)
 
     def __enter__(self):
-        for _ in range(self.wait if type(self.wait) is int and self.wait > 1 else 40 if self.wait else 2):
+        tries = self.wait if type(self.wait) is int and self.wait > 1 else 40 if self.wait else 2
+        end = time.monotonic() + tries * .05
+        while True:
+            tries -= 1
             try:
                 with open(self.path, 'x', encoding='ascii') as owner:
                     owner.write(str(os.getpid()))
@@ -7143,12 +8622,13 @@ class _SeenLock:
                 try:
                     if time.time() - os.path.getmtime(self.path) > 10 and self._owner_gone():
                         os.remove(self.path)   # 持锁的进程没了、或锁文件内容不是进程号
-                        continue
+                        if self.wait or tries > 0:
+                            continue
                 except OSError:
                     pass
-                if not self.wait:
+                if not self.wait or time.monotonic() >= end:
                     break
-                time.sleep(0.05)
+                time.sleep(random.uniform(.004, .03))   # 间隔有长有短：几个进程同时来，不会总撞在一起让谁一直排不上
             except OSError:
                 break
         return self
@@ -7208,8 +8688,9 @@ def ensure_seen():
                 and os.access(path, os.W_OK)):
             return True
         with _SeenLock(path, wait=10) as lock:   # 最多约 0.5 秒：同时首次建账时让一让，不拖住提问
-            if not lock.ok:
-                return _seen_unavailable(path, 'lock')
+            if not lock.ok:   # 只是没抢到锁（别的进程正在写）：沿用已有的账本，这一次不写；不能把账本标成「不可用」，不然这个进程的未读数一直是 0
+                _publish_failed(path, 'lock')
+                return False
             if not initialized and not os.path.exists(config):
                 with file_lock(config + '.lock'):
                     if not os.path.exists(config) and not os.path.exists(config + '.bak'):
@@ -7250,7 +8731,7 @@ def require_seen():
 
 def result_version(st):
     state = 'interrupted' if st.get('stale_reason') == 'exited' else st.get('state')
-    if state in ('done', 'error', 'interrupted'):
+    if state in ENDED:
         stamp = st.get('attempt_id') or st.get('finished') or st.get('updated') or st.get('started') or ''
         return st.get('result_version') or f'{state}:{stamp}'
 
@@ -7366,7 +8847,7 @@ def is_unread(summary, seen=None):
     seen = read_seen() if seen is None else seen
     since = seen.get('since')
     s = summary or {}
-    if not since or not s.get('id'):
+    if not since or not s.get('id') or s.get('state') == 'stopped':   # 停下来的没有新结果可看
         return False
     version = result_version(s)
     if not version:
@@ -7460,7 +8941,7 @@ def _returned_handoff(history, sender):
     return next(iter(pending)) if len(pending) == 1 and not unmatched else None
 
 
-def topic_flow(topic, k, sender, target, request_id=None):
+def topic_flow(topic, k, sender, target, request_id=None, handoff_id=None):
     """独立交接没有问答任务。把这条传递按话题单独保存，避免和正在答题的 runner 抢写。"""
     key = 'topic-' + (thread_key(topic) if topic else uuid.uuid4().hex)
     directory = record_file(REC_DIR, key)
@@ -7486,7 +8967,7 @@ def topic_flow(topic, k, sender, target, request_id=None):
                      (request_id, k, sender, target))
             data['flow'] = flow
             if not retry:
-                handoff_id = _returned_handoff(flow, sender) if k == 'return' else None
+                handoff_id = (handoff_id or _returned_handoff(flow, sender)) if k == 'return' else None
                 event = append_flow(data, k, sender, target)
                 if handoff_id:
                     event['handoff_id'] = handoff_id
@@ -7568,7 +9049,27 @@ _LIVE_SCAN_LOCK = threading.Lock()
 
 @functools.lru_cache(maxsize=4)
 def _live_candidates(root):
-    return {'signature': None, 'known': set(), 'watch': set(), 'last': 0}
+    # alive：见过它在跑的 → 发现它没了的时刻；over：已经结束的 → status.json 的签名、结束和签收的时间
+    return {'signature': None, 'known': set(), 'watch': set(), 'last': 0, 'alive': {}, 'over': {}}
+
+
+def _long_over(root, name, stamp, over):
+    """这一条早就结束、也没有刚签收，实况里不会有它。status.json 没动过就不重读；有一点拿不准都返回 False，走完整的核对。"""
+    path = os.path.join(root, name, 'status.json')
+    try:
+        sig = _plain_sig(path)
+        hit = over.get(name)
+        if not hit or hit[0] != sig:
+            st, end = rjson(path) if sig else None, None
+            if not isinstance(st, dict) or st.get('state') not in ENDED:
+                return False
+            end = st.get('finished') or st.get('updated')
+            hit = sig, end if type(end) in (int, float) else _ts(end), st.get('fetched_at')
+            if _settled(sig):
+                over[name] = hit
+        return not any(type(t) in (int, float) and 0 <= stamp - t <= 20 for t in hit[1:])
+    except (CouncilError, OSError, ValueError, OverflowError):
+        return False
 
 
 def _recent_live(root, stamp, seconds):
@@ -7626,7 +9127,30 @@ def checked_live_snapshot(path, job, status, terminal):
     if not terminal:
         current = time.time()
         data['act'] = {seat: a for seat, a in acts.items() if -5 <= current - a['t'] <= 60}
+    return _with_now(data, os.path.dirname(path), status)
+
+
+def _with_now(data, directory, status):
+    """给一场实况带上 now。没有 job.json 的（话题里的交接）不带。"""
+    path = os.path.join(directory, 'job.json')
+    sig = _plain_sig(path)
+    if sig:
+        try:
+            job = _panel_record_json(path, sig, _settled(sig))
+        except ValueError:
+            job = None
+        data['now'] = job_now(job, status, data, directory)
+    data.pop('seen', None)   # 已经算进 now
     return data
+
+
+def _quiet_live(directory, status, stamp):
+    """还没有 live.json 的（排队、刚启动、没开始就停了）：用 status.json 拼出同样形状的一条，不编造活动。"""
+    rid = os.path.basename(directory)
+    data = _with_now({'v': 1, 'id': rid, 't': stamp, 'seats': {}, 'act': {},
+                      'flow': _merged_flow(rid, status.get('flow') or [])}, directory, status)
+    json.dumps(data, allow_nan=False)
+    return data if 'now' in data else None
 
 
 def live_snapshot(rec_dir=None):
@@ -7640,23 +9164,31 @@ def live_snapshot(rec_dir=None):
             cache['known'].clear()
             cache['signature'] = None
         cache['last'] = time.monotonic()
+        try:
+            recent = _recent_live(root, stamp, 20)
+        except CouncilError:
+            recent = set()
         signature = _sig(root)
         if signature != cache['signature']:
             with os.scandir(root) if os.path.isdir(root) else nullcontext(()) as entries:
                 names = {e.name for e in entries if e.is_dir(follow_symlinks=False) and not _is_reparse(e.stat(follow_symlinks=False))}
             cache['watch'].intersection_update(names)
-            cache['watch'].update(names - cache['known'])
+            for key in ('alive', 'over'):
+                cache[key] = {k: v for k, v in cache[key].items() if k in names}
+            cache['watch'].update(k for k in names - cache['known'] - cache['watch']
+                                  if k in recent or not _long_over(root, k, stamp, cache['over']))
             cache.update(signature=signature, known=names)
-        try:
-            recent = _recent_live(root, stamp, 20)
-        except CouncilError:
-            recent = set()
         for key in cache['watch'] | recent:
             job_dir = os.path.join(root, key)
             st = job_status_readonly(job_dir)
             active = st['state'] in ('queued', 'running') and st.get('stale_reason') not in ('exited', 'unreadable')
             if active:
                 cache['watch'].add(key)
+                cache['alive'][key] = None
+            gone = False
+            if st.get('stale_reason') == 'exited' and key in cache['alive']:   # 刚才还在跑，进程突然没了：再带 20 秒，画面马上知道它中断了
+                cache['alive'][key] = cache['alive'][key] or stamp
+                gone = stamp - cache['alive'][key] <= 20
             if st['state'] == 'unknown':
                 try:
                     if 0 <= stamp - os.path.getmtime(job_dir) <= 20:
@@ -7667,8 +9199,9 @@ def live_snapshot(rec_dir=None):
             end = end if type(end) in (int, float) else _ts(end)
             receipt = st.get('fetched_at')
             late = type(receipt) in (int, float) and 0 <= stamp - receipt <= 20
-            if not active and not (end and 0 <= stamp - end <= 20 or late or key in recent):
+            if not active and not (end and 0 <= stamp - end <= 20 or late or key in recent or gone):
                 cache['watch'].discard(key)
+                cache['alive'].pop(key, None)
                 continue
             try:
                 path = record_file(job_dir, 'live.json')
@@ -7677,7 +9210,10 @@ def live_snapshot(rec_dir=None):
             if not _within(path, root) or st['state'] not in STATE_ZH:
                 continue
             try:
-                jobs[key] = checked_live_snapshot(path, key, st, not active)
+                data = (checked_live_snapshot(path, key, st, not active) if os.path.exists(path)
+                        else _quiet_live(job_dir, st, stamp))
+                if data:
+                    jobs[key] = data
             except (ValueError, OverflowError, RecursionError, CouncilError):
                 continue
     return {'t': stamp, 'jobs': jobs, 'guests': _safe_guests(stamp)}
@@ -7686,6 +9222,13 @@ def live_snapshot(rec_dir=None):
 def _safe_guests(at=None):
     try:
         return muse_guests(at)
+    except Exception:
+        return []
+
+
+def _safe_returns():
+    try:
+        return muse_returns()
     except Exception:
         return []
 
@@ -7719,7 +9262,7 @@ def _publish_failed(path, error=None):
     return False
 
 
-@functools.lru_cache(maxsize=256)
+@functools.lru_cache(maxsize=4096)   # 要放得下全部话题：每次按顺序轮一遍，少一个位置就一次也用不上
 def _panel_topic(path, signature):
     info = _topic_info(rjson(path))
     if (info is None or any(info.get(k) is not None and not isinstance(info[k], str)
@@ -7739,15 +9282,72 @@ def _topic_root(directory):
     return root
 
 
-def _summary_thread_key(name):
+def _summary_thread_key(name, root=None):
     try:
-        return thread_key(name, _topic_root(TOPIC_DIR))
+        return thread_key(name, root or _topic_root(TOPIC_DIR))
     except Exception as exc:
         _publish_failed(os.path.join(TOPIC_DIR, slug(name, 40)), exc)
         return None
 
 
-def _published_topics(projects=None):
+_TOPIC_KEYS = [(None, {})]   # (全部话题文件的名字、时间和大小, {话题名: 话题键})
+
+
+def _thread_finder():
+    """给一批记录找话题键。话题文件一点没变就沿用上次找到的，有任何变化（改名、新建、删除）都重新找。"""
+    try:
+        with os.scandir(TOPIC_DIR) as entries:
+            mark = [(e.name, (st := e.stat(follow_symlinks=False)).st_mtime_ns, st.st_size) for e in entries if e.name.endswith('.json')]
+    except OSError:
+        mark = []
+    mark.append((TOPIC_DIR, 0, 0))
+    before, known = _TOPIC_KEYS[0]
+    if before != mark:
+        known = {}
+        if _settled(*(row[1:] for row in mark)):
+            _TOPIC_KEYS[0] = mark, known
+    root = []
+
+    def find(name):
+        if not isinstance(name, str):
+            return _summary_thread_key(name)
+        key = known.get(name)
+        if key is None:
+            if not root:
+                try:
+                    root.append(_topic_root(TOPIC_DIR))
+                except (OSError, ValueError):
+                    root.append(None)
+            key = _summary_thread_key(name, root[0])
+            if key is not None:   # 找不出来可能只是那一刻话题文件被占着，不记
+                known[name] = key
+        return key
+    return find
+
+
+def _maybe_busy(summaries, unread=()):
+    """可能正被占着的话题键：提问还没结束、状态不明，或十分钟内才结束（写完结果还要收尾）的。其他话题没有程序会占着，不必逐个试锁。
+    有这两天动过、却读不出来的记录时说不准是哪个话题，返回 None：全部试一遍。"""
+    at = time.time()
+    for name in unread:
+        try:
+            if abs(at - os.lstat(os.path.join(REC_DIR, name)).st_mtime) < 2 * 86400:
+                return None
+        except OSError:
+            pass   # 刚被删掉
+    recent, keys = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at - 600)), set(_HELD_TOPICS)
+    for s in summaries:
+        if s.get('thread'):
+            end = s.get('finished') or s.get('updated')
+            if s.get('state') not in ENDED or not isinstance(end, str) or end >= recent:
+                if not s.get('thread_key'):
+                    return None
+                keys.add(s['thread_key'])
+    return keys
+
+
+def _published_topics(projects=None, busy=None):
+    """busy：可能被占着的话题键（见 _maybe_busy），只去抢它们的锁；None 是全部试一遍。"""
     try:
         root = _topic_root(TOPIC_DIR)
         files = glob.glob(os.path.join(glob.escape(root), '*.json'))
@@ -7770,7 +9370,7 @@ def _published_topics(projects=None):
         try:
             topic = _panel_topic(path, sig)
             key = topic['key']
-            row = dict(topic, turns=topic_file_turns(key, root=root), busy=topic_busy(key))
+            row = dict(topic, turns=topic_file_turns(key, root=root), busy=topic_busy(key, busy is None or key in busy))
             if projects is not None:
                 row.pop('file')
                 row.update(engine=next(iter(row['sessions']), None), projects=projects.get(key, []), flow=_topic_history(key))
@@ -7789,7 +9389,7 @@ def _panel_flow(path, signature):
     if not signature:
         return None
     try:
-        source = _panel_record_json(path, signature)
+        source = _panel_record_json(path, signature, _settled(signature))
     except ValueError:
         return None
     flow = source.get('flow')
@@ -7830,6 +9430,9 @@ def _publish_script(path, text):
     return _publish_failed(path)
 
 
+_NOW_VOLATILE = re.compile(r'"seen": [\d.]+(?:, "doing": "[^"]*")?(?:, "what": "(?:[^"\\]|\\.)*")?')
+
+
 def write_panel():
     if not PANEL_ON:
         return False
@@ -7837,20 +9440,25 @@ def write_panel():
         cfg = load_cfg()
         require_seen()
         seen = read_seen()
-        jobs, total = [], 0
+        jobs, total, unread, older = [], 0, [], None
         if os.path.isdir(REC_DIR):
             names = _record_names(contained=True)
             total = len(names)
             recent_receipts = _recent_live(REC_DIR, time.time(), 600)
             selected = list(dict.fromkeys([*(n for n in names if n in recent_receipts), *names[:300]]))
             selected_ids = set(selected[:300])
-            for n in (name for name in names if name in selected_ids):
+            older = next((n for n in names if n not in selected_ids), None)
+            names = [n for n in names if n in selected_ids]
+            for n, s in zip(names, _summaries(names, cfg)):
+                if not s:
+                    unread.append(n)
                 directory = os.path.join(REC_DIR, n)
-                s = job_summary_cached(directory, cfg, scanned=True)
                 if s:
                     recent = _ts(s.get('finished') or s.get('updated'))
                     item = dict(flag_unread(s, seen))
                     active = s['state'] in ('queued', 'running') and s.get('stale_reason') != 'exited'
+                    if 'now' in item and not active and not -5 <= time.time() - (recent or _ts(s.get('started')) or 0) <= NOW_KEEP:
+                        del item['now']
                     if active or n in recent_receipts or recent and 0 <= time.time() - recent <= 600:
                         for filename in (('live.json', 'status.json') if active else ('status.json',)):
                             try:
@@ -7862,7 +9470,10 @@ def write_panel():
                                 break
                         item['flow'] = flow or []
                     jobs.append(item)
-        threads = _published_topics()
+        # 没进这一批的记录都早就过了排队和作答的时限（最高强度的作答时限是 4 倍，见 call_limit），才能肯定它们都不在跑
+        longest = sum(v * n for k, n in (('queue_timeout_seconds', 1), ('call_timeout_seconds', 4)) if type(v := cfg['limits'].get(k)) in (int, float))
+        settled = not older or (_rec_epoch(older) or time.time()) < time.time() - 2 * max(86400, longest)
+        threads = _published_topics(busy=_maybe_busy(jobs, unread) if settled else None)
         ps = panel_state()
         ag = ag_panel_info()
         cl = claude_live_cached()
@@ -7875,7 +9486,9 @@ def write_panel():
                 'claude_live': {k: v for k, v in (cl or {}).items() if k != 'ts'},
                 'claude_quota': claude_plan_usage(),
                 'panel': panel_prefs(cfg), 'moderator': (cfg.get('debate') or {}).get('moderator'),
+                'debate': debate_defaults(cfg),   # v4.12：「开一场」辩论的默认席位、主持人和轮数
                 'guests': _safe_guests(),   # v4.11.1：正在干活的外来成员；没有时是 []
+                'returns': _safe_returns(),   # v4.12：Muse 带回（或没能带回）的记录，最近 30 条；没有时是 []
                 'agents': agents_list(),   # v4.1：当前接入的成员（按界面顺序）；旧面板不认这个字段，照样能读
                 'nav': ps.get('nav'),
                 'defaults': {'codex': f"{cfg['codex']['model']} · {cfg['codex']['effort']}",
@@ -7886,7 +9499,8 @@ def write_panel():
         if isinstance(data['claude_quota'], dict) and 'samples' in data['claude_quota']:
             data['claude_quota'] = {k: v for k, v in data['claude_quota'].items() if k != 'samples'} or None
         text = 'window.COUNCIL_DATA = ' + json.dumps(data, ensure_ascii=False) + ';\n'
-        same = lambda t: re.sub(r'"generated": "[^"]*"', '', t, count=1)
+        # now 里的「最后动静、正在做什么」一直在变，每秒由 /api/live 送；只有它们变了，不算内容变了
+        same = lambda t: _NOW_VOLATILE.sub('', re.sub(r'"generated": "[^"]*"', '', t, count=1))
         if same(text) != same(_old_panel_script(PANEL_DATA, 'window.COUNCIL_DATA')):   # 内容没变就不重写：面板（尤其手机）不用重新下载
             return _publish_script(PANEL_DATA, text)
         _PANEL_FALLBACK.pop(PANEL_DATA, None)
@@ -7920,9 +9534,12 @@ def record_view_js(d, st=None):
         v['ag_starting'] = True
     if type(st.get('omitted')) is int and st['omitted'] > 0:
         v['omitted'] = st['omitted']
-    for field in ('project', 'project_after', 'flow', 'progress_detail', 'queue', 'export_error', 'start_error_code', 'start_error_value', 'seat_errors'):
+    for field in ('project', 'project_after', 'flow', 'progress_detail', 'queue', 'export_error', 'start_error_code', 'start_error_value', 'seat_errors',
+                  'cost'):
         if field in st:
             v[field] = st[field]
+    if job.get('stances'):
+        v['stances'] = job['stances']
     if job.get('project_dir') or job.get('cwd'):
         v['project_dir'] = job.get('project_dir') or job['cwd']
     if job.get('kind') == 'ask':
@@ -8072,7 +9689,7 @@ def open_panel(open_browser=True, serve=True, app=False, goto=None):
                 ok = _publish_failed(dest, exc)
             if not ok:
                 failures.append(dest)
-        for f in glob.glob(os.path.join(TOPIC_DIR, '*.json')):
+        for f in glob.glob(os.path.join(glob.escape(TOPIC_DIR), '*.json')):
             dest = os.path.splitext(f)[0] + '.view.js'
             try:
                 ok = ensure_thread_view(os.path.splitext(os.path.basename(f))[0])
@@ -8096,8 +9713,8 @@ def open_panel(open_browser=True, serve=True, app=False, goto=None):
 # 只放不常变的字段（不放进度、更新时间），所以只在新增、完成、删除、保留标记变化时才变；内容没变不重写。
 # 只由面板服务（有人在看时每 10 秒检查一次，删除、保留之后马上写）和 council panel 写，别的进程不写它。
 PANEL_INDEX = os.path.join(HOME, '面板索引.js')
-_SUM_CACHE = {}       # 记录文件夹 → (job.json、status.json 的签名, 摘要)
-_TXT_CACHE = {}       # 文件 → (签名, 由它算出来的值)：结论摘录、话题轮数、话题信息
+_SUM_CACHE = {}       # 记录文件夹 → 已结束记录的 (签名, 摘要, summary.md 的签名, 算出来的时刻, 读的时候文件是不是已经定了)，见 _record_summary
+_TXT_CACHE = {}       # 文件 → (签名, 由它算出来的值, 读的时候文件是不是已经定了)：结论摘录
 _TXT_USED = set()     # 这一次生成索引用到的文件；没用到的（记录、话题已删除）从缓存里去掉
 _IDX_LOCK = threading.Lock()
 _IDX_LAST = {}        # 上次写出的 面板索引.js：文件签名和去掉 generated 后的内容（不用每次重读文件来比较）
@@ -8115,7 +9732,7 @@ def _sig(*paths):
     return tuple(out)
 
 
-@functools.lru_cache(maxsize=512)
+@functools.lru_cache(maxsize=4096)
 def _topic_turn_count(path, signature):
     return topic_turns(_read(path, strict=True))
 
@@ -8133,11 +9750,14 @@ def _cached_file(path, fn, read=_read, *, record=False):
     # all_summaries 已核对目录。即便命中也要排除链接，真正打开摘录前再完整解析路径。
     sig = (_plain_sig(path),) if record else _sig(path)
     hit = _TXT_CACHE.get(path)
-    if hit and hit[0] == sig:
+    if hit and hit[0] == sig and (hit[2] or not _settled(*sig)):
         return hit[1]
+    settled = _settled(*sig)
     source = record_file(*os.path.split(path)) if record else path
     v = fn(read(source))
-    _TXT_CACHE[path] = (sig, v)
+    _TXT_CACHE[path] = (sig, v, settled)
+    if record and settled:
+        _SUM_NEW.add(os.path.dirname(path))
     return v
 
 
@@ -8146,54 +9766,280 @@ def _is_reparse(st):
 
 
 def _plain_sig(path):
+    """修改时间、大小、文件编号。替换文件会换编号：同一时刻里写两次、大小也一样，照样认得出来。"""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
         return None
     if _is_reparse(st):
         raise CouncilError(ui_text('记录文件位置无效', 'Invalid record file location', '기록 파일 위치가 잘못되었습니다'))
-    return st.st_mtime_ns, st.st_size
+    return st.st_mtime_ns, st.st_size, st.st_ino
+
+
+def _settled(*sigs):
+    """这些文件这几秒都没动过。刚写完的文件在同一时刻里还可能原地再写一次，签名却不变：那时读到的过几秒要重读一次才算准。"""
+    at = time.time_ns()
+    return all(sig is None or abs(at - sig[0]) > 3_000_000_000 for sig in sigs)
 
 
 @functools.lru_cache(maxsize=1024)
-def _panel_record_json(path, signature):
+def _panel_record_json(path, signature, settled):
     data = rjson(path)
     if not isinstance(data, dict):
         raise ValueError(path)
     return data
 
 
-def job_summary_cached(d, cfg, *, scanned=False):
-    """批量入口已验证根目录与直接子项；外部传入的单个目录须完整核对。"""
+NOW_KEEP = 86400   # 结束以后，面板数据.js 里再带多久的 now
+
+
+def _now_kept(st, job):
+    end = st.get('result_at')
+    end = end if type(end) in (int, float) else _ts(st.get('finished') or st.get('updated') or st.get('started') or job.get('created'))
+    return end is not None and -5 <= time.time() - end <= NOW_KEEP
+
+
+def _summary_now(d, job, st):
+    active = st['state'] in ('queued', 'running') and st.get('stale_reason') != 'exited'
+    if not active and not _now_kept(st, job):
+        return None
+    live = None
+    if st['state'] not in ('done', 'error', 'stopped'):   # 正常结束的，流水已经全在 status.json 里
+        path = os.path.join(d, 'live.json')
+        sig = _plain_sig(path)
+        try:
+            live = _panel_record_json(path, sig, _settled(sig)) if sig else None
+        except ValueError:
+            pass
+    return job_now(job, st, live, d)
+
+
+def job_summary_cached(d, cfg):
+    """单独一条记录的摘要；目录是外面传进来的，须完整核对。"""
     try:
-        if not scanned:
-            d = _panel_record_dir(d)
-        elif os.path.normcase(os.path.dirname(d)) != os.path.normcase(os.path.abspath(REC_DIR)):
-            return None
+        return _record_summary(_panel_record_dir(d), cfg, _summary_key(cfg), _thread_finder())
+    except (CouncilError, OSError):
+        return None
+
+
+def _summary_key(cfg):
+    """摘要用得到的设置：除了面板的外观选项，有一项变了就重新算。"""
+    return hashlib.sha256(json.dumps(dict(cfg, panel=(cfg.get('panel') or {}).get('lang')), sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _summary_md_sig(d):
+    try:
+        return _plain_sig(os.path.join(d, 'summary.md'))
+    except (CouncilError, OSError):
+        return None
+
+
+def _has_later_time(job, st):
+    """里面有没有比现在还晚的时间（系统时钟往回拨过）。有的话，算出来的东西过一会儿会变，不能缓存。"""
+    flow, ns = st.get('flow'), job.get('created_ns')
+    values = [*st.values(), job.get('created'), ns / 1e9 if type(ns) is int else None,
+              *(e.get('t') for e in (flow if isinstance(flow, list) else ()) if isinstance(e, dict))]
+    at = time.time()
+    text = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))
+    return any(at < v < 1e11 if type(v) in (int, float) else isinstance(v, str) and len(v) == 19 and v[4:5] == '-' and v > text
+               for v in values)
+
+
+def _record_summary(d, cfg, key, find):
+    """一条记录的摘要，读不出来是 None；d 由调用方核对过。没结束的每次重算，已结束的按签名缓存。
+    缓存的必须和重读一遍完全一样：用到的每个文件、设置都在签名里；随时间和话题文件变的（now、话题键）用的时候再核对。"""
+    try:
+        job_path, status_path = os.path.join(d, 'job.json'), os.path.join(d, 'status.json')
+        sig = _plain_sig(job_path), _plain_sig(status_path), key
+        hit, settled = _SUM_CACHE.get(d), _settled(*sig[:2])
+        if (hit and hit[0] == sig and time.time() >= hit[3] and (hit[2] is None or hit[2][0] == _summary_md_sig(d))
+                and (hit[4] or not settled or hit[2] and not _settled(*hit[2]))):
+            s = hit[1]
+            if s.get('thread') and s['thread_key'] != (topic := find(s['thread'])) and topic is not None:
+                s = dict(s, thread_key=topic)
+                _SUM_CACHE[d] = (sig, s, *hit[2:])
+            if 'now' in s and not _now_kept(s, s):
+                s = {k: v for k, v in s.items() if k != 'now'}
+                _SUM_CACHE[d] = (sig, s, hit[2], time.time(), hit[4])   # 时钟再拨回去时要重新算
+                _SUM_NEW.add(d)
+            return s
         if _is_reparse(os.lstat(d)):
             return None
-        job_path, status_path = os.path.join(d, 'job.json'), os.path.join(d, 'status.json')
-        sig = _plain_sig(job_path), _plain_sig(status_path)
-        hit = _SUM_CACHE.get(d)
-        if hit and hit[0] == sig and hit[1] and hit[1].get('state') in ('done', 'error'):
-            return hit[1]
-        job = _panel_record_json(job_path, sig[0])
+        job = _panel_record_json(job_path, sig[0], settled)
         try:
-            raw = _panel_record_json(status_path, sig[1])
+            raw = _panel_record_json(status_path, sig[1], settled)
         except ValueError:
             raw = {}
-        terminal = raw.get('state') in ('done', 'error')
+        terminal, md = raw.get('state') in ('done', 'error', 'stopped'), None
         if terminal:
             st = raw.copy()
             st.pop('stale_reason', None)
+            if job.get('kind') != 'ask' and 'moderator_used' not in raw:   # 旧辩论：主持人换没换人要看 summary.md
+                md = (_summary_md_sig(d),)
         else:
             st = read_job_status(d, cfg, kind=job.get('kind'), started=job.get('created'), snapshot=raw)
-        s = job_summary(d, cfg, status=st, job=job)
-        if terminal:
-            _SUM_CACHE[d] = (sig, s)
+        s = job_summary(d, cfg, status=st, job=job, find=find)
+        if s:
+            current = _summary_now(d, job, st)
+            if current:
+                s['now'] = current
+        if terminal and s and not _has_later_time(job, raw):
+            settled = settled and _settled(*(md or ()))
+            _SUM_CACHE[d] = (sig, s, md, time.time(), settled)
+            if settled:
+                _SUM_NEW.add(d)
         return s
     except (CouncilError, OSError, ValueError):
         return None
+
+
+def _summaries(names, cfg):
+    """一批记录的摘要，和 names 一一对应。names 来自 _record_names(contained=True)：根目录和直接子项已经核对过。"""
+    key, find = _summary_key(cfg), _thread_finder()
+    dirs = [os.path.join(REC_DIR, n) for n in names]
+    _recall_summaries(names, dirs, cfg, key, find)
+    return [_record_summary(d, cfg, key, find) for d in dirs]
+
+
+# ---------------------------------------------------------------- 摘要存一份在硬盘上
+# 每次提问都有一两个新开的进程，每个都要重读几百条记录才能写面板数据。已结束记录的摘要、摘录和话题原名存进一个文件，新进程先拿它
+# 填好内存里的缓存；用的时候照样逐条核对签名，对不上的重新读，所以这份文件只影响快慢，不影响内容。
+# 第一行是文件头，其余一行一条：名字、校验码、内容。程序、设置、语言、时区、目录有一项不同，整份都不用；读不出来、正被占用，就当没有。
+SUM_BATCH = 16        # 缺（或多出）这么多条才值得读（或写）这份文件
+_SUM_NEW = set()      # 这个进程自己读出来、还没存进硬盘的：记录文件夹、话题文件
+_SUM_STATE = {'saved': None, 'key': None, 'asked': set(), 'wait': 0}   # 硬盘上那份的指纹；按哪个指纹、已经查过哪些记录；写不成时等到几时再写
+_SUM_LOCK = threading.Lock()
+
+
+def _saved_path():
+    return os.path.join(WORK_DIR, '面板摘要缓存.txt')
+
+
+def _saved_key(cfg):
+    parts = [1, VERSION, LOADED_CODE, cfg, time.tzname, time.timezone, time.altzone,
+             *(os.path.normcase(os.path.abspath(p)) for p in (REC_DIR, TOPIC_DIR))]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
+def _saved_rows(key):
+    """(存的时刻, {名字: 校验码和内容})。不能用就是 (0, {})；比现在还晚（时钟往回拨过）也不能用。"""
+    try:
+        with open(_saved_path(), 'rb') as f:
+            head = json.loads(f.readline(4096))
+            if head['key'] == key and 0 < head['at'] <= time.time():
+                return head['at'], dict(line.split(b'\t', 1) for line in f.read(1 << 26).split(b'\n') if b'\t' in line)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return 0, {}
+
+
+def _saved_line(name, data):
+    body = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8', 'surrogatepass')
+    return b'%08x\t%b' % (zlib.crc32(body, zlib.crc32(name)), body)
+
+
+def _saved_row(rows, name):
+    """一条的内容；没有、或者校验码对不上（文件坏了）是 None。"""
+    code, _, body = rows.get(name, b'').partition(b'\t')
+    return json.loads(body) if body and code == b'%08x' % zlib.crc32(body, zlib.crc32(name)) else None
+
+
+def _saved_name(name):
+    return name.encode('utf-8', 'surrogatepass') if isinstance(name, str) else name.decode('utf-8', 'surrogatepass')
+
+
+def _recall_summaries(names, dirs, cfg, key, find):
+    """内存里缺得多（多半是新开的进程）时，从硬盘上那份里补。"""
+    lack = [(n, d) for n, d in zip(names, dirs) if (hit := _SUM_CACHE.get(d)) is None or hit[0][2] != key]
+    if len(lack) < SUM_BATCH:
+        return
+    saved = _saved_key(cfg)
+    if _SUM_STATE['key'] != saved:
+        _SUM_STATE.update(key=saved, asked=set())
+    lack = [(n, d) for n, d in lack if d not in _SUM_STATE['asked']]
+    if len(lack) < SUM_BATCH:
+        return
+    _SUM_STATE['asked'].update(d for _, d in lack)
+    at, rows = _saved_rows(saved)
+    if not rows:
+        return
+    _SUM_STATE['saved'] = saved
+    sig = lambda value: value and tuple(value)
+    try:
+        for name in rows:
+            if name.startswith(b'topic/') and (row := _saved_row(rows, name)):
+                path = os.path.join(TOPIC_DIR, _saved_name(name[6:]) + '.json')
+                _TOPIC_TITLES.setdefault(path, (sig(row[0]), row[1], _normalized_topic_name(row[1])))
+        for n, d in lack:
+            if row := _saved_row(rows, _saved_name(n)):
+                job_sig, status_sig, md, s, text = row
+                if s.get('thread'):
+                    s['thread_key'] = find(s['thread'])   # 存的时候的话题键不算数
+                _SUM_CACHE[d] = (sig(job_sig), sig(status_sig), key), s, md and (sig(md[0]),), at, True
+                if text:
+                    _TXT_CACHE.setdefault(_text_path(d, s.get('kind')), ((sig(text[0]),), text[1], True))
+    except Exception as exc:
+        _publish_failed(_saved_path(), exc)
+
+
+def _saved_alive():
+    """现在还在的记录和话题，名字和那份文件里的一样写法。"""
+    alive = {_saved_name(n) for n in os.listdir(REC_DIR)}
+    if os.path.isdir(TOPIC_DIR):
+        alive.update(b'topic/' + _saved_name(n[:-5]) for n in os.listdir(TOPIC_DIR) if n.endswith('.json'))
+    return alive
+
+
+def save_summaries():
+    """把已结束记录的摘要存进硬盘，返回有没有写。只在没有人等的时候调用（面板服务的后台线程、后台任务做完以后）；攒够几条才写，写不成下次再说。
+    硬盘上的程序已经换过（刚升级）时不写：旧进程写了也没人能用，还会冲掉新进程写的。"""
+    try:
+        if not PANEL_ON or is_preview() or not LOADED_CODE or LOADED_CODE != code_stamp():
+            return False
+        with _SUM_LOCK:
+            cfg = load_cfg()
+            key, saved, new = _summary_key(cfg), _saved_key(cfg), set(_SUM_NEW)
+            if len(new) < SUM_BATCH and _SUM_STATE['saved'] == saved or time.monotonic() < _SUM_STATE['wait']:
+                return False
+            _SUM_STATE['wait'] = time.monotonic() + 60
+            rows, at = _saved_rows(saved)[1], time.time()
+            for d, (sig, s, md, made, settled) in list(_SUM_CACHE.items()):
+                name = _saved_name(os.path.basename(d))
+                if (settled and sig[2] == key and made <= at and os.path.dirname(d) == REC_DIR   # 时钟往回拨过：以后算出来的不存
+                        and (d in new or name not in rows)):
+                    text = _TXT_CACHE.get(_text_path(d, s.get('kind')))
+                    text = [text[0][0], text[1]] if text and text[2] else (_saved_row(rows, name) or [None])[-1]
+                    rows[name] = _saved_line(name, [*sig[:2], md, s, text])
+            for path, (sig, title, _) in list(_TOPIC_TITLES.items()):
+                name = b'topic/' + _saved_name(os.path.basename(path)[:-5])
+                if isinstance(title, str) and os.path.dirname(path) == TOPIC_DIR and (path in new or name not in rows):
+                    rows[name] = _saved_line(name, [sig, title])
+            alive = _saved_alive()
+            rows = {name: row for name, row in rows.items() if name in alive}
+            if len(rows) < SUM_BATCH:
+                return False
+            os.makedirs(WORK_DIR, exist_ok=True)
+            head = json.dumps({'key': saved, 'at': at}).encode()
+            if not write_atomic(_saved_path(), b'\n'.join([head, *(b'%b\t%b' % row for row in rows.items()), b'']), tries=1):
+                return False
+            if rows.keys() - _saved_alive():   # 正要写的时候有记录被删掉：别把它的标题和摘录又留在硬盘上
+                forget_saved_summaries()
+                return False
+            _SUM_STATE.update(saved=saved, wait=0)
+            _SUM_NEW.difference_update(new)
+            return True
+    except Exception as exc:   # 只影响下一个进程快不快
+        return _publish_failed(_saved_path(), exc)
+
+
+def forget_saved_summaries():
+    """删掉记录以后：那份文件里还留着它的标题和摘录，整份清空。面板服务随后会用内存里的重新存一份。"""
+    _SUM_STATE.update(saved=None, wait=0)
+    try:
+        if os.path.exists(_saved_path()):
+            write_atomic(_saved_path(), '')
+    except OSError as exc:
+        _publish_failed(_saved_path(), exc)
 
 
 _FENCE_RE = re.compile(r'^\s*(?:`{3,}|~{3,})')   # 代码块的围栏行（``` 或 ~~~，后面可能跟语言名）
@@ -8294,11 +10140,14 @@ def _debate_excerpt(text):
     return _first_para(lines[start:])
 
 
+def _text_path(d, kind):
+    return os.path.join(d, 'answer.md' if kind == 'ask' else 'summary.md')
+
+
 def record_excerpt(d, kind):
     """记录的一句话摘录（≤110 字）：单问取回答开头，辩论取结论摘要。按文件签名缓存。"""
     try:
-        name, extract = ('answer.md', _ask_excerpt) if kind == 'ask' else ('summary.md', _debate_excerpt)
-        return _cached_file(os.path.join(d, name), extract, record=True)
+        return _cached_file(_text_path(d, kind), _ask_excerpt if kind == 'ask' else _debate_excerpt, record=True)
     except (CouncilError, OSError):
         return ''
 
@@ -8339,15 +10188,13 @@ def _record_creation(path, signature):
     return getattr(st, 'st_birthtime_ns', st.st_mtime_ns)
 
 
-def all_summaries(cfg=None):
-    """全部记录的摘要（新到旧）：[(编号, 摘要)]。"""
-    cfg = cfg or load_cfg()
-    out = []
+def all_summaries(cfg=None, *, unread=None):
+    """全部记录的摘要（新到旧）：[(编号, 摘要)]。读不出摘要的编号记进 unread。"""
     names = _record_names(contained=True)
-    for n in names:
-        s = job_summary_cached(os.path.join(REC_DIR, n), cfg, scanned=True)
-        if s:
-            out.append((n, s))
+    rows = list(zip(names, _summaries(names, cfg or load_cfg())))
+    out = [(n, s) for n, s in rows if s]
+    if unread is not None:
+        unread.extend(n for n, s in rows if not s)
     alive = {os.path.join(REC_DIR, n) for n in names}
     for d in [d for d in list(_SUM_CACHE) if d not in alive]:   # 删掉的记录不再占缓存
         _SUM_CACHE.pop(d, None)
@@ -8359,8 +10206,9 @@ def build_index():
     cfg = load_cfg()
     _TXT_USED.clear()
     seen = read_seen()
-    recs = []
-    for n, s in all_summaries(cfg):
+    recs, unread = [], []
+    rows = all_summaries(cfg, unread=unread)
+    for n, s in rows:
         o = s.get('origin') or {}
         r = {'id': n, 'kind': s.get('kind'), 'state': s.get('state')}
         for field in ('asker', 'result_version', 'result_at', 'progress_detail', 'ag_starting', 'delivery', 'queue', 'choices',
@@ -8418,7 +10266,7 @@ def build_index():
         if st and (not p['last'] or st > p['last']):
             p['last'] = st
     projects = sorted((dict(p, topics=len(p['topics'])) for p in projs.values()), key=lambda p: p['last'] or '', reverse=True)
-    topics = _published_topics(t_proj)
+    topics = _published_topics(t_proj, _maybe_busy([s for _, s in rows], unread))
     for f in [f for f in list(_TXT_CACHE) if f not in _TXT_USED]:
         _TXT_CACHE.pop(f, None)
     return {'generated': now(), 'version': VERSION, 'records_total': len(recs), 'records': recs, 'topics': topics,
@@ -8455,7 +10303,8 @@ def write_index(*, strict=False):
 
 # ---------------------------------------------------------------- 面板统计（面板统计.js）：新版面板大图表用的派生统计
 # 流向图、话题星图、时间线、每场会商的"旅程图"都从这里取数，前端不用再读全部记录。只读记录里的 job.json、status.json、
-# answer.md、call.log（单问）和 transcript.md、summary.md（辩论），从不往记录文件夹里写；读不出来的值一律不写或为 null，不猜。
+# answer.md、call.log（单问）和 transcript.md、summary.md、没写完那一轮的 round-N.json（辩论），从不往记录文件夹里写；
+# 读不出来的值一律不写或为 null，不猜。
 # 每条记录的解析结果连同所读文件的（修改时间, 大小）缓存在 workspace\面板统计缓存.json，文件没变就不重读。
 # 和面板索引同步：只在 write_index 之后更新（见 stats_after_index）。
 #
@@ -8472,6 +10321,7 @@ def write_index(*, strict=False):
 #      记的就是这一轮的用量；Codex 记的是整个会话的累计值，这里是减去同一会话（call.log 里的 thread_id）上一条记录后的增量
 #   tf 1＝只能给原始累计值（会话更早的轮次不在记录里，或者差值为负）；2＝和上一条之间夹着没记下用量的轮次，增量里含它们
 #   al 回答字数：单问一个数；辩论 [[甲, 乙, 丙]（第 0 轮）, [...]（第 1 轮）, …]，缺的为 null   ml 主持人总结字数
+#   er 辩论出错或中断时没写成的席位 [[席位 a/b/c, 第几轮], …]；停在主持人总结时是 [["mod", null]]
 #   ev [事实, 推断, 需核实, 猜测] 标注个数（单问：回答；辩论：各轮发言＋主持人总结，不含开头的题目）  evp 各方的  evm 主持人的
 #   ds 【分歧状态】[[甲, 乙, 丙]（第 0 轮）, …]：0 无实质分歧 1 仍有分歧 2 其他说法 null 没写（同 converged，只看最后一处）
 #   ms 主持人总结有哪几节：7 个 0/1，顺序见 codes.ms   vr 文献核验表每行的结果代码（见 codes.vr；认不出的为 null）
@@ -8480,7 +10330,7 @@ def write_index(*, strict=False):
 PANEL_STATS = os.path.join(HOME, '面板统计.js')
 STATS_CACHE = os.path.join(WORK_DIR, '面板统计缓存.json')
 STATS_LOG = os.path.join(WORK_DIR, '面板统计.log')
-STATS_V = 4      # 立场和文献核验统一按执行时的判定统计
+STATS_V = 5      # 5：没写完的那一轮以 round-N.json 为准，出错的席位写在 er 里
 STATS_SEQ = 120  # sq 最多几个字母
 STATS_FILES = ('job.json', 'status.json', 'answer.md', 'call.log', 'transcript.md', 'summary.md', 'terminal.json')
 STATS_TAGS = ('[事实]', '[推断]', '[需核实]', '[猜测]')
@@ -8619,11 +10469,32 @@ def stats_sections(body):
     return ''.join(got)
 
 
-def stats_transcript(text, question=None, parties=2):
+def stats_unfinished(d, st, parties):
+    """没完成的辩论：(停在第几轮, 这一轮各席写好的发言（没有的为 None）), 出错或被打断的 [[席位, 轮次], …]。
+    主持人总结时出的错是 ['mod', None]。还在跑的不算出错。旧记录看不出停在哪一轮时，第一项为 None。"""
+    detail = st.get('progress_detail') if isinstance(st.get('progress_detail'), dict) else {}
+    ended = st.get('state') in ('error', 'interrupted') or st.get('stale_reason') == 'exited'
+    if detail.get('stage') in ('summary', 'verify', 'done'):
+        return None, [['mod', None]] if ended and detail['stage'] == 'summary' else []
+    number = detail.get('round') if type(detail.get('round')) is int else st.get('partial_round')
+    if type(number) is not int:
+        return None, []
+    saved = rjson(os.path.join(d, f'round-{number}.json'))
+    rows = [(saved.get(n) if isinstance(saved, dict) else None) or {} for n in '甲乙丙'[:parties]]
+    said = [_stats_trim(e['text']) if isinstance(e.get('text'), str) else None for e in rows]
+    return (number, said), [[k, number] for k, e, x in zip('abc', rows, said)
+                            if x is None and (ended or e.get('error') and st.get('state') == 'stopped')]
+
+
+def stats_transcript(text, question=None, parties=2, last=None):
     """辩论 transcript.md：实际轮数，各轮各方的字数、依据标注、【分歧状态】，主持人总结的字数、标注和小节。
-    question（job.json 里的题目）用来跳过开头的题目：题目里贴进来的旧记录不会被当成这一场的轮次。"""
+    question（job.json 里的题目）用来跳过开头的题目：题目里贴进来的旧记录不会被当成这一场的轮次。
+    last 是没写完的那一轮（见 stats_unfinished），用它代替记录里的：那里写的可能是出错的说明，也可能还没写进去。"""
     out = {}
-    head = '# 会商记录\n\n- 问题：' + question + '\n' if question else None
+    # 题目里的 Windows 换行（\r\n）读回来可能已经变成 \n：两种写法都认
+    heads = ['# 会商记录\n\n- 问题：' + q + '\n' for q in dict.fromkeys(
+        (question, question.replace('\r\n', '\n'), question.replace('\r\n', '\n').replace('\r', '\n')))] if question else []
+    head = next((h for h in heads if text.startswith(h)), heads[0] if heads else None)
     known = bool(head) and text.startswith(head)
     start = len(head) if known else 0
     mods = list(_MOD_RE.finditer(text, start))
@@ -8642,7 +10513,7 @@ def stats_transcript(text, question=None, parties=2):
     for n in names:
         lm = re.search(r'(?m)^- ' + n + r'：([^\n]+?)[ \t]*$', hdr)
         pats.append(re.compile(r'(?m)^### ' + n + '（' + re.escape(lm.group(1)) + r'）[ \t]*$') if lm else None)
-    al, ds, evp = [], [], [[0] * 4 for _ in names]
+    al, ds, evp, said = [], [], [[0] * 4 for _ in names], []
     for k, m in enumerate(rounds):
         body = text[m.end():rounds[k + 1].start() if k + 1 < len(rounds) else end]
         heads, pos = [], 0
@@ -8651,21 +10522,17 @@ def stats_transcript(text, question=None, parties=2):
                 next((x for x in _PARTY_RE.finditer(body, pos) if x.group(1) == n), None)
             heads.append(hit)
             pos = hit.end() if hit else pos
-        lens, codes = [], []
-        for j, hit in enumerate(heads):
-            if hit is None:
-                lens.append(None)
-                codes.append(None)
-                continue
-            stop = next((h.start() for h in heads[j + 1:] if h is not None), len(body))
-            ans = _stats_trim(body[hit.end():stop])
-            lens.append(len(ans))
-            codes.append(_stats_ds(ans))
-            evp[j] = [a + b for a, b in zip(evp[j], _stats_tags(ans))]
-        al.append(lens)
-        ds.append(codes)
-    if rounds:
-        out.update(r=len(rounds) - 1, al=al, ds=ds, evp=evp)
+        said.append([None if hit is None else
+                     _stats_trim(body[hit.end():next((h.start() for h in heads[j + 1:] if h is not None), len(body))])
+                     for j, hit in enumerate(heads)])
+    if last and last[0] <= len(said):
+        said[last[0]:] = [last[1]]
+    for row in said:
+        al.append([None if ans is None else len(ans) for ans in row])
+        ds.append([None if ans is None else _stats_ds(ans) for ans in row])
+        evp = [e if ans is None else [a + b for a, b in zip(e, _stats_tags(ans))] for e, ans in zip(evp, row)]
+    if said:
+        out.update(r=len(said) - 1, al=al, ds=ds, evp=evp)
     first = rounds[0].start() if rounds else (mod.start() if mod else None)
     if first is not None:
         out['ev'] = _stats_tags(text[first:])
@@ -8782,9 +10649,15 @@ def stats_record(d, cfg):
         q = job.get('question') if isinstance(job.get('question'), str) else None
         if type(s.get('rounds')) is int:
             row['rp'] = s['rounds']
+        parties, last = 3 if job.get('c') else 2, None
+        if s.get('state') != 'done':
+            last, failed = stats_unfinished(d, dict(rjson(os.path.join(d, 'status.json')) or {}, state=s.get('state'),
+                                                    stale_reason=s.get('stale_reason')), parties)
+            if failed:
+                row['er'] = failed
         text = _stats_read(os.path.join(d, 'transcript.md'))
         if text is not None:
-            row.update(stats_transcript(text, q, 3 if job.get('c') else 2))
+            row.update(stats_transcript(text, q, parties, last))
         text = _stats_read(os.path.join(d, 'summary.md'))
         if text is not None:
             row.update(stats_summary(text, q))
@@ -8809,7 +10682,8 @@ def _stats_tokens(rows, aux):
         elif a.get('u'):
             out[r['i']] = (a['u'], 0)
     for items in groups.values():
-        items.sort(key=lambda x: (x[0], x[1]))
+        # 同一秒开始的两次提问：Codex 记的是会话累计值，先问的累计值小，不能按文件夹名里的标题排
+        items.sort(key=lambda x: (x[0], sum(v for v in (x[2].get('u') or ()) if type(v) in (int, float)), x[1]))
         prev, gap = None, False
         for _t, rid, a in items:
             u = a.get('u')
@@ -8879,10 +10753,46 @@ def _stats_assemble(rows, aux, skipped):
 _HANDOFF_MEM = {}   # 话题流水目录 -> (签名, 这个话题里的 Muse 交接)；只有 live.json 变了才重读
 
 
+_STATS_UNREAD = object()   # 读失败的标记：和「读到了、里面没有交接」分开，读失败不缓存
+
+
+def _stats_topic_handoffs(info, key, flow_items):
+    """从话题 json 的 handoffs（交给 muse 的）和 notes（带回的、失败说明）取交接：不受流水只留 40 条的限制，也不会把带回记到别的交接上。
+    没有话题文件或里面没有交接时返回 None（改用流水里的）。"""
+    notes = [n for n in info.get('notes') or [] if isinstance(n, dict)]
+    by_rid = {n['request_id']: n for n in notes if isinstance(n.get('request_id'), str)}
+    out = []
+    for h in info.get('handoffs') or []:
+        if not (isinstance(h, dict) and h.get('to') == 'muse' and isinstance(h.get('id'), str)):
+            continue
+        start = _ts(h.get('at'))
+        if start is None:
+            continue
+        who = h.get('from') if isinstance(h.get('from'), str) else ''
+        if not who:   # 旧记录没写是谁交的：用流水里时间最近的那条
+            near = min(flow_items, key=lambda x: abs(x['s'] - start), default=None)
+            who = near['f'] if near and abs(near['s'] - start) <= 5 else ''
+        item = {'i': h['id'], 'k': key, 'f': who, 's': int(start), 'r': None}
+        done, bad = by_rid.get('muse-' + h['id']), by_rid.get('muse-fail-' + h['id'])
+        if done and _ts(done.get('at')) is not None:
+            item['r'] = int(_ts(done['at']))
+        elif bad and _ts(bad.get('at')) is not None:
+            item.update(x='failed', z=int(_ts(bad['at'])))   # 没带回成：有结局，别一直画成进行中
+        out.append(item)
+    manual = sorted((n for n in notes if n.get('engine') == 'muse' and not str(n.get('request_id') or '').startswith('muse-')),
+                    key=lambda n: str(n.get('at') or ''))
+    for n in manual:   # 用户手动带回的：给最早还开着的那一份
+        when = _ts(n.get('at'))
+        target = next((x for x in sorted(out, key=lambda x: x['s']) if x['r'] is None and 'x' not in x and when is not None and x['s'] <= when), None)
+        if target:
+            target['r'] = int(when)
+    return sorted(out, key=lambda x: (x['s'], x['i'])) if out else None
+
+
 def _stats_handoffs(rec_dir):
-    """面板统计里的 Muse 交接：[{i, k: 话题键, n: 话题名, f: 交出方, s: 交出时间, r: 带回时间或 None}]，按时间。
-    读话题流水（会商记录\\topic-*\\live.json）里的 handoff / return 事件；先看文件签名，没变就用缓存，几百个话题也只多几百次 stat。
-    没用过 Muse 就是空列表（调用方据此不加字段）。"""
+    """面板统计里的 Muse 交接：[{i, k: 话题键, n: 话题名, f: 交出方, s: 交出时间, r: 带回时间或 None, x: 'failed'（没带回成）}]，按时间。
+    读话题流水（会商记录\\topic-*\\live.json）里的 handoff / return 事件；再用话题 json 的 handoffs 和 notes 校正（流水只留 40 条）。
+    先看文件签名，没变就用缓存；读不出来的不缓存、沿用上次的；一个话题出错不影响别的。没用过 Muse 就是空列表（调用方据此不加字段）。"""
     out, seen = [], set()
     try:
         entries = [e for e in os.scandir(rec_dir) if e.name.startswith('topic-') and e.is_dir(follow_symlinks=False)]
@@ -8890,36 +10800,48 @@ def _stats_handoffs(rec_dir):
         return out
     for e in entries:
         path = os.path.join(e.path, 'live.json')
+        key = e.name[len('topic-'):]
+        tpath = os.path.join(TOPIC_DIR, key + '.json')
         try:
             st = os.stat(path)
         except OSError:
             continue
-        sig = (st.st_mtime_ns, st.st_size)
+        sig = (st.st_mtime_ns, st.st_size, _sig(tpath)[0])
         hit = _HANDOFF_MEM.get(e.path)
         if hit and hit[0] == sig:
             items = hit[1]
         else:
+            data = rjson(path, _STATS_UNREAD)
+            if data is _STATS_UNREAD:   # 一时读不出来（被占用）：这次沿用上次的，不当成「没有交接」缓存下来
+                out.extend(hit[1] if hit else [])
+                seen.add(e.path)
+                continue
             items = []
-            flow = (rjson(path) or {}).get('flow')
-            if isinstance(flow, list):
-                open_ids, key = [], e.name[len('topic-'):]
-                for ev in flow:
-                    if not isinstance(ev, dict) or type(ev.get('t')) not in (int, float):
-                        continue
-                    if ev.get('k') == 'handoff' and ev.get('to') == 'muse':
-                        items.append({'i': str(ev.get('id') or ''), 'k': key, 'f': str(ev.get('from') or ''), 's': int(ev['t']), 'r': None})
-                        open_ids.append(items[-1])
-                    elif ev.get('k') == 'return' and ev.get('from') == 'muse' and open_ids:
-                        want = next((x for x in open_ids if x['i'] == ev.get('handoff_id')), open_ids[0])
-                        want['r'] = int(ev['t'])
-                        open_ids.remove(want)
+            try:
+                flow = data.get('flow') if isinstance(data, dict) else None
+                if isinstance(flow, list):
+                    open_ids = []
+                    for ev in flow:
+                        if not isinstance(ev, dict) or type(ev.get('t')) not in (int, float):
+                            continue
+                        if ev.get('k') == 'handoff' and ev.get('to') == 'muse':
+                            items.append({'i': str(ev.get('id') or ''), 'k': key, 'f': str(ev.get('from') or ''), 's': int(ev['t']), 'r': None})
+                            open_ids.append(items[-1])
+                        elif ev.get('k') == 'return' and ev.get('from') == 'muse' and open_ids:
+                            want = next((x for x in open_ids if x['i'] == ev.get('handoff_id')), open_ids[0])
+                            want['r'] = int(ev['t'])
+                            open_ids.remove(want)
                 if items:
-                    try:
-                        name = (rjson(os.path.join(TOPIC_DIR, key + '.json')) or {}).get('name')
-                    except Exception:
-                        name = None
+                    raw = rjson(tpath) if sig[2] is not None else None
+                    info = _topic_info(raw)
+                    exact = _stats_topic_handoffs(info, key, items) if info else None
+                    if exact and len(exact) >= len(items):
+                        items = exact
+                    name = raw.get('name') if isinstance(raw, dict) else None
                     for x in items:
                         x['n'] = name if isinstance(name, str) and name else key
+            except Exception:   # 这个话题的数据有问题：只少它自己
+                items = []
             if len(_HANDOFF_MEM) > 2000:
                 _HANDOFF_MEM.clear()
             _HANDOFF_MEM[e.path] = (sig, items)
@@ -9017,7 +10939,7 @@ def build_stats(rec_dir=None, out=True, cache=None, cfg=None, *, memory_cache=No
             hit = recs.get(n)
             try:
                 sig = _stats_sigs(d)
-                if hit and hit.get('sig') == sig and (hit.get('row') or {}).get('s') in ('done', 'error'):
+                if hit and hit.get('sig') == sig and (hit.get('row') or {}).get('s') in ('done', 'error', 'stopped'):
                     row, a = hit['row'], hit.get('aux') or {}
                 else:   # 新的、文件变了的、还在进行中的（要重新判断是否已中断）：重新读
                     row, a = stats_record(d, cfg)
@@ -9355,7 +11277,7 @@ def _council_own(cwd):
 def _codex_threads():
     """Codex 的线程：{线程号: {name, cwd, parent, created, guardian}}。读 Codex 自己的 state_*.sqlite（只读）和 session_index.jsonl。"""
     out = {}
-    for db in glob.glob(os.path.join(codex_home(), 'state_*.sqlite')):
+    for db in glob.glob(os.path.join(glob.escape(codex_home()), 'state_*.sqlite')):
         try:
             import sqlite3
             con = sqlite3.connect('file:' + urllib.parse.quote(db.replace('\\', '/'), safe='/:') + '?mode=ro', uri=True, timeout=3)
@@ -9432,7 +11354,7 @@ def _sessions_of_files(since):
             cwd, created, title, oid = m['cwd'], m['created'], m['title'], m['sid']
         else:   # 不是桌面端的会话（或桌面端已经删了它）：用对话记录里的工作目录
             if cid not in cwd_of:
-                main = [x for x in glob.glob(os.path.join(CLAUDE_PROJECTS, '*', cid + '.jsonl'))]
+                main = [x for x in glob.glob(os.path.join(glob.escape(CLAUDE_PROJECTS), '*', glob.escape(cid) + '.jsonl'))]
                 cwd_of[cid] = _head_json_str(main[0] if main else p, 'cwd')
             cwd, created, title, oid = cwd_of[cid], 0, '', ''
         if _council_own(cwd):
@@ -9591,7 +11513,7 @@ def claude_live_usage(force=False):
     old = ps.get('claude_live') if isinstance(ps.get('claude_live'), dict) else None
     if not force and old and time.time() - old.get('ts', 0) < 180:
         return old
-    info, tok = {'ts': time.time(), 'checked': now()}, None
+    info, tok, scope = {'ts': time.time(), 'checked': now()}, None, None
     try:
         directory = claude_config_dir()
         scope = _claude_quota_scope(directory)
@@ -9629,7 +11551,9 @@ def claude_live_usage(force=False):
         info['error'] = type(e).__name__
     finally:
         tok = None
-    if info.get('error') and old and old.get('fetched'):   # 这次没读到：保留上一次读到的数，并注明时间
+    # 退出了登录、换了账号：上一个账号的数不能再当成现在的
+    if (info.get('error') and old and old.get('fetched') and info['error'] != 'not_logged_in'
+            and not (scope and old.get('scope') and old['scope'] != scope)):   # 这次没读到：保留上一次读到的数，并注明时间
         # stale＝这些数是 fetched 那一刻的旧读数（例如登录凭据过期、几小时没刷新），面板要标"旧"，不能当成现在的额度
         info = dict(old, error=info['error'], stale=True, ts=info['ts'], checked=info['checked'])
     try:
@@ -9703,8 +11627,13 @@ def _read_record_sessions(d, retained, path):
     who = {'call': (job.get('target') or {}).get('engine'), '甲': (job.get('a') or {}).get('engine'),
            '乙': (job.get('b') or {}).get('engine'), '丙': (job.get('c') or {}).get('engine')}
     persistent = job.get('kind') == 'debate' or bool(job.get('thread'))
+    ended = st.get('state') == 'error'
     if retained and persistent and st.get('state') not in ('done', 'error'):
-        return None
+        # 只有真正还在跑的才整批保留；已中断的（记录里写着 interrupted，或进程已不在）用到的会话照常读出来比对
+        now_state = job_status_readonly(d)
+        if now_state.get('state') not in ENDED and now_state.get('stale_reason') != 'exited':
+            return None
+        ended = True
     examined = False   # 读过本记录 Codex / Claude 席位的调用日志：日志里没有会话编号，就是没开过会话
     for name in os.listdir(d):
         if re.fullmatch(r'round-\d+\.json', name):
@@ -9724,7 +11653,7 @@ def _read_record_sessions(d, retained, path):
                     tail = data[-128:]
             examined = True
     # 失败的记录如果连调用日志都没有，说明还没叫到对方就失败了，不会有会话。
-    if (retained and persistent and 'sessions' not in st and not out and not examined and st.get('state') != 'error'
+    if (retained and persistent and 'sessions' not in st and not out and not examined and not ended
             and any(e in ('codex', 'claude') for e in who.values())):
         return None
     return out
@@ -9745,8 +11674,10 @@ def _codex_session_dirs(records, topics):
     for key in topics:
         topic = read_topic(os.path.join(TOPIC_DIR, key + '.json')) or {}
         s = (topic.get('sessions') or {}).get('codex') or {}
-        if s.get('id') and isinstance(s.get('cwd'), str) and os.path.isabs(s['cwd']):
-            owned.setdefault(s['id'].lower(), set()).add(os.path.normcase(os.path.realpath(s['cwd'])))
+        previous = s.get('previous') if isinstance(s.get('previous'), list) else []
+        for sid in (s.get('id'), *previous):   # 换过会话的话题：以前用过的会话也属于它
+            if isinstance(sid, str) and sid and isinstance(s.get('cwd'), str) and os.path.isabs(s['cwd']):
+                owned.setdefault(sid.lower(), set()).add(os.path.normcase(os.path.realpath(s['cwd'])))
     return owned
 
 
@@ -9788,14 +11719,23 @@ def _claude_session_files(sid):
 
 def _topic_files(key):
     directory = record_file(REC_DIR, 'topic-' + key)
-    paths = [directory, *(os.path.join(TOPIC_DIR, key + ext) for ext in ('.view.js', '.md', '.json', '.json.queue'))]
+    # 话题正文（.json）放在最后删：前面任何一个删不掉，正文就保留，话题还在，不会出现「已经没了却报没删」
+    paths = [directory, *(os.path.join(TOPIC_DIR, key + ext) for ext in ('.view.js', '.md', '.json.queue'))]
+    # 交给 Codex、Antigravity、Muse 的简报和 Muse 的回答文件：话题里记着它们的位置，只删「交接」文件夹里的
+    info = read_topic(os.path.join(TOPIC_DIR, key + '.json'))
+    for item in (info or {}).get('handoffs') or []:
+        for field in ('file', 'reply_file'):
+            path = item.get(field) if isinstance(item, dict) else None
+            if isinstance(path, str) and path and os.path.isabs(path) and _within(path, HANDOFF_DIR) and path not in paths:
+                paths.append(path)
+    paths.append(os.path.join(TOPIC_DIR, key + '.json'))
     return [p for p in paths if os.path.exists(p)]
 
 
 def _expire_anonymous_flows():
     """无话题事件只供近期展示。例行维护回收已结束一天的独立传递目录。"""
     cutoff = time.time() - 86400
-    for directory in glob.iglob(os.path.join(REC_DIR, 'topic-*')):
+    for directory in glob.iglob(os.path.join(glob.escape(REC_DIR), 'topic-*')):
         key = os.path.basename(directory)
         if not re.fullmatch(r'topic-[0-9a-f]{32}', key) or uuid.UUID(hex=key[6:]).version != 4:
             continue
@@ -9846,12 +11786,12 @@ def storage_stats():
             if os.path.isdir(d):
                 each[n] = path_size(d)
     topics = path_size(TOPIC_DIR) if os.path.isdir(TOPIC_DIR) else 0
-    keys = [os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(TOPIC_DIR, '*.json'))]
+    keys = [os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(glob.escape(TOPIC_DIR), '*.json'))]
     cx = _codex_rollouts(_codex_session_dirs([os.path.join(REC_DIR, n) for n in each], keys))
     cl_dir = os.path.join(claude_config_dir(), 'projects')
-    projects, cfg = {}, load_cfg()   # 每个项目（发起窗口）：记录条数、占用空间、最近一条的时间（全部记录）
+    projects, summaries = {}, dict(all_summaries())   # 每个项目（发起窗口）：记录条数、占用空间、最近一条的时间（全部记录）
     for n, size in each.items():
-        s = job_summary_cached(os.path.join(REC_DIR, n), cfg) or {}
+        s = summaries.get(n) or {}
         p = projects.setdefault(s.get('project') or project_key(None), {'count': 0, 'bytes': 0, 'last': None})
         p['count'] += 1
         p['bytes'] += size
@@ -9859,7 +11799,7 @@ def storage_stats():
         if st and (not p['last'] or st > p['last']):
             p['last'] = st
     return {'records': {'count': len(each), 'bytes': sum(each.values()), 'each': each},
-            'topics': {'count': len(glob.glob(os.path.join(TOPIC_DIR, '*.json'))), 'bytes': topics},
+            'topics': {'count': len(glob.glob(os.path.join(glob.escape(TOPIC_DIR), '*.json'))), 'bytes': topics},
             'codex_sessions': {'count': sum(len(v) for v in cx.values()), 'bytes': sum(s for v in cx.values() for _, s in v)},
             'claude_sessions': {'bytes': path_size(cl_dir) if os.path.isdir(cl_dir) else 0},
             'projects': projects, 'checked': now()}
@@ -9912,7 +11852,7 @@ def set_keep(kind, key, on):
 def recycle(paths, permanent=False):
     """删除会商台自己的文件。默认移到 Windows 回收站（可以还原）；permanent=True 时直接删除、立刻释放空间。
     只接受会商记录、话题、会商台产生的 Codex / Claude 会话文件这几个位置里的路径。"""
-    roots = [REC_DIR, TOPIC_DIR, os.path.join(codex_home(), 'sessions'), os.path.join(claude_config_dir(), 'projects')]
+    roots = [REC_DIR, TOPIC_DIR, HANDOFF_DIR, os.path.join(codex_home(), 'sessions'), os.path.join(claude_config_dir(), 'projects')]
     todo = []
     for p in paths:
         p = os.path.abspath(p)
@@ -9979,6 +11919,8 @@ def delete_items(records=(), topics=(), purge=None, permanent=False, projects=()
             reason = ui_text('部分草稿回执未能清理', 'Some draft receipts could not be cleared',
                              '일부 초안 영수증을 지우지 못했습니다')
             result['error'] = ' · '.join(filter(None, (result.get('error'), reason)))
+    if result['record_ids'] or result['topic_keys']:
+        forget_saved_summaries()
     write_panel()
     return result
 
@@ -10017,7 +11959,7 @@ def _delete_items(records, topics, purge, permanent, projects, force, locked):
             users.setdefault(s['thread_key'], set()).add(n)
     want = [str(r) for r in records or []]
     def protected(st):
-        return st['state'] not in ('done', 'error') and st.get('stale_reason') != 'exited'
+        return st['state'] not in ('done', 'error', 'stopped') and st.get('stale_reason') != 'exited'
 
     for p in proj:
         hit = [n for n in sorted(every) if every[n].get('project') == p]
@@ -10248,7 +12190,7 @@ CFG_PATH = os.path.join(HOME, 'config.json')
 _HELD_LOCKS = threading.local()
 EFFORTS = {'codex': EFFORT_ORDER, 'claude': EFFORT_ORDER[1:6], 'antigravity': EFFORT_ORDER[1:6]}
 # 每个别名下可选的完整版本（新的在前）；用户配置里写着的旧版本编号照常可用。
-CLAUDE_MODELS = [('opus', '5-6'), ('opus', '5-5'), ('sonnet', '5-5'), ('haiku', '5-5'), ('fable', '5-2')]
+CLAUDE_MODELS = [('opus', '5-6'), ('opus', '5-5'), ('sonnet', '5-6'), ('sonnet', '5-5'), ('haiku', '5-5'), ('fable', '5-2')]
 AG_FAMILIES = [('Gemini 4 Neon', 4), ('Gemini 4 Hydrogen', 4), ('Gemini 4 Carbon', 3),
                ('Orchestrator (Neon)', 0), ('Orchestrator (Carbon)', 0), ('Orchestrator (Argon)', 0),
                ('Claude Opus 5.5', 3), ('Claude Sonnet 5.5', 3)]
@@ -10565,6 +12507,15 @@ def model_capabilities(engine, persist=True):
                             key=lambda m: m['priority'] if type(m.get('priority')) is int else float('inf'))]
 
 
+def unlisted_model(engine, model):
+    """表里没有的模型。比表里同一族最新的还新，就是刚出的版本：照用户写的用；其余当作已下架。"""
+    m = re.fullmatch(r'claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?', model or '') if engine == 'claude' else None
+    known = [tuple(map(int, v.split('-'))) for alias, v in CLAUDE_MODELS if m and alias == m[1]]
+    if known and (int(m[2]), int(m[3] or 0)) > max(known):
+        return capability(model, f'{m[1].title()} {m[2]}' + (f'.{m[3]}' if m[3] else ''), EFFORTS[engine])
+    return capability(model, model, [], available=False)
+
+
 def configured_options(cfg, opts):
     opts = {e: list(rows) for e, rows in opts.items()}
     cur = {e: {k: cfg[e].get(k) for k in ('model', 'effort', 'strong_model', 'strong_effort')} for e in EFFORTS}
@@ -10574,8 +12525,8 @@ def configured_options(cfg, opts):
         for key in ('model', 'strong_model'):
             model = cur[e][key]
             if model and model != 'auto' and all(row['id'] != model for row in rows):
-                rows.append(capability(model, model, [], available=False))
-    cur['debate'] = {k: cfg['debate'].get(k) for k in ('moderator', 'rounds', 'a', 'b')}
+                rows.append(unlisted_model(e, model))
+    cur['debate'] = debate_defaults(cfg)
     cur['panel'] = panel_prefs(cfg)   # 含 v4.1 的 lang / palette / colors（没设过时是默认值），设置页从这里读初值
     location = _config_location(cfg)
     cur['panel']['weather'] = {'city': location['city']} if location else None
@@ -10597,6 +12548,9 @@ def model_help(engine=None, *, cached=False):
     return '\n'.join(lines)
 
 
+FILE_LOCK_WAIT = 10   # 等别的进程放锁最多这么多秒，之后明说「正忙」，不抛系统错误
+
+
 @contextmanager
 def file_lock(path, wait=True):
     """跨进程短锁；关闭句柄（包括进程退出）即解锁。同线程可重入。"""
@@ -10612,7 +12566,18 @@ def file_lock(path, wait=True):
             if IS_WIN:
                 import msvcrt
                 lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
+                deadline = time.monotonic() + FILE_LOCK_WAIT
+                while True:   # 自己轮询：系统的 LK_LOCK 每秒才试一次，等满 10 秒还会抛 OSError 36
+                    try:
+                        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except PermissionError:
+                        if not wait:
+                            raise
+                        if time.monotonic() >= deadline:
+                            raise CouncilError(ui_text('文件正忙，请稍后再试。', 'The file is busy. Try again shortly.',
+                                                       '파일이 사용 중입니다. 잠시 후 다시 시도하세요.')) from None
+                        time.sleep(0.02)
             else:
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
@@ -10687,6 +12652,8 @@ def _write_settings_patch(patch):
 
 def _validated_settings(patch, catalogs):
     raw = rjson_strict(CFG_PATH, 'config.json ')   # 读不出来就报错，绝不当成空的写回去（那样会冲掉其他所有设置）
+    if not os.path.isfile(CFG_PATH) and os.path.isfile(CFG_PATH + '.bak'):
+        raw = rjson_strict(CFG_PATH + '.bak', 'config.json.bak ')   # 只剩备份时以它为底，别的设置和颜色不能丢
     if isinstance(raw.get('antigravity'), dict):
         raw['antigravity'] = normalize_ag_presets(raw['antigravity'])
     for sec, vals in patch.items():
@@ -10762,6 +12729,8 @@ def _validated_settings(patch, catalogs):
                 for route in routes:
                     row = models.get(default, rows[0] if rows else None) if route == 'auto' else models.get(route)
                     supported = row['efforts'] if row else (*EFFORT_ORDER, 'persistent')
+                    if route != model and row and not supported:
+                        continue   # 自动选模型时可能落到的加强档模型根本没有强度档位（如 Orchestrator）：运行时会注明并照常使用，不拦这次设置
                     if effort not in supported:
                         name = row['label'] if row else route
                         raise CouncilError(ui_text(f'{name} 不支持强度 {effort}', f'{name} does not support {effort} effort',
@@ -11036,7 +13005,7 @@ def _save_lnk(path, exe, args, desc, app_id):
                            check=True, capture_output=True, timeout=60, creationflags=NO_WINDOW)
             if app_id:
                 _set_lnk_app_id(path, app_id)
-        except (OSError, subprocess.CalledProcessError) as exc:
+        except (OSError, subprocess.SubprocessError) as exc:   # 含超时（TimeoutExpired）
             raise CouncilError(ui_text('快捷方式核对失败', 'Shortcut verification failed', '바로 가기 확인 실패') + ' ' + path) from exc
         finally:
             try:
@@ -11177,9 +13146,11 @@ def ensure_taskbar():
         if not IS_WIN or DEPTH > 0 or not PANEL_ON or not os.path.isfile(TASKBAR_PY) or (load_cfg().get('panel') or {}).get('taskbar', 'auto') == 'off':
             return False
         info = _aux_object(TASKBAR_STATE)
+        # 记着启动时间的，核对进程号和启动时间就够了（小窗只在启动时写一次状态文件，开满 6 小时后每次提问都白起一个进程）；
+        # 旧格式没有启动时间的，才靠「状态文件够新」防进程号被别的程序占用
         if (info.get('pid') and pid_alive(info['pid'])
-                and ('birth' not in info or info['birth'] and pid_birth(info['pid']) == info['birth'])
-                and time.time() - os.path.getmtime(TASKBAR_STATE) < 6 * 3600):
+                and (info['birth'] and pid_birth(info['pid']) == info['birth'] if 'birth' in info
+                     else time.time() - os.path.getmtime(TASKBAR_STATE) < 6 * 3600)):
             return True
         exe, _ = launcher_command()          # 就算判断错了也没关系：小窗自己有互斥，第二个会马上退出
         start_detached([exe, '-X', 'utf8', TASKBAR_PY], HOME, flags=DETACHED | NO_WINDOW)   # 不跟着发起的窗口一起被关掉
@@ -11203,6 +13174,7 @@ def taskbar_startup(on):
         path = os.path.join(d, current)
         if os.path.lexists(path) and not owns_shortcut(path, args):
             return
+        os.makedirs(d, exist_ok=True)   # 「启动」文件夹不存在时先建，不然开机启动悄悄没设成
         exe, _ = launcher_command()
         write_lnk(path, exe, args, ui_text('Roundbench 任务栏小窗', 'Roundbench taskbar widget', '라운드벤치 작업 표시줄 위젯'))
     for name in TASKBAR_LINK_NAMES + TASKBAR_OLD_LINK_NAMES:
@@ -11504,13 +13476,12 @@ def panel_asset_files():
     """面板运行时会加载的脚本（三维场景、数据图、共享的成员 / 配色 / 语言表）。
     任何一个更新，已经开着的面板在下次轮询时都会自动刷新。"""
     base = os.path.join(HOME, '面板素材')
-    files = [os.path.join(base, *p) for p in (('场景', '工作室.js'), ('场景', '小家伙.js'), ('视图', '数据视图.js'),
-                                             ('成员.js',), ('配色.js',), ('语言.js',), ('动效.js',))]
-    lang = os.path.join(base, '语言')
-    try:
-        files += sorted(os.path.join(lang, n) for n in os.listdir(lang) if n.endswith('.js'))
-    except OSError:
-        pass
+    files = []
+    for folder in (base, *(os.path.join(base, n) for n in ('场景', '视图', '语言'))):   # 直接列出文件夹里的全部 .js，新加的脚本不会漏
+        try:
+            files += sorted(os.path.join(folder, n) for n in os.listdir(folder) if n.endswith('.js'))
+        except OSError:
+            pass
     return files
 # v4：面板素材下有子文件夹（场景/、视图/、vendor/three/addons/…、任务栏/），最多 5 层；"." ".." 段在请求处理里另外拒绝
 PANEL_FILES =re.compile(r'^/(?:面板\.html|面板\.webmanifest|面板素材/语言/安装-(?:en|ko)\.webmanifest|面板数据\.js|面板索引\.js|面板统计\.js|面板素材/(?:[^/\\]+/){0,5}[^/\\]+\.(?:svg|webp|png|js|woff2?)'
@@ -12025,7 +13996,7 @@ def _repeat_ask(ref, rec_dir=None, *, retry_prompt=None):
             and _same_panel_question(source['prompt'], retry_prompt)):
         directory = record_file(rec_dir or REC_DIR, ref)
         st = job_status_readonly(directory, kind='ask')
-        if st['state'] in ('error', 'interrupted') or st.get('stale_reason') == 'exited':
+        if st['state'] in ('error', 'interrupted') or st.get('stale_reason') == 'exited':   # 用户停掉的（stopped）再问就是重新问，不取回原来那一条
             saved = rjson_strict(record_file(directory, 'ag-target-0.json'), 'ag-target-0.json')
             if saved.get('pending'):
                 if saved['pending'].get('request_key') != _ag_request_key(ref, 'target', 0, source['prompt']):
@@ -12063,7 +14034,7 @@ def ask_preview(ref, rec_dir=None):
         rows = model_capabilities(args['target'], persist=False) if args['target'] in EFFORTS else []
     model = args['model']
     if model and model != 'auto' and all(r['id'] != model for r in rows):
-        rows = [*rows, capability(model, model, [], available=False)]
+        rows = [*rows, unlisted_model(args['target'], model)]
     return dict(ok=True, models=rows, files=[_basename(p) for p in args['files']], dirs=[_basename(p) for p in args['dirs']],
                 thread=args['thread'], target=args['target'], model=args['model'], effort=args['effort'],
                 backend=args['backend'], web=args['web'], missing=args['missing'],
@@ -12071,18 +14042,65 @@ def ask_preview(ref, rec_dir=None):
                     'prompt': _quote_question(_ask_source(ref, rec_dir)['prompt'], args['quote'])} if 'quote' in args else {}))
 
 
+def _panel_start(body, request_id, before_effect=None):
+    """在面板里直接开一场单问或辩论。字段和命令行、MCP 的同名参数一样。"""
+    fields = {'ask': ('target', 'thread', 'model', 'effort'),
+              'debate': ('a', 'b', 'c', 'moderator', 'rounds', 'template', 'stances')}.get(str(body.get('kind')))
+    if not fields:
+        raise CouncilError(ui_text('kind 只能是 ask 或 debate', 'kind must be ask or debate', 'kind는 ask 또는 debate여야 합니다'))
+    extra = set(body) - {'request_id', 'kind', 'prompt', *fields}
+    if extra:
+        raise CouncilError(ui_text('不支持的提问参数', 'Unsupported question fields', '지원하지 않는 질문 항목') + ' · ' + ', '.join(sorted(extra)))
+    prompt = body.get('prompt')
+    if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 20000:
+        raise CouncilError(ui_text('问题要 1–20000 字。', 'The question must be 1–20000 characters.', '질문은 1–20000자여야 합니다.'))
+    args = {}
+    for key in fields:
+        value = body.get(key)
+        if value is None and key != 'target':
+            continue
+        if not (type(value) is int if key == 'rounds' else isinstance(value, dict) if key == 'stances' else
+                isinstance(value, str) and 0 < len(value.strip()) <= 200):
+            raise CouncilError(ui_text('提问参数无效', 'Invalid question field', '잘못된 질문 항목') + ' · ' + key)
+        args[key] = value.strip() if isinstance(value, str) else value
+    args.update({'prompt' if body['kind'] == 'ask' else 'question': prompt.strip()}, source='面板', request_id=request_id,
+                before_effect=before_effect)
+    d = (create_ask_job if body['kind'] == 'ask' else create_debate_job)(**args)
+    spawn_runner(d)
+    write_index()
+    return {'ok': True, 'id': os.path.basename(d)}
+
+
+def _panel_control(path, rid):
+    """停止、到此收尾、接着跑。只认完整编号，不认 latest。"""
+    d = resolve(rid, record_only=True)
+    if os.path.basename(d) != rid:
+        raise CouncilError(ui_text('请提供完整的记录编号', 'Provide the full record ID', '전체 기록 ID를 입력하세요'))
+    result = {'/api/stop': stop_job, '/api/wrapup': wrapup_job, '/api/resume': resume_job}[path](d)
+    write_index()
+    return dict(result, ok=True)
+
+
 def _panel_action(path, body, flag, before_effect=None):
     rid = body.get('request_id')
+    if path == '/api/start':
+        return _panel_start(body, rid, before_effect)
+    if path in ('/api/stop', '/api/wrapup', '/api/resume'):
+        return _panel_control(path, body.get('id'))
     if path == '/api/ask':
         prompt, ref = body.get('prompt'), body.get('ref')
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 20000:
             raise CouncilError(ui_text('问题要 1–20000 字。', 'The question must be 1–20000 characters.', '질문은 1–20000자여야 합니다.'))
+        target = body.get('target')
+        if (target is not None or not flag('again')) and (not isinstance(target, str) or not target.strip()):
+            raise CouncilError(ui_text('target 不对。', 'Invalid target.', 'target이 잘못되었습니다.'))
         if flag('again'):
             args = _repeat_ask(ref, retry_prompt=prompt.strip())
+            if target and norm_engine(target.strip()) != norm_engine(args['target']):
+                # 换一位回答：问题、材料、话题照旧，模型和强度用这一位自己的设置
+                args.update(target=target.strip(), model=None, effort=None, backend='sub' if norm_engine(target.strip()) == 'claude' else None)
+                args.pop('ag_retry', None)
         else:
-            target = body.get('target')
-            if not isinstance(target, str) or not target.strip():
-                raise CouncilError(ui_text('target 不对。', 'Invalid target.', 'target이 잘못되었습니다.'))
             source = _ask_source(ref) if ref is not None else {}
             bound = source.get('project_dir') or source.get('cwd')
             project = None
@@ -12159,7 +14177,7 @@ def _panel_evidence(receipt, *, repair=False):
     rid, path = receipt['request_id'], receipt.get('path')
     def outcome(receipt_state, status, **result):
         return dict(receipt, state=receipt_state, status=status, result=dict(result, request_id=rid))
-    if path in (None, '/api/ask'):
+    if path in (None, '/api/ask', '/api/start'):
         for name in _record_names(contained=True):
             d = record_file(REC_DIR, name)
             st = rjson(record_file(d, 'status.json')) or {}
@@ -12170,7 +14188,7 @@ def _panel_evidence(receipt, *, repair=False):
                 if not isinstance(job, dict) or job.get('request_id') != rid:
                     continue
             missing = st.get('missing', [])
-            if st.get('state') == 'done' or st.get('runner_claimed') or st.get('state') == 'running':
+            if st.get('state') in ('done', 'running', 'stopped') or st.get('runner_claimed'):
                 return outcome('done', 200, ok=True, id=name, missing=missing)
             if st.get('state') in ('error', 'interrupted'):
                 return outcome('error', 400, ok=False, id=name, error=st.get('error') or st['state'], missing=missing)
@@ -12186,7 +14204,7 @@ def _panel_evidence(receipt, *, repair=False):
             if re.fullmatch(r'[^\\/:*?"<>|]{1,40}-[0-9a-f]{40}', topic):
                 paths.append(record_file(TOPIC_DIR, topic + '.json'))
         else:
-            paths = glob.iglob(os.path.join(TOPIC_DIR, '*.json'))
+            paths = glob.iglob(os.path.join(glob.escape(TOPIC_DIR), '*.json'))
         for jp in paths:
             info = read_topic(jp)
             if not info or not isinstance(info.get('name'), str):
@@ -12238,9 +14256,15 @@ def _panel_evidence(receipt, *, repair=False):
     return receipt
 
 
+def _holds_brief(result):
+    """这份回执里有没有完整简报：Claude 草稿放在 brief，交给 Muse 的放在 text。话题删掉后，这样的回执要作废。"""
+    return isinstance(result, dict) and ('brief' in result or result.get('target') == 'muse' and 'text' in result)
+
+
 def _retire_panel_draft(file, receipt, records=(), topics=()):
     result = receipt.get('result') or {}
-    if 'brief' not in result:
+    muse = 'brief' not in result
+    if not _holds_brief(result):
         return receipt
     topic = result['topic']
     source = receipt.get('record')
@@ -12249,7 +14273,7 @@ def _retire_panel_draft(file, receipt, records=(), topics=()):
     removed = (source in records or 'path' not in receipt and topic in records
                or source and not os.path.isfile(record_file(record_file(REC_DIR, source), 'job.json'))
                or receipt.get('topic_key') in topics or not os.path.isfile(thread_paths(topic)[0]))
-    if not expired and not removed:
+    if not removed and (not expired or muse):   # Muse 的回答可能很久以后才回来，回执只在话题删除后才作废
         return receipt
     retired = {k: receipt[k] for k in ('request_id', 'fingerprint')}
     retired.update(state='error', status=410, result={'ok': False, 'request_id': receipt['request_id'],
@@ -12262,7 +14286,7 @@ def _retire_panel_draft(file, receipt, records=(), topics=()):
 def _expire_panel_drafts(records=(), topics=()):
     root = record_file(WORK_DIR, 'panel-requests')
     failures = {}
-    for entry in glob.iglob(os.path.join(root, '*.json')):
+    for entry in glob.iglob(os.path.join(glob.escape(root), '*.json')):
         if not re.fullmatch(r'[a-f0-9]{64}\.json', os.path.basename(entry)):
             continue
         try:
@@ -12353,14 +14377,14 @@ def _registered_submit(path, body, flag, file, digest):
             owner = prior.get('pid')
             birth = pid_birth(owner) if owner and prior.get('birth') else None
             active = owner and pid_alive(owner) and not (birth and birth != prior['birth'])
-            if not owner and path == '/api/ask' and os.path.getmtime(file) < _PANEL_PROCESS_STARTED:
+            if not owner and path in ('/api/ask', '/api/start') and os.path.getmtime(file) < _PANEL_PROCESS_STARTED:
                 # Legacy receipts had no owner. Reclaim on restart only after checking
                 # both registrations for any other surviving submitter.
                 active = any(p and p != os.getpid() and pid_alive(p) for p in
                              (_aux_object(f, repair=False).get('pid') for f in (SERVER_FILE, SERVER_FILE + '.local')))
             elif not owner:
                 active = True
-            if active or prior.get('phase') != 'registered' and path != '/api/ask':
+            if active or prior.get('phase') != 'registered' and path not in ('/api/ask', '/api/start'):
                 return 202, {'ok': False, 'state': 'pending', 'code': 'unconfirmed', 'request_id': rid}
         receipt = {'request_id': rid, 'fingerprint': digest, 'state': 'pending', 'path': path,
                    'pid': os.getpid(), 'birth': pid_birth(os.getpid()), 'phase': 'registered'}
@@ -12395,7 +14419,7 @@ def _registered_submit(path, body, flag, file, digest):
     final = dict(receipt, state=state, result=result, status=status)
     try:
         with file_lock(file + '.lock'):
-            if 'brief' in result:
+            if _holds_brief(result):
                 final['topic_key'] = thread_key(result['topic'])
             try:
                 save_json(file, final)
@@ -12555,8 +14579,14 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                 tok = remote_cfg().get('token') or ''
                 k = (query.get('k') or [''])[0]
                 if k and tok and hmac.compare_digest(k, tok):   # 第一次：记住口令，再把它从地址栏里去掉
-                    return self._send(302, extra=[('Location', '/' + urllib.parse.quote('面板.html')),
-                                                  ('Set-Cookie', f'council_k={tok}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict')])
+                    home = '/' + urllib.parse.quote('面板.html')
+                    cookie = ('Set-Cookie', f'council_k={tok}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict')
+                    if self.headers.get('Sec-Fetch-Site') == 'cross-site':
+                        # 从网页邮箱、网页聊天里点开的：直接 302 会带着「跨站」的身份继续跳，Strict 的 Cookie 不会送出，第一次就进不去。
+                        # 先回一个本站的小页面，由它自己跳过去；Cookie 不用放宽。
+                        hop = f'<!doctype html><meta charset="utf-8"><title>Roundbench</title><meta http-equiv="refresh" content="0;url={home}">'
+                        return self._send(200, hop.encode('utf-8'), 'text/html; charset=utf-8', [cookie])
+                    return self._send(302, extra=[('Location', home), cookie])
                 if not self._remote_ok(query):
                     return self._send(403, remote_denied_page().encode('utf-8'), 'text/html; charset=utf-8')
             if path in ('', '/'):
@@ -12582,7 +14612,7 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                         request_file = _panel_request_file(rid)
                         try:
                             receipt = _panel_unsent(request_file) or rjson_strict(request_file, 'request_id ')
-                            if 'brief' in (receipt.get('result') or {}):
+                            if _holds_brief(receipt.get('result')):
                                 with file_lock(request_file + '.lock'):
                                     receipt = _retire_panel_draft(request_file, rjson_strict(request_file, 'request_id '))
                             if receipt:
@@ -12644,7 +14674,7 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                 st = os.stat(f)
             except OSError:
                 return self._send(404)
-            etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+            etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}-{st.st_ino:x}"'
             page = path == '/面板.html'
             icon_version = panel_icon_version() if page or path.endswith('.webmanifest') else None   # 三语安装清单里的图标地址也带版本
             if icon_version:
@@ -12661,9 +14691,16 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                         self._send(200, body, CTYPES['.html'], [('Content-Security-Policy', panel_csp(body))])
                         Path(config_notice).unlink(missing_ok=True)
                         return
-            if etag in (self.headers.get('If-None-Match') or ''):   # 没变：只回一个很小的 304，手机省流量
+            asked, known = self.headers.get('If-None-Match'), []
+            if path not in ('/面板数据.js', '/面板索引.js', '/面板统计.js'):   # 这三份由面板自己带着 ETag 来问
+                # 服务用的是 HTTP/1.0，浏览器不认 ETag，只会把 Last-Modified 原样带回来问。真的修改时间只到秒，一秒里改两次、
+                # 换了图标都看不出来；所以由 ETag 算出一个过去的日期当记号，只有完全相同才算没变。
+                mark = 946684800 + int(hashlib.sha256(etag.encode()).hexdigest()[:12], 16) % 757382400   # 2000 到 2023 年之间
+                known = [('Last-Modified', self.date_time_string(mark))]
+            same = etag in asked if asked else bool(known) and self.headers.get('If-Modified-Since') == known[0][1]
+            if same:   # 没变：只回一个很小的 304，手机省流量
                 csp = csp_for(f, etag) if page else None
-                return self._send(304, extra=[('ETag', etag)] + build + ([('Content-Security-Policy', csp)] if csp else []), cache='no-cache')
+                return self._send(304, extra=[('ETag', etag)] + known + build + ([('Content-Security-Policy', csp)] if csp else []), cache='no-cache')
             ctype = CTYPES.get(os.path.splitext(f)[1].lower(), 'application/octet-stream')
             try:
                 with open(f, 'rb') as fh:
@@ -12672,7 +14709,7 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                 return self._send(404)
             if icon_version:
                 data = version_panel_icons(data, icon_version)
-            extra = [('ETag', etag), ('Vary', 'Accept-Encoding')] + build
+            extra = [('ETag', etag), ('Vary', 'Accept-Encoding')] + known + build
             if page:   # 面板页面带上 CSP（按压缩前的原文算内联脚本的哈希）
                 extra.append(('Content-Security-Policy', csp_for(f, etag, data)))
             if len(data) > 1024 and 'gzip' in (self.headers.get('Accept-Encoding') or '') and \
@@ -12682,7 +14719,10 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                     hit = (etag, gzip.compress(data, 6))
                     gz_cache[f] = hit
                     if len(gz_cache) > 64:
-                        gz_cache.pop(next(iter(gz_cache)))
+                        try:   # 几个页面同时加载：别的线程可能正在改这个字典
+                            gz_cache.pop(next(iter(gz_cache)), None)
+                        except (RuntimeError, StopIteration):
+                            pass
                 data = hit[1]
                 extra.append(('Content-Encoding', 'gzip'))
             self._send(200, data, ctype, extra, cache='no-cache')
@@ -12772,7 +14812,7 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                     write_panel()
                     write_index()
                     return self._json(200, {'ok': True, 'unread': unread_count(), 'confirmed': confirmed})
-                if path in ('/api/ask', '/api/handoff', '/api/bring'):
+                if path in ('/api/ask', '/api/handoff', '/api/bring', '/api/start', '/api/stop', '/api/wrapup', '/api/resume'):
                     response = _panel_submit(path, body, flag)
                     return self._json(*response)
                 if path == '/api/keep':
@@ -12916,7 +14956,7 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                     _publish_failed(REMOTE_FILE, exc)
             if cleanup.get('enabled'):
                 last[0] = time.time()   # 开着远程查看：手机随时可能来看，不自动退出
-            if time.time() - last[0] > idle_hours * 3600:
+            if time.time() - last[0] > idle_hours * 3600 and not muse_service_needed():   # 还有等着带回的 Muse 交接就不退
                 try:
                     retire_remote()
                 except (CouncilError, OSError):
@@ -12930,6 +14970,7 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
             n += 1
             try:
                 collect_muse_replies()   # 只看登记过、还没收回的 Muse 交接；没有就不读任何文件
+                muse_sync_panel()   # 旧版进程把面板数据覆盖成旧格式时补写一次
             except Exception as exc:
                 _publish_failed(_muse_registry(), exc)
             if time.time() - max(view.values()) < 45:
@@ -12937,6 +14978,7 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                     write_index()
                     if n % 2 == 0 and write_panel():
                         data_checked[0] = time.monotonic()
+                    save_summaries()
                 except Exception:
                     pass
 
@@ -12977,6 +15019,7 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
             write_index()
             if write_panel():
                 data_checked[0] = time.monotonic()
+            save_summaries()
         except Exception:
             pass
     workers = [threading.Thread(target=f, name=f'panel-{srv.server_port}-{f.__name__}', daemon=True)
@@ -13265,6 +15308,19 @@ def _cli_receipt(d, st=None):
         print(ui_text('签收未保存', 'Receipt was not saved', '수령 기록을 저장하지 못했습니다') + f' · {exc}', file=sys.stderr)
 
 
+def _read_cli_text(path):
+    """--prompt-file、--question-file：写错路径或不是 UTF-8 文本时，只说一句人话。"""
+    try:
+        with open(path, encoding='utf-8-sig') as f:
+            return f.read()
+    except FileNotFoundError:
+        raise CouncilError(ui_text('找不到文件：', 'File not found: ', '파일을 찾을 수 없습니다: ') + str(path)) from None
+    except UnicodeDecodeError:
+        raise CouncilError(ui_text('这个文件不是 UTF-8 文本：', 'This file is not UTF-8 text: ', 'UTF-8 텍스트 파일이 아닙니다: ') + str(path)) from None
+    except OSError as exc:
+        raise CouncilError(ui_text('读不了这个文件：', 'Cannot read this file: ', '이 파일을 읽을 수 없습니다: ') + f'{path} · {exc.strerror or exc}') from None
+
+
 def main(argv=None):
     args_in = sys.argv[1:] if argv is None else argv
     import argparse
@@ -13308,6 +15364,8 @@ def main(argv=None):
     g.add_argument('--b', help='乙方，如 claude、claude:opus:high 或 antigravity')
     g.add_argument('--c', help='丙方（可选）：写了就是三方辩论，如 antigravity 或 antigravity:gemini-4-hydrogen:xhigh')
     g.add_argument('--moderator', help='主持人：claude / codex / antigravity / none')
+    g.add_argument('--stances', help=ui_text('立场，例如 a=pro,b=con,c=neutral（正方、反方、中立，可以只写一部分）',
+                                             'Stances such as a=pro,b=con,c=neutral. Any subset works.', '입장. 예: a=pro,b=con,c=neutral (일부만 써도 됩니다)'))
     g.add_argument('--strong', action='store_true')
     g.add_argument('--claude-backend', choices=['sub', 'relay'])
     g.add_argument('--web', action='store_true', help='允许 Claude 一方上网检索')
@@ -13354,13 +15412,26 @@ def main(argv=None):
     x.add_argument('--live', action='store_true', help='再真实地各问一句（花极少额度）')
     x = sub.add_parser('resume', help=ui_text('继续中断的辩论', 'Resume an interrupted debate', '중단된 토론 이어서 진행'))
     x.add_argument('id', help=ui_text('辩论编号', 'Debate ID', '토론 ID'))
+    for name, hlp in (('stop', ui_text('停下排队中或进行中的会商，已有的发言保留', 'Stop a queued or running session and keep its statements',
+                                       '대기 중이거나 진행 중인 회의를 중지 (작성된 발언은 유지)')),
+                      ('wrapup', ui_text('让辩论在这一轮结束后收尾', 'Wrap up a debate after the current round', '이번 라운드가 끝나면 토론 마무리'))):
+        x = sub.add_parser(name, help=hlp)
+        x.add_argument('id', help=ui_text('会商编号', 'Session ID', '회의 ID'))
     x = sub.add_parser('run', help=argparse.SUPPRESS)
     x.add_argument('dir')
 
     a = ap.parse_args(argv)
+    if a.cmd != 'run':
+        try:
+            collect_muse_opportunistic()   # 面板服务没开时，Muse 写好的回答也在这里顺手带回
+        except Exception:
+            pass
     try:
         if a.cmd == 'run':
-            run_job(os.path.abspath(a.dir))
+            try:
+                run_job(os.path.abspath(a.dir))
+            finally:
+                save_summaries()   # 结果已经写好，没有人在等这个进程
             return 0
         if a.cmd in ('status', 'show'):
             d = resolve(a.id)
@@ -13376,7 +15447,7 @@ def main(argv=None):
                                                    '상태 확인 중, 계속 감시합니다') + (f' · {updated}' if updated else '')
                     progress = '\n'.join(filter(None, [progress_text(st), *(st.get('choice_lines') or [])]))
                     print(json.dumps(dict(st, updated=updated, progress=progress, watch_ui=labels, resume=resume_hint(d, st))), flush=True)
-                    if st.get('stale_reason') == 'exited' or st['state'] in ('done', 'error', 'interrupted'):
+                    if st.get('stale_reason') == 'exited' or st['state'] in ENDED:
                         return 0
                     time.sleep(3 if st.get('stale_reason') else 2)
             if a.cmd == 'status':
@@ -13384,7 +15455,7 @@ def main(argv=None):
             else:
                 st = read_job_status(d)
                 print(result_text(d, st), flush=True)
-                if st.get('state') in ('done', 'error', 'interrupted') or st.get('stale_reason') == 'exited':
+                if st.get('state') in ENDED or st.get('stale_reason') == 'exited':
                     _cli_receipt(d, st)
             return 0
         if a.cmd == 'export':
@@ -13485,7 +15556,7 @@ def main(argv=None):
         if a.cmd == 'ask':
             prompt = a.prompt
             if prompt is None and a.prompt_file:
-                prompt = open(a.prompt_file, encoding='utf-8-sig').read()
+                prompt = _read_cli_text(a.prompt_file)
             if prompt is None and not sys.stdin.isatty():
                 prompt = sys.stdin.read()
             d = create_ask_job(a.target, prompt, a.file, a.dir, a.thread, a.model, a.effort, a.backend, a.strong,
@@ -13501,19 +15572,22 @@ def main(argv=None):
             print(result_text(d) if run_job(d) is not None else '')
             _cli_receipt(d)
             return 0
-        if a.cmd == 'resume':
+        if a.cmd in ('stop', 'wrapup'):
             d = resolve(a.id, record_only=True)
-            if (rjson(record_file(d, 'job.json')) or {}).get('kind') != 'debate' or not resume_hint(d, read_job_status(d)):
-                raise CouncilError(ui_text('这场辩论没有可续跑的进度', 'No resumable debate checkpoint', '이어서 진행할 토론 기록이 없습니다'))
+            print(control_text(stop_job(d, 'cli') if a.cmd == 'stop' else wrapup_job(d)))
+            return 0
+        if a.cmd == 'resume':
+            d = reopen_debate(resolve(a.id, record_only=True))
         if a.cmd == 'debate':
             q = a.question
             if q is None and a.question_file:
-                q = open(a.question_file, encoding='utf-8-sig').read()
+                q = _read_cli_text(a.question_file)
             if q is None and not sys.stdin.isatty():
                 q = sys.stdin.read()
             d = create_debate_job(q, a.template, a.rounds, a.a, a.b, a.moderator, a.file, a.dir, a.strong,
                                   a.claude_backend, a.out, False if a.no_verify else None, a.web, a.source, c=a.c,
-                                  origin=cli_origin(a.source))
+                                  origin=cli_origin(a.source),
+                                  stances=dict(p.partition('=')[::2] for p in a.stances.replace(' ', '').split(',')) if a.stances else None)
             if a.background:
                 spawn_runner(d)
                 win = (not a.quiet) and load_cfg().get('show_window', True) and open_window(d)

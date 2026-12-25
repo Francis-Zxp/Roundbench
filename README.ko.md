@@ -35,6 +35,18 @@ Claude에서 Codex에게 묻거나 반대로 질문할 수 있고, 같은 주제
 </tr>
 <tr>
 <td width="50%" valign="top">
+<a href="docs/images/start.png"><img src="docs/images/thumbs/start.jpg" width="100%" alt="개요 화면에서 참가자와 진행자, 질의 횟수를 고르는 모습"></a><br>
+<strong>패널에서 바로 시작</strong><br>
+개요 화면에 질문을 적고 답할 멤버와 진행자, 질의 횟수를 고르면 바로 시작합니다. 자리마다 찬성, 반대, 중립 입장도 정할 수 있습니다.
+</td>
+<td width="50%" valign="top">
+<a href="docs/images/live.png"><img src="docs/images/thumbs/live.jpg" width="100%" alt="진행 중인 토론에서 답변을 마친 멤버와 작성 중인 멤버"></a><br>
+<strong>지켜보고, 멈추고, 이어서</strong><br>
+기록 화면에서 누가 답변을 마쳤고 누가 작성 중인지 바로 보입니다. 언제든 중지하거나 이번 차례까지만 마치고 정리할 수 있으며, 멈춘 토론은 끊긴 곳부터 이어집니다.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 <a href="docs/images/topic-handoff.png"><img src="docs/images/thumbs/topic-handoff.jpg" width="100%" alt="주제 타임라인과 작업 인계 메뉴"></a><br>
 <strong>주제별 인계와 결과 가져오기</strong><br>
 저장한 토론을 인계 문서로 편집해 넘기고, 결론과 변경된 파일, 미결 사항을 원래 주제로 가져옵니다.
@@ -79,7 +91,7 @@ Claude에서 Codex에게 묻거나 반대로 질문할 수 있고, 같은 주제
 
 ## 세 단계로 시작하기
 
-1. **다운로드** · [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.11.2-windows.zip`을 받으세요. GitHub가 자동으로 만든 Source code 압축 파일은 건너뛰세요. 별도 제공되는 `.sha256.txt`로 무결성을 확인할 수 있습니다.
+1. **다운로드** · [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.12.0-windows.zip`을 받으세요. GitHub가 자동으로 만든 Source code 압축 파일은 건너뛰세요. 별도 제공되는 `.sha256.txt`로 무결성을 확인할 수 있습니다.
 2. **설치** · 계속 사용할 쓰기 가능한 폴더에 압축을 모두 풀고 `安装.cmd`를 두 번 클릭하세요. 변경 목록을 확인하고 진행하세요. Claude 데스크톱 채팅을 사용하려면 **5/7**단계에서 **Y**를 선택하세요. 설치 후 안내에 나온 앱을 완전히 종료한 뒤 다시 여세요.
 3. **첫 질문** · Codex CLI를 설치하고 로그인한 뒤 단독으로 답할 수 있는지 확인하세요. Claude에서 “이 방법에서 놓친 점이 있는지 Codex에 물어봐 줘.”라고 요청하세요.
 
@@ -98,7 +110,7 @@ Claude에서 Codex에게 묻거나 반대로 질문할 수 있고, 같은 주제
 
 - **로컬 저장** · 토론 기록은 기본적으로 설치 폴더의 `会商记录/`과 `话题/`에 저장됩니다. 사용 한도 조회, 세션 소속 확인, 작업 인계에는 각 클라이언트의 로컬 상태나 기록을 사용합니다. Claude 전용 로그인은 평소 쓰는 설정과 분리됩니다.
 - **공유 범위** · 기존 구독을 사용하며 질문과 첨부 자료는 선택한 서비스로 전송됩니다. 같은 주제의 참가자들은 앞선 문답을 공유하므로 보내기 전에 내용을 확인하세요. 기본으로 포함되는 브랜치와 변경 요약 등 프로젝트 정보를 빼려면 `config.json`에서 `project_context`를 `false`로 설정하세요.
-- **외부 연결** · 중계 서비스(relay)는 직접 켠 경우에만 사용량에 따라 과금되며 모델과 추론 강도를 지정해야 합니다. 문헌 검증 시 OpenAlex에 요청을 보냅니다. 휴대폰 조회는 직접 설정하고 켠 뒤에만 가능합니다. 실행 데이터, 설정, 원격 접속 암호는 공개하지 마세요.
+- **외부 연결** · 중계 서비스(relay)는 직접 켠 경우에만 사용량에 따라 과금되며 모델과 추론 강도를 지정해야 합니다. 문헌 검증 시 OpenAlex에 요청을 보내고, 거기에 없는 DOI는 doi.org에서 한 번 더 확인합니다. 휴대폰 조회는 직접 설정하고 켠 뒤에만 가능합니다. 실행 데이터, 설정, 원격 접속 암호는 공개하지 마세요.
 
 ## 사용 전 주의 사항
 
@@ -118,7 +130,7 @@ Muse 데스크톱 앱에는 다른 프로그램이 호출할 수 있는 인터�
 2. Muse에 붙여 넣고 보냅니다.
 3. Muse가 정해진 파일에 답변을 쓰면 라운드벤치가 원래 주제로 가져옵니다. 파일을 쓸 수 없으면 답변을 주제에 직접 붙여 넣으세요.
 
-기다리는 동안 작업실, 리듬 트랙, 타임라인, 작업 표시줄 위젯에 Muse가 표시됩니다. Meta의 Muse 데스크톱 앱이 필요합니다. 넘긴 내용은 Meta로 전송되며 Meta 약관에 따라 처리됩니다.
+기다리는 동안 작업실, 리듬 트랙, 타임라인, 작업 표시줄 위젯에 Muse가 표시되며, 한 시간이 지나도 결과가 없으면 아직 가져오지 못했다고 표시합니다. Meta의 Muse 데스크톱 앱이 필요합니다. 넘긴 내용은 Meta로 전송되며 Meta 약관에 따라 처리됩니다.
 
 </details>
 
@@ -135,6 +147,8 @@ Muse 데스크톱 앱에는 다른 프로그램이 호출할 수 있는 인터�
 
 **Antigravity는 언제 시작되나요?** 질문, 토론, 진행, 인계에 필요할 때 자동으로 실행하고 기본적으로 최대 90초까지 기다립니다. 설정에서 자동 실행을 끌 수 있습니다. 상태나 사용 한도만 새로 고칠 때는 실행되지 않습니다. 열리지 않으면 설치와 로그인, 자동 실행 설정을 확인하세요.
 
+**진행 중인 회의는 어떻게 멈추나요?** 개요나 기록 화면에서 **중지**를 누르세요. 이미 끝난 답변은 그대로 남습니다. **여기서 마무리**를 누르면 이번 차례를 마친 뒤 정리합니다. Antigravity에는 도중에 멈추는 기능이 없어 자체 창에서 해당 답변을 끝까지 작성하며, 그 결과는 가져오지 않습니다.
+
 **위젯이 보이지 않아요.** 기본값은 토론 중에만 표시하는 방식입니다. 설정에서 항상 표시하도록 바꿀 수 있습니다.
 
 **언어를 바꿀 수 있나요?** 패널과 스튜디오, 위젯은 중국어, 영어, 한국어를 지원합니다. 배포판은 로컬 글꼴을 사용하며 한국어는 Windows의 맑은 고딕(Malgun Gothic)으로 대체할 수 있습니다.
@@ -145,7 +159,16 @@ Muse 데스크톱 앱에는 다른 프로그램이 호출할 수 있는 인터�
 
 **폴더를 옮기거나 업그레이드하려면 어떻게 하나요?** 폴더 이름은 `Roundbench`로 해도 됩니다. 폴더를 옮기거나 컴퓨터를 바꾸면 설치 프로그램을 다시 실행하세요. 업그레이드 전에는 토론이 끝날 때까지 기다린 뒤 위젯과 등록한 앱을 종료하고 데이터를 백업하세요.
 
-**어떻게 제거하나요?** 각 클라이언트에서 `ai-council` MCP 등록을 지우고 해당 스킬 폴더와 선택적으로 추가한 PATH 항목, 바로 가기를 삭제하세요. Claude Desktop도 연결했다면 MCP 설정에서 해당 항목을 제거하세요. 토론 데이터를 백업한 후 설치 폴더를 삭제할지 결정하세요.
+**어떻게 제거하나요?** 먼저 설치 폴더에서 아래 명령을 실행한 뒤 폴더를 삭제하세요.
+
+```powershell
+claude mcp remove ai-council -s user
+codex mcp remove ai-council
+python -X utf8 council.py shortcut --remove
+python -X utf8 council.py taskbar --mode off
+```
+
+나머지는 직접 정리하세요. 스킬 폴더 `~\.claude\skills\ai-council`과 `~\.codex\skills\ai-council`, Claude Desktop 설정의 `ai-council` 항목, 사용자 PATH에 추가한 설치 폴더, 설정 백업 `%LOCALAPPDATA%\AI-Council-Backups`, Claude 전용 로그인 `~\.claude-council`입니다. 회의 기록은 설치 폴더에 저장되므로 보관하려면 먼저 복사해 두세요.
 
 </details>
 
@@ -155,7 +178,11 @@ Muse 데스크톱 앱에는 다른 프로그램이 호출할 수 있는 인터�
 ```powershell
 council ask codex "장난감 자동차 조립 목록을 검토해 줘" --thread toy-demo
 council ask gemini "앞선 답변을 보고 더 확인할 점을 알려 줘" --thread toy-demo
-council debate "장난감 자동차 설계 두 가지 비교" --a codex --b claude --moderator codex
+council debate "장난감 자동차 설계 두 가지 비교" --a codex --b claude --moderator codex --stances a=pro,b=con
+# 번호는 시작할 때와 기록 화면에 표시됩니다
+council stop <번호>
+council wrapup <번호>
+council resume <번호>
 council panel --file --no-open
 ```
 

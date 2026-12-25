@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import stat
 import sys
+import time
 import types
 import unittest
 from unittest.mock import Mock, patch
@@ -41,6 +42,9 @@ class MuseCase(CouncilEnv, unittest.TestCase):
 
     def registry(self):
         return council._muse_items()
+
+    def pending(self):
+        return [i for i in council._muse_items() if not i.get('status')]   # 还在等的（带回记录不算）
 
     def write_reply(self, r, text):
         Path(r['reply_file']).write_text(text, encoding='utf-8')
@@ -188,7 +192,7 @@ class MuseCollectTests(MuseCase):
         (note,) = self.topic_json('论文修改')['notes']
         self.assertEqual((note['from'], note['engine']), ('Muse', 'muse'))
         self.assertEqual(note['text'], '结论：改短了。\n改过：a.py')
-        self.assertEqual(self.registry(), [])
+        self.assertEqual(self.pending(), [])
         self.assertEqual(council.collect_muse_replies(), 0)
         flow = json.loads(Path(council.REC_DIR, 'topic-' + council.thread_key('论文修改'), 'live.json').read_text(encoding='utf-8'))['flow']
         ret = flow[-1]
@@ -199,26 +203,30 @@ class MuseCollectTests(MuseCase):
         r = self.hand_off()
         self.write_reply(r, '回答\n【完】')
         (item,) = self.registry()
-        council._muse_note(item, '回答')
-        council._muse_note(item, '回答')                               # 登记没来得及清掉时重复收：同一个交接编号只记一条
+        council._muse_put(item, '回答')
+        council._muse_put(item, '回答')                               # 登记没来得及清掉时重复收：同一个交接编号只记一条
         self.assertEqual(council.collect_muse_replies(), 0)           # 已经带回过，不再收
         self.assertEqual(len(self.topic_json('论文修改')['notes']), 1)
-        self.assertEqual(self.registry(), [])
+        self.assertEqual(self.pending(), [])
 
     def test_reply_without_the_end_marker_waits_until_the_file_is_quiet(self):
         r = self.hand_off()
         self.write_reply(r, '写了一半')
-        clock = [100.0]
-        with patch.object(council.time, 'monotonic', lambda: clock[0]):
+        clock = [time.time()]
+        with patch.object(council, '_muse_now', lambda: clock[0], create=True):
             self.assertEqual(council.collect_muse_replies(), 0)
-            clock[0] += 9
+            clock[0] += 170
             self.assertEqual(council.collect_muse_replies(), 0)
             self.write_reply(r, '写了一半，又写了一点')                # 还在变：重新计时
             clock[0] += 5
             self.assertEqual(council.collect_muse_replies(), 0)
-            clock[0] += 11
+            clock[0] += council.MUSE_QUIET_SECONDS - 1
+            self.assertEqual(council.collect_muse_replies(), 0)     # 差一秒
+            clock[0] += 1
             self.assertEqual(council.collect_muse_replies(), 1)
-        self.assertEqual(self.topic_json('论文修改')['notes'][0]['text'], '写了一半，又写了一点')
+        text = self.topic_json('论文修改')['notes'][0]['text']
+        self.assertTrue(text.startswith('写了一半，又写了一点'))
+        self.assertIn('没有看到结束标记', text)
 
     def test_empty_file_is_not_a_reply(self):
         r = self.hand_off()
@@ -242,7 +250,8 @@ class MuseCollectTests(MuseCase):
         (note,) = self.topic_json('论文修改')['notes']
         self.assertEqual(note['from'], 'Roundbench')
         self.assertIn('链接', note['text'])
-        self.assertEqual(self.registry(), [])
+        self.assertIn(r['reply_file'], note['text'])
+        self.assertEqual(self.pending(), [])
 
     def test_reparse_point_is_not_read(self):
         r = self.hand_off()
@@ -286,7 +295,7 @@ class MuseCollectTests(MuseCase):
         self.write_reply(r, '自动的回答\n【完】')
         self.assertEqual(council.collect_muse_replies(), 0)
         self.assertEqual([n['text'] for n in self.topic_json('论文修改')['notes']], ['我手动贴的总结'])
-        self.assertEqual(self.registry(), [])
+        self.assertEqual(self.pending(), [])
 
     def test_two_hand_offs_in_one_topic_both_come_back(self):
         """先后交两次：不管哪一份先写完，两份都要收回，不能把第一份的带回当成第二份的。"""
@@ -298,7 +307,7 @@ class MuseCollectTests(MuseCase):
                     self.write_reply(rs[i], f'回答{i}\n【完】')
                     self.assertEqual(council.collect_muse_replies(), 1)
                 self.assertEqual([n['text'] for n in self.topic_json(topic)['notes']], [f'回答{i}' for i in order])
-                self.assertEqual(self.registry(), [])
+                self.assertEqual(self.pending(), [])
 
     def test_deleted_topic_quietly_cancels_the_wait(self):
         r = self.hand_off()
@@ -313,9 +322,11 @@ class MuseCollectTests(MuseCase):
         items = self.registry()
         items[0]['ts'] = 1.0
         council._muse_save(items)
-        self.assertEqual(council.collect_muse_replies(), 0)
-        self.assertEqual(self.registry(), [])
-        self.assertNotIn('notes', self.topic_json('论文修改'))
+        self.assertEqual(council.collect_muse_replies(), 1)         # v4.12：到期不再悄悄去掉，话题里留一条带文件路径的说明
+        self.assertEqual(self.pending(), [])
+        (note,) = self.topic_json('论文修改')['notes']
+        self.assertEqual(note['from'], 'Roundbench')
+        self.assertIn(self.registry()[0]['reply_file'], note['text'])
 
     def test_registry_survives_a_restart_and_a_busy_topic_is_retried(self):
         r = self.hand_off()
@@ -331,7 +342,7 @@ class MuseCollectTests(MuseCase):
         self.write_reply(b, 'B\n【完】')
         self.assertEqual(council.collect_muse_replies(), 1)
         self.assertEqual([n['text'] for n in self.topic_json('论文修改')['notes']], ['B'])
-        self.assertEqual([i['reply_file'] for i in self.registry()], [a['reply_file']])
+        self.assertEqual([i['reply_file'] for i in self.pending()], [a['reply_file']])
 
     def test_busy_registry_lock_skips_the_round(self):
         r = self.hand_off()
@@ -421,7 +432,7 @@ class OpusModelTests(unittest.TestCase):
         self.assertIn('claude-opus-5-5', ids)          # 用户配置里写着旧编号照常可用
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(council.DEFAULTS['claude']['strong_model'], 'claude-opus-5-6')
-        self.assertEqual(council.VERSION, '4.11.2')
+        self.assertEqual(council.VERSION, '4.12.0')
 
 
 if __name__ == '__main__':

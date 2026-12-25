@@ -145,7 +145,7 @@ class MuseWidgetTests(unittest.TestCase):
             b.info = self.read(guests=[guest()])
             S = b.info['S']
             word, tone = b.state_label('muse', S, NOW)
-            self.assertEqual((word, tone), ('引言的论证顺序 · 5:00', 'ok'))
+            self.assertEqual((word, tone), ('引言的论证顺序 · 5:00', 'accent'))
             self.assertNotIn('未知', word)
         widget.set_lang('zh')
 
@@ -186,16 +186,16 @@ class MuseWidgetTests(unittest.TestCase):
         b.ensure_surface(w, h)
         b.draw_layers(L, S, widget.THEMES['dark'], NOW, x, y)
         self.assertIn('引言的论证顺序', texts)
-        self.assertIn('进行中 1 项', texts)
+        self.assertIn('1 交出', texts)
         self.assertTrue(any(t.startswith('Muse · ') for t in texts))
         self.assertNotIn('完成', texts)
-        self.assertTrue(any(act == ('open', '#job=topic-a') for _, act in L['hits']))
+        self.assertTrue(any(act == ('open', '#thread=a') for _, act in L['hits']))
 
     def test_status_counts_session_and_guest_together(self):
         b = self.bar
         b.info = self.read(guests=[guest()])
         label, _ = b.card_status([dict(state='running')], NOW, widget.THEMES['light'], 1)
-        self.assertEqual(label, '进行中 2 项')
+        self.assertEqual(label, '1 进行 · 1 交出')
 
     def test_alpaca_head_crop_only_for_guest(self):
         self.assertIn('alpaca', widget.HEAD_CROPS)

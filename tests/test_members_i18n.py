@@ -385,9 +385,9 @@ class WidgetMembersTests(unittest.TestCase):
         started = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now - 125))
         ask = {'kind': 'ask', 'state': 'running', 'engines': ['claude'], 'origin': {'app': 'Codex'}, 'started': started}
         deb = {'kind': 'debate', 'state': 'running', 'engines': ['claude', 'codex'], 'started': started, 'progress': '第 2 轮质询'}
-        want = {'zh': ('Codex 问 Claude · 2:05', '交叉质询 第 2 轮 · 2:05', '45 分钟后重置', '今天 3 场会商'),
-                'en': ('Codex asks Claude · 2:05', 'Cross-exam round 2 · 2:05', 'Resets in 45 min', '3 sessions today'),
-                'ko': ('Codex → Claude 질문 · 2:05', '교차 질의 2라운드 · 2:05', '45분 후 재설정', '오늘 회의 3건')}
+        want = {'zh': ('Codex 问 Claude · 2:05', '质询 2 · 2:05', '45 分钟后重置', '今天 3 场会商'),
+                'en': ('Codex asks Claude · 2:05', 'Round 2 · 2:05', 'Resets in 45 min', '3 sessions today'),
+                'ko': ('Codex → Claude 질문 · 2:05', '질의 2 · 2:05', '45분 후 재설정', '오늘 회의 3건')}
         for lang, (a, d, r, t) in want.items():
             with self.subTest(lang=lang):
                 widget.set_lang(lang)

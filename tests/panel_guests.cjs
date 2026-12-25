@@ -44,9 +44,11 @@ const fmt = (d) => { const p = (n) => String(n).padStart(2, '0'); return `${d.ge
 function build() {
   const now = Date.now() / 1000, id = S.kind === 'ask' ? '20261225-100100-问-演示' : '20261225-100000-辩-演示', ev = [];
   const add = (k, f, t, dt) => ev.push({ id: `${id}:${ev.length + 1}`, t: now - dt, k, from: f, to: t });
+  // v4.12：面板和轨道只认后端算好的 now，不再从流水和文字里推断
+  const seat = (k, who, state, dt) => ({ seat: k, id: who, role: k === 'mod' ? 'mod' : k === 'ask' ? 'ask' : 'seat', state, since: now - dt, seen: now - 1 });
   if (S.kind === 'ask') {
     add('ask', 'codex', 'claude', 50);
-    return { id, ev, row: { id, kind: 'ask', source: 'Codex', started: fmt(new Date(Date.now() - 50000)), project: 'Codex|遮阳实验', asker: 'codex', title: '复测采用哪个高度？', engines: ['claude'], labels: ['Claude · claude-fixture · high'], state: S.stage === 'done' ? 'done' : 'running', progress: '', updated: fmt(new Date()), finished: null, flow: ev, rounds: null } };
+    return { id, ev, row: { id, kind: 'ask', source: 'Codex', started: fmt(new Date(Date.now() - 50000)), project: 'Codex|遮阳实验', asker: 'codex', title: '复测采用哪个高度？', engines: ['claude'], labels: ['Claude · claude-fixture · high'], state: S.stage === 'done' ? 'done' : 'running', progress: '', updated: fmt(new Date()), finished: null, flow: ev, rounds: null, now: { v: 1, state: 'running', phase: 'ask', round: 0, rounds: 0, began: now - 50, since: now - 50, seen: now - 1, seats: [seat('answer', 'claude', 'write', 50), seat('ask', 'codex', 'wait', 50)] } } };
   }
   let detail = { stage: 'round', round: 0, done: 0, total: 2 };
   add('ask', 'user', 'antigravity', 120); add('assign', 'antigravity', 'claude', 100); add('assign', 'antigravity', 'codex', 100);
@@ -60,6 +62,9 @@ function build() {
   const row = { id, kind: 'debate', source: 'Codex', started: fmt(new Date(Date.now() - 120000)), origin: { app: 'Codex', id: '遮阳实验', title: '遮阳实验', v: 2 }, project: 'Codex|遮阳实验', asker: 'codex',
     title: '南窗与工作面照度复测', engines: ['claude', 'codex'], labels: ['Claude · claude-fixture · high（订阅）', 'Codex · codex-fixture · high'], moderator: 'Antigravity · antigravity-fixture · high', moderator_engine: 'antigravity',
     rounds: 1, files: 0, state: 'running', progress: '', progress_detail: detail, updated: fmt(new Date()), finished: null, flow: ev };
+  const sum = S.stage === 'summary', open = S.stage === 'opening', one = (k, who) => seat(k, who, S.stage === 'done' ? 'done' : sum ? 'wait' : S.said.includes(who) ? 'done' : 'write', open ? 100 : 60);
+  row.now = { v: 1, state: ['done', 'interrupted'].includes(S.stage) ? S.stage : 'running', phase: S.stage === 'done' ? null : sum ? 'summary' : open ? 'open' : 'cross', round: open ? 0 : 1, rounds: 1, began: now - 120, since: now - (sum ? 25 : open ? 100 : 60), seen: now - 1,
+    seats: [one('a', 'claude'), one('b', 'codex'), seat('mod', 'antigravity', S.stage === 'done' ? 'done' : sum ? 'write' : 'wait', 25)] };
   if (S.stage === 'interrupted') Object.assign(row, { stale: true, stale_reason: 'exited' });
   if (S.stage === 'done') Object.assign(row, { state: 'done', finished: fmt(new Date()) });
   return { id, ev, row };
@@ -70,11 +75,12 @@ async function wire(page) {
     const d = JSON.parse(t.replace(/^window\.COUNCIL_DATA = /, '').replace(/;\s*$/, ''));
     d.jobs = d.jobs.filter((j) => j.state !== 'running');
     if (S.stage !== 'gone') d.jobs.unshift(build().row);
+    d.guests = S.guests; d.returns = S.returns || [];
     await route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: 'window.COUNCIL_DATA = ' + JSON.stringify(d) + ';\n' });
   });
   await page.route('**/api/live', async (route) => {
     const { row, ev, id } = build(), now = Date.now() / 1000;
-    const jobs = ['done', 'gone', 'interrupted'].includes(S.stage) ? {} : { [id]: { v: 1, id, t: now, seats: row.kind === 'ask' ? { ask: 'codex', a: 'claude' } : { a: 'claude', b: 'codex', mod: 'antigravity' }, act: {}, flow: ev } };
+    const jobs = ['done', 'gone', 'interrupted'].includes(S.stage) ? {} : { [id]: { v: 1, id, t: now, seats: row.kind === 'ask' ? { ask: 'codex', a: 'claude' } : { a: 'claude', b: 'codex', mod: 'antigravity' }, act: {}, flow: ev, now: row.now } };
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ t: now, jobs, guests: S.guests }) });
   });
 }
@@ -97,10 +103,10 @@ async function open(base, { theme = 'light', lang = 'zh', mode = 'rhythm', reduc
   return { page, ctx };
 }
 const shot = async (page, name) => { if (shotsAt) { fs.mkdirSync(shotsAt, { recursive: true }); await page.screenshot({ path: path.join(shotsAt, name + '.png') }); } };
-/* 轨道上三种状态的数量：进行中（旋转的虚圈）、已完成（.rh-done）、没开始（.rh-todo），和正在动的动画数 */
+/* 轨道上三种状态的数量：进行中（带缺口、会呼吸的圈）、已完成（.rh-done）、没开始（.rh-todo），和正在动的动画数 */
 const tally = (page) => page.evaluate(() => {
   const q = (s) => document.querySelectorAll('#rhHost ' + s).length;
-  const moving = [...document.querySelectorAll('#rhHost .rh-run-flow, #rhHost .rh-note.rh-run .rh-node, #rhHost .rh-ping, #rhHost .rh-col-dot')].filter((e) => getComputedStyle(e).animationName !== 'none').length;
+  const moving = [...document.querySelectorAll('#rhHost .rh-run-flow, #rhHost .rh-mk .ns-beat')].filter((e) => getComputedStyle(e).animationName !== 'none').length;
   return { run: q('.rh-note.rh-run'), segs: q('.rh-run-flow'), done: q('.rh-note.rh-done'), todo: q('.rh-todo'), moving, col: [...document.querySelectorAll('#rhHost .rh-col')].map((c) => (c.getAttribute('class').match(/rh-col-(\w+)/) || [])[1] || '') };
 });
 const settle = (ms = 4500) => sleep(ms);   // 面板数据 2 秒一刷、轨道 1 秒一查
@@ -166,8 +172,8 @@ test('系统开了「减少动态效果」：不动，但仍分得清（虚圈�
   const { page, ctx } = await open(base, { reduce: true }); await settle();
   const t = await tally(page);
   assert.equal(t.run, 1); assert.equal(t.moving, 0, '一个动画都不能跑');
-  const st = await page.evaluate(() => ({ ring: getComputedStyle(document.querySelector('#rhHost .rh-note.rh-run .rh-node')).strokeDasharray, flow: getComputedStyle(document.querySelector('#rhHost .rh-run-flow')).strokeDasharray,
-    core: getComputedStyle(document.querySelector('#rhHost .rh-run-core')).fill }));
+  const st = await page.evaluate(() => ({ ring: getComputedStyle(document.querySelector('#rhHost .rh-mk .ns-ring')).strokeDasharray, flow: getComputedStyle(document.querySelector('#rhHost .rh-run-flow')).strokeDasharray,
+    core: getComputedStyle(document.querySelector('#rhHost .rh-mk .ns-core')).fill }));
   assert.notEqual(st.ring, 'none'); assert.notEqual(st.flow, 'none');
   await shot(page, 'reduced-light');
   await ctx.close();
@@ -189,26 +195,29 @@ test('四个主题、中英韩：进行中的轨道都画得出来', async (base
   for (const [theme, lang] of [['light', 'zh'], ['dark', 'en'], ['glass', 'ko'], ['obsidian', 'zh']]) {
     const { page, ctx } = await open(base, { theme, lang }); await settle(3500);
     const t = await tally(page); assert.equal(t.run, 1, theme);
-    assert.match(await page.$eval('#rhHost .rh-note.rh-run .rh-lab', (e) => e.textContent), { zh: /进行中/, en: /Live/, ko: /진행 중/ }[lang]);
+    assert.match(await page.$eval('#rhHost .rh-note.rh-run .rh-lab', (e) => e.textContent), new RegExp('^\\d+:\\d\\d ' + (await page.evaluate((l) => NowState.word('seat.write', l), lang)) + '$'));
     await shot(page, `cross-${theme}-${lang}`);
     assert.deepEqual(page.errs, [], theme);
     await ctx.close();
   }
 });
 
-const guest = (o = {}) => ({ id: 'muse', state: 'working', topic: '阅览区采光复测', job: 'topic-x', since: Math.floor(Date.now() / 1000) - 60, handoff: 'h1', from: 'claude', ...o });
-test('Muse 在轨道里有自己的线（梅紫色、头像），等待时按进行中的动效，带回后静止', async (base) => {
+const guest = (o = {}) => ({ id: 'muse', state: 'out', topic: '阅览区采光复测', job: 'topic-x', since: Math.floor(Date.now() / 1000) - 60, handoff: 'h1', from: 'claude', ...o });
+test('Muse 在轨道里有自己的线（梅紫色、头像），已交出时不动，正在写回时才动，带回后静止', async (base) => {
   Object.assign(S, { kind: 'debate', stage: 'gone', said: [], guests: [guest()] });
   const { page, ctx } = await open(base); await settle(3500);
-  let t = await tally(page); assert.equal(t.run, 1); assert.equal(t.segs, 1);
+  let t = await tally(page); assert.equal(t.run, 0); assert.equal(t.moving, 0); assert.equal(await page.$eval('#rhHost .rh-note[data-key="1:1"]', (n) => n.dataset.st), 'out');
+  S.guests = [guest({ state: 'writing', seen: Math.floor(Date.now() / 1000) })]; await settle(3500);
+  t = await tally(page); assert.equal(t.run, 1); assert.equal(t.segs, 1);
   const lane = await page.evaluate(() => ({ img: [...document.querySelectorAll('#rhHost .rh-lanes image')].map((i) => i.getAttribute('href')), name: [...document.querySelectorAll('#rhHost .rh-lanes .rh-name')].map((n) => n.textContent) }));
   assert.ok(lane.img.some((s) => /muse\.svg$/.test(s)), '有 Muse 的头像 ' + JSON.stringify(lane));
   assert.ok(lane.name.includes('Muse'));
   const color = await page.$eval('#rhHost .rh-run', (g) => getComputedStyle(g).getPropertyValue('--member').trim());
   assert.match(color, /^#8f3470$/i, '亮色主题下是梅紫色');
   await shot(page, 'muse-working-light');
-  S.guests = []; await settle(5500);
-  t = await tally(page); assert.equal(t.run, 0); assert.equal(t.moving, 0);
+  S.guests = []; S.returns = [{ id: 'ret-h1', topic: '阅览区采光复测', from: 'muse', to: 'claude', t: Date.now() / 1000 }]; await settle(5500);
+  t = await tally(page); assert.equal(t.run, 0); assert.equal(t.moving, 0); assert.equal(await page.$eval('#rhHost .rh-note[data-key="2:0"]', (n) => n.classList.contains('rh-done')), true, '带回落在交出方那一行');
+  S.returns = [];
   await shot(page, 'muse-returned-light');
   assert.deepEqual(page.errs, []);
   await ctx.close();
@@ -226,12 +235,13 @@ test('小屋：guests 里有 Muse 就加进小屋，收回后离场；没有时�
   const spec = await page.evaluate(() => ({ tag: [...document.querySelectorAll('#hallHost .hall3d-tag')].map((x) => x.textContent) }));
   assert.ok(spec.tag.some((x) => /Muse/.test(x)), '交出方的头顶写着等 Muse：' + JSON.stringify(spec));
   await shot(page, 'room-muse-working');
-  S.guests = [];
+  S.guests = []; S.returns = [{ id: 'ret-h1', topic: '阅览区采光复测', from: 'muse', to: 'claude', t: Date.now() / 1000 }];   // 名单里没了不等于带回，returns 里有才是
   await page.waitForFunction(() => liveGuests().some((g) => g.state === 'returned'), null, { timeout: 15000 });
   await sleep(1500);
   assert.ok((await ids()).includes('muse'), '带回的 5 秒里 Muse 还在');
   await shot(page, 'room-muse-return');
   await page.waitForFunction(() => !HALL.debugState().some((x) => x.id === 'muse'), null, { timeout: 15000 });
+  S.returns = [];
   assert.deepEqual(await ids(), ['claude', 'codex', 'antigravity'], '收回后离场');
   assert.deepEqual(page.errs, []);
   await ctx.close();
@@ -276,7 +286,8 @@ test('图表：Muse 的交接出现在流向、星图、时间线、总览日历
   await goView(page, 'stars');
   assert.match(await page.evaluate(() => document.querySelector('#pane').innerText), /Muse/);
   await shot(page, 'chart-stars-muse');
-  await goView(page, 'home');
+  await goView(page, 'home'); await page.click('[data-ov="stats"]'); await page.waitForSelector('.ov4-n em');
+  await page.click('[data-ov="stats"]'); await page.waitForSelector('.ov4-n em');   // 统计在总览的另一页
   assert.equal(await page.evaluate(() => document.querySelector('.ov4-n em').dataset.n), sessions, '总览的会商数不算交接');
   await page.click('[data-isomode="who"]'); await sleep(3500);
   await page.evaluate(() => document.querySelector('.ov4-cal').scrollIntoView());

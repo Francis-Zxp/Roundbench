@@ -118,7 +118,7 @@ module.exports = async function views({run,open,root,json},capture){
       if(!before){assert.equal(await page.$eval('#pbd',e=>e.firstElementChild.matches('.jr')),true);
         assert.equal(await page.$eval('.mchip.mod small',e=>e.textContent),'接手');}
       await view(page,'stars'); await page.waitForSelector('.dv4-lab text');
-      if(!before) await page.waitForFunction(()=>[...document.querySelectorAll('.dv4-lab text')].some(n=>n.textContent.includes('未归话题37')));
+      if(!before) await page.waitForFunction(()=>[...document.querySelectorAll('.dv4-lab text')].some(n=>/37$/.test(n.textContent.trim())));
       await snap(page,'15-未归话题');
       await view(page,'studio'); await page.waitForSelector('#hallHost canvas'); await page.waitForSelector('.hall3d-board-controls [data-job]');
       await page.waitForFunction(()=>performance.getEntriesByName('hall:first-frame').length && Number(getComputedStyle(document.querySelector('.hall3d-canvas')).opacity)>.95);

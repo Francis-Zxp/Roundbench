@@ -545,7 +545,7 @@ class QuotaViewTests(unittest.TestCase):
         data = {'codex_weekly_used': 37, 'codex_checked': C.dt.datetime.fromtimestamp(self.at).isoformat()}
         row, = C.quota_view(data, self.at)['codex']
         self.assertEqual(row, dict(k='weekly', used=37, at=self.at, reset=None, stale_at=self.at+3600,
-                                   gone_at=self.at+604800, src='legacy', name=''))
+                                   gone_at=self.at+604800, src='legacy', name='', len=604800))
         data['codex_quota'] = {'used': 37, 'sampled_ts': self.at-200, 'resets_at': self.at + 1}
         row, = C.quota_view(data, self.at+2)['codex']
         self.assertEqual((row['src'], row['at'], row['gone_at']), ('codex', self.at-200, self.at+1))

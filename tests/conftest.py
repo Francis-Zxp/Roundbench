@@ -24,6 +24,10 @@ def pytest_configure(config):
     env = pytest.MonkeyPatch()
     private_environment(Path(preview.name), env.setenv, env.delenv, env.setattr)
     config.add_cleanup(env.undo)
+    # 它还在导入时按 council.HOME 找文件：趁 HOME 还没被每条测试换成临时目录，先导入一次。
+    # 不然只跑某一个测试文件时，谁先用到它谁就失败，整套一起跑又看不出来。
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import 设计预览  # noqa: F401
 
 
 @pytest.fixture(autouse=True)

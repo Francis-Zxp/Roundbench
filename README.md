@@ -35,6 +35,18 @@
 </tr>
 <tr>
 <td width="50%" valign="top">
+<a href="docs/images/start.png"><img src="docs/images/thumbs/start.jpg" width="100%" alt="在总览里选好谁来答、谁主持、辩几轮"></a><br>
+<strong>直接开一场</strong><br>
+在总览里写下问题，选好谁来答、谁主持、辩几轮就能开始，还能给每一席指定正方、反方或中立。
+</td>
+<td width="50%" valign="top">
+<a href="docs/images/live.png"><img src="docs/images/thumbs/live.jpg" width="100%" alt="正在进行的辩论：谁写完了，谁还在写"></a><br>
+<strong>看得见，也停得下</strong><br>
+正文里直接看到谁写完了、谁还在写。随时可以停止或到此收尾，停下、中断的辩论能从断开的地方接着跑。
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 <a href="docs/images/topic-handoff.png"><img src="docs/images/thumbs/topic-handoff.jpg" width="100%" alt="话题中的问答和交接入口"></a><br>
 <strong>话题时间线与交接</strong><br>
 把讨论整理成可编辑的简报交给下一位，再把结论、改动的文件和待决问题带回原话题。
@@ -79,7 +91,7 @@
 
 ## 三步开始
 
-1. **下载。** 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 选择 `Roundbench-v4.11.2-windows.zip`，跳过 GitHub 自动生成的 Source code 压缩包。可用随附的 `.sha256.txt` 核对文件。
+1. **下载。** 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 选择 `Roundbench-v4.12.0-windows.zip`，跳过 GitHub 自动生成的 Source code 压缩包。可用随附的 `.sha256.txt` 核对文件。
 2. **安装。** 完整解压到长期使用的可写目录，双击 `安装.cmd`。安装器会列出修改，等你确认。用 Claude Desktop 聊天时，在第 **5/7** 步选 **Y**。安装后完全退出并重开安装器列出的客户端。
 3. **问一句。** 确认 Codex CLI 已安装、已登录且能独立回答，然后在 Claude 里说「问问 Codex，这个方法漏掉了什么？」
 
@@ -98,7 +110,7 @@
 
 - **本机记录**默认保存在安装目录的 `会商记录/` 和 `话题/`。读取额度、判断会话归属和交接时会用到对应客户端的本地状态或记录。专用 Claude 登录与日常配置分开。
 - **发送前请检查内容**。Roundbench 使用你已有的订阅，问题和附件会发给所选服务，同一话题的成员会共享前文。项目现场默认包含分支和改动摘要，可在 `config.json` 中将 `project_context` 设为 `false` 关闭。
-- **其他连接**。中转站（relay）仅在你明确开启后按量计费，须指定模型和思考强度。文献核验会请求 OpenAlex。手机访问需自行配置并开启。请勿公开运行数据、配置或远程访问口令。
+- **其他连接**。中转站（relay）仅在你明确开启后按量计费，须指定模型和思考强度。文献核验会请求 OpenAlex，查不到某个 DOI 时再问一次 doi.org。手机访问需自行配置并开启。请勿公开运行数据、配置或远程访问口令。
 
 ## 注意事项
 
@@ -118,7 +130,7 @@ Muse 桌面版没有供其他程序调用的接口，所以它不能被提问，
 2. 在 Muse 里粘贴、发送。
 3. Muse 把回答写进约定的文件，Roundbench 自动收回原话题。写不了文件时，在话题里点「带回」粘贴它的回答。
 
-等待期间，工作室、节奏轨道、时间线和任务栏小窗都会显示 Muse。交给它的内容会发送到 Meta，按 Meta 的条款处理。
+等待期间，工作室、节奏轨道、时间线和任务栏小窗都会显示 Muse，超过一小时没有结果会写「还没带回」。交给它的内容会发送到 Meta，按 Meta 的条款处理。
 
 </details>
 
@@ -135,6 +147,8 @@ Muse 桌面版没有供其他程序调用的接口，所以它不能被提问，
 
 **Antigravity 什么时候会启动？** 提问、辩论、主持或交接需要它时，默认会尝试打开并等待就绪，最长 90 秒。可以在设置中关闭。查看状态和刷新额度不会启动它。若未启动，请检查安装、登录和自动启动开关。
 
+**怎样让一场会商停下？** 在总览或记录页点「停止」，写完的发言都会保留。点「到此收尾」会写完这一轮再总结。Antigravity 没有中途停止的接口，它会在自己的窗口里写完那一条，结果不再收回。
+
 **看不到小窗？** 小窗默认只在会商进行时出现，可在设置里选一直显示。
 
 **可以切换语言吗？** 面板、工作室和小窗支持中文、English、한국어。公开包使用本机字体，韩文显示可回退到 Windows 的 Malgun Gothic。
@@ -145,7 +159,16 @@ Muse 桌面版没有供其他程序调用的接口，所以它不能被提问，
 
 **如何移动或升级？** 安装目录可以叫 `Roundbench`，不要求叫「会商台」。换电脑或移动文件夹后，重新运行安装器。升级前等会商结束，退出小窗和已注册的客户端。先备份自己的数据，再更新程序。
 
-**怎样卸载？** 移除客户端中的 `ai-council` MCP 注册、对应技能目录及可选的 PATH 项和快捷方式。Claude Desktop 在其 MCP 配置中移除 `ai-council`。自己的会商数据可先备份，再决定是否删除安装目录。
+**怎样卸载？** 先在安装目录里运行下面几条，再删除文件夹：
+
+```powershell
+claude mcp remove ai-council -s user
+codex mcp remove ai-council
+python -X utf8 council.py shortcut --remove
+python -X utf8 council.py taskbar --mode off
+```
+
+命令清不掉的，需要自己处理：技能文件夹 `~\.claude\skills\ai-council` 和 `~\.codex\skills\ai-council`、Claude Desktop 配置里的 `ai-council`、用户 PATH 里的安装目录、配置备份 `%LOCALAPPDATA%\AI-Council-Backups`、专用的 Claude 登录 `~\.claude-council`。会商记录都在安装目录里，想留着请先复制走。
 
 </details>
 
@@ -155,7 +178,11 @@ Muse 桌面版没有供其他程序调用的接口，所以它不能被提问，
 ```powershell
 council ask codex "检查积木小车装配清单是否完整" --thread 小车演示
 council ask gemini "结合前一位的回答，还需要检查什么？" --thread 小车演示
-council debate "比较两种积木小车方案" --a codex --b claude --moderator codex
+council debate "比较两种积木小车方案" --a codex --b claude --moderator codex --stances a=pro,b=con
+# 编号在发起时会显示，也可以在记录里找到
+council stop <编号>
+council wrapup <编号>
+council resume <编号>
 council panel --file --no-open
 ```
 

@@ -33,11 +33,14 @@ try {
 } catch(e){}
 </script>
 <!-- v4.1 共享模块：动效（令牌、公共 keyframes、[data-enter] / [data-loop] 规则，window.Motion）→ 界面语言（核心 + 各部分词条）→ 成员表 → 配色。都很小、只碰 <html>，放在头部，首帧就是对的语言和颜色 -->
+<script src="面板素材/状态.js"></script>
 <script src="面板素材/动效.js"></script>
 <script src="面板素材/语言.js"></script>
 <script src="面板素材/语言/面板.js"></script>
 <script src="面板素材/语言/工作室.js"></script>
 <script src="面板素材/语言/数据视图.js"></script>
+<script src="面板素材/语言/开一场.js"></script>
+<script src="面板素材/语言/流程.js"></script>
 <script src="面板素材/成员.js"></script>
 <script src="面板素材/配色.js"></script>
 <style>
@@ -177,17 +180,10 @@ button{cursor:pointer}
 .num{font-variant-numeric:tabular-nums}
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @keyframes pulse{50%{opacity:.3}}
-@keyframes stepFlow{to{background-position:-220% 0}}
-@keyframes stepBreath{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ec) 45%,transparent)}60%{box-shadow:0 0 0 6px transparent}}
-@media (prefers-reduced-motion:reduce){
-  .room[data-state="running"] .room-st i.n{background:repeating-linear-gradient(135deg,var(--ec) 0 4px,var(--s4) 4px 8px);animation:none}
-  .steps.run .step.n i{border-style:dashed;animation:none}
-}
-@keyframes breathe{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--run) 45%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
 @keyframes fadeIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 @keyframes flash{0%{background:color-mix(in srgb,var(--run) 14%,transparent)}100%{background:transparent}}
 @keyframes bounce{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
-@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
 /* ===== 全站通用控件（P 定义；数据图 V、工作室 S 直接用这几个 class，不再自己给它们写样式） =====
    .seg  分段控件：<span class="seg" role="group" aria-label="…"><button aria-pressed="true">…</button>…</span>
@@ -227,10 +223,10 @@ button{cursor:pointer}
 .btn.danger:hover{background:color-mix(in srgb,var(--bad) 88%,var(--bg))}
 .btn.ghost{background:transparent}
 .btn.wide{width:100%}
-/* 数量胶囊（导航里的工作室、正在会商、窗口列表里进行中的窗口）：前面一颗呼吸的小圆点 */
-.cnt{display:inline-flex;align-items:center;gap:6px;flex:none;height:20px;padding:0 8px;border-radius:10px;font:600 12px/1 var(--font);font-variant-numeric:tabular-nums;font-style:normal;color:var(--run);background:color-mix(in srgb,var(--run) 12%,transparent)}
-.cnt::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;animation:breathe 1.8s ease-out infinite}
-.ld{width:7px;height:7px;border-radius:50%;background:var(--run);flex:none;animation:pulse 1.4s ease-in-out infinite}
+/* 数量胶囊（导航里的工作室、窗口列表里进行中的窗口）：前面一颗小圆点，不动；只剩排队的时候是灰的 */
+.cnt{display:inline-flex;align-items:center;gap:6px;flex:none;height:20px;padding:0 8px;border-radius:10px;font:600 12px/1 var(--font);font-variant-numeric:tabular-nums;font-style:normal;color:var(--st-run);background:color-mix(in srgb,var(--st-run) 12%,transparent)}
+.cnt::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.cnt[data-st="wait"]{color:var(--ink2);background:var(--s4)}
 .dots3{display:inline-flex;gap:4px}.dots3 i{width:6px;height:6px;border-radius:50%;background:var(--run);animation:bounce 1.2s ease-in-out infinite}
 .dots3 i:nth-child(2){animation-delay:.15s}.dots3 i:nth-child(3){animation-delay:.3s}
 /* 卡片和大面板：同一套底色、细线、内高光、投影 */
@@ -276,39 +272,14 @@ button{cursor:pointer}
 .rooms{flex:none;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:24px}
 .rooms>*{min-width:0}
 .rooms-h{height:16px;padding:0 6px}
-.rooms-h .cnt{height:18px;padding:0 6px;margin-left:auto}
 .rooms-h .okd{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
 .rooms .idle{margin:0 6px;font-size:12px;line-height:1.7;color:var(--ink3)}
-.room{appearance:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px;align-items:center;width:100%;padding:12px;text-align:left;font:inherit;color:inherit;cursor:pointer;transition:transform .2s,box-shadow .2s}
-.room:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 var(--hi),0 0 0 1px color-mix(in srgb,var(--ec) 45%,var(--ring)),var(--sh)}
-.room>.room-av{grid-row:1/3;position:relative;width:40px;height:40px}
-.room>.room-av .av{position:absolute;left:0;top:0;width:24px;height:24px;border-radius:50%;background:var(--s3);box-shadow:0 0 0 2px var(--s2)}
-.room>.room-av[data-n="1"] .av{left:4px;top:4px;width:32px;height:32px}
-.room>.room-av[data-n="2"] .av:nth-child(2){left:16px;top:16px}
-.room>.room-av[data-n="3"] .av:nth-child(1){top:2px}
-.room>.room-av[data-n="3"] .av:nth-child(2){left:16px;top:2px}
-.room>.room-av[data-n="3"] .av:nth-child(3){left:8px;top:16px}
-.room>.room-av .av:nth-child(n+4){display:none}
-.room-t{min-width:0;font-weight:600;font-size:13px;line-height:18px;color:var(--ink1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.room-el{grid-column:3;grid-row:1;font:600 12px/18px var(--font);font-variant-numeric:tabular-nums;color:var(--run)}
-.room-m{grid-column:2/-1;display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:16px;color:var(--ink3);white-space:nowrap;overflow:hidden}
-.room-m b{flex:none;font-weight:600;color:var(--ec)}
-.room-m em{min-width:0;font-style:normal;overflow:hidden;text-overflow:ellipsis}
-.room-st{grid-column:1/-1;display:flex;gap:4px;margin-top:8px}
-.room-st i{flex:1;height:3px;border-radius:2px;background:var(--s4)}
-.room-st i.d{background:color-mix(in srgb,var(--ec) 55%,var(--s4))}
-.room-st i.n{background:linear-gradient(90deg,color-mix(in srgb,var(--ec) 40%,var(--s4)),var(--ec) 50%,color-mix(in srgb,var(--ec) 40%,var(--s4)));background-size:220% 100%;animation:stepFlow 1.3s linear infinite}
-.room[data-state="queued"] .room-st i.n{background:color-mix(in srgb,var(--ec) 45%,var(--s4));animation:none}
 .transfer-list{display:grid;gap:4px;min-width:0}
-.room .transfer-list{grid-column:1/-1;border-top:1px solid var(--ring);padding-top:6px}
-.room .transfer-list:empty{display:none}
 .transfer-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .45em;min-width:0;font-size:12px;line-height:1.5;color:var(--ink2)}
 .transfer-row time{font-variant-numeric:tabular-nums;color:var(--ink3)}
 .transfer-member{overflow-wrap:anywhere}
 .transfer-member::before{content:"";display:inline-block;width:6px;height:6px;margin-right:4px;border-radius:50%;background:var(--ec)}
 .transfer-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}
-.room .transfer-row{flex-wrap:nowrap}
-.room .transfer-member,.room .transfer-kind,.room time{flex:none}
 #recordTrail:not(:empty){margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--ring)}
 #recordTrail summary,.project-site summary{display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;color:var(--ink2);font-size:12px;min-height:28px}
 #recordTrail summary::-webkit-details-marker,.project-site summary::-webkit-details-marker{display:none}
@@ -338,7 +309,6 @@ button{cursor:pointer}
 .project-site section{display:grid;gap:3px;padding:5px 0 4px 23px;overflow-wrap:anywhere}
 .search-excerpt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .search-excerpt mark{background:color-mix(in srgb,var(--gold) 22%,transparent);color:var(--ink1);font-weight:700}
-@media(min-width:761px){.rooms[data-state="running"]{max-height:38vh;overflow:auto}}
 /* 窗口与话题（搜索 + 筛选 + 列表） */
 .nav{flex:1;display:flex;flex-direction:column;min-height:0;margin-top:24px;overflow:hidden}
 .srch{flex:none;display:flex;align-items:center;gap:8px;height:36px;margin:12px 12px 8px;padding:0 10px;border-radius:10px;background:var(--s3);box-shadow:inset 0 0 0 1px transparent;color:var(--ink3);transition:box-shadow .2s,background .2s}
@@ -350,8 +320,8 @@ button{cursor:pointer}
 .srch input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;display:none}   /* 浏览器自带的清空叉号和右边自己的 ✕ 重复了 */
 .srch button{appearance:none;border:0;background:none;width:24px;height:24px;border-radius:6px;padding:0;display:grid;place-items:center;color:var(--ink3)}
 .srch button:hover{background:var(--hov);color:var(--ink1)}
-.nfil{margin:0 12px 8px}
-.nfil .nf-run em{color:var(--run)}.nfil .nf-issue em{color:var(--warn-t,var(--warn))}
+.nfil{margin:0 12px 8px}.seg.nfil>button{flex:1 1 auto;gap:4px;padding:0 4px}
+.nfil .nf-run em{color:var(--st-run)}.nfil .nf-issue em{color:var(--warn-t,var(--warn))}
 .navlist{flex:1;min-height:0;overflow:auto;padding:0 8px 12px}
 .sec{appearance:none;display:flex;align-items:center;gap:8px;width:100%;margin:12px 0 4px;padding:0 8px;border:0;background:none;text-align:left;font:600 12px/24px var(--font);letter-spacing:.02em;color:var(--ink3)}
 .sec:first-child{margin-top:4px}
@@ -369,8 +339,7 @@ button{cursor:pointer}
 .ph:hover{background:var(--hov)}
 .proj.cur>.ph{background:color-mix(in srgb,var(--ink1) 4%,transparent)}
 .pic{grid-row:1/3;position:relative;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--s3)}
-.pic::after{content:"";position:absolute;right:-2px;bottom:-2px;width:8px;height:8px;border-radius:50%;background:var(--wc);box-shadow:0 0 0 2px var(--s1)}
-.proj.open .pic::after{box-shadow:0 0 0 2px var(--s2)}
+.pic::after{content:"";position:absolute;left:-6px;top:4px;bottom:4px;width:3px;border-radius:2px;background:var(--wc)}   /* 哪个窗口：左边一条色带。圆点只用来说状态 */
 .pt1{display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;font-weight:500;line-height:18px;color:var(--ink1)}
 .pt1>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pt1 .cnt{margin-left:auto;height:18px;padding:0 6px}
@@ -404,7 +373,7 @@ button{cursor:pointer}
 .it .i2{grid-column:2/-1;grid-row:2}
 .it .ex{grid-column:2/-1;grid-row:3}
 .ir{flex:none;font-size:12px;line-height:20px;color:var(--ink3);white-space:nowrap;font-variant-numeric:tabular-nums}
-.ir .run{color:var(--run);display:inline-flex;align-items:center;gap:6px}
+.ir .run{color:var(--st-run);display:inline-flex;align-items:center;gap:6px}
 .ir .bad{color:var(--bad)}.ir .warn{color:var(--warn-t,var(--warn))}
 .more{appearance:none;border:0;background:none;display:block;width:100%;margin:2px 0 0;padding:6px 8px 6px 38px;border-radius:8px;font-size:12px;color:var(--ink3);text-align:left}
 .more:hover{color:var(--ink1);background:var(--hov)}
@@ -438,7 +407,10 @@ button{cursor:pointer}
 .stale-note .sn-x:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .stale-note .sn-x svg{width:12px;height:12px}
 .live.ok{color:var(--ok)}.live.warn{color:var(--warn-t,var(--warn))}
-.live.ok i{animation:breathe 2.4s ease-out infinite;--run:var(--ok)}
+/* 光圈画在圆点身后，只放大、淡出，每秒 30 格（关键帧 br72 在 实况画面.js）。overflow:clip 不能省：不裁的话旁边的字会换一层去画，边缘就变了 */
+.live.ok i{position:relative;isolation:isolate;overflow:clip;overflow-clip-margin:8px}
+.live.ok i::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:50%;background:color-mix(in srgb,var(--ok) 45%,transparent);animation:br72 2.4s linear infinite}
+.theme-picker:not([open]) .pmenu{animation:none}   /* 收起时跳过渲染，里面的淡入永远结束不了，会拖着整页每帧重算 */
 
 /* ---- 主区 ---- */
 .pane{display:flex;flex-direction:column;overflow:hidden;position:relative;container:pane/inline-size}
@@ -505,10 +477,10 @@ button{cursor:pointer}
 .mchip .av{width:16px;height:16px;border-radius:50%}
 .mchip .crown{width:12px;height:12px;color:var(--gold)}
 .mchip.mod{background:var(--gold-soft);color:var(--ink2)}
-.st-run{color:var(--run);display:inline-flex;align-items:center;gap:6px}
+.st-run{color:var(--st-run);display:inline-flex;align-items:center;gap:6px}
 .st-bad{color:var(--bad)}.st-warn{color:var(--warn-t,var(--warn))}
 .pbd{flex:1;min-height:0;overflow:auto;padding:12px 24px 32px;container:panebody/inline-size}
-.pbd>*{animation:fadeIn .18s ease-out}
+.pbd.enter>*{animation:fadeIn .18s ease-out}
 .h3{margin:24px 0 8px;padding:0 4px}
 .h3:first-child{margin-top:0}
 .rowlist{display:flex;flex-direction:column;gap:2px;padding:6px}
@@ -532,7 +504,7 @@ button{cursor:pointer}
 .insp>section,#inspBody{display:flex;flex-direction:column;gap:8px}
 #inspBody:empty{display:none}
 .insp-h{justify-content:space-between;padding:0 4px;margin-top:16px}
-.insp>section:first-child>.insp-h,#inspBody>.insp-h:first-child{margin-top:0}
+.insp>section:first-child>.insp-h{margin-top:0}   /* 每个小标题离上一张卡都是 24，离自己的卡 8 */
 .insp-h span{font-weight:500;font-variant-numeric:tabular-nums}
 .quota{display:grid;gap:8px}
 /* 额度卡：头像 · 名字/哪一档 · 剩余百分比，下面一条细进度；点一下展开重置时间、默认模型 */
@@ -555,13 +527,9 @@ button{cursor:pointer}
 /* 工作室的成员卡：头像、名字、这场实际用的模型（没在会商时是默认模型）、状态、正在参与的会商 */
 .cast{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:10px;row-gap:4px;align-items:center;padding:12px;transition:box-shadow .2s}
 .cast.hot{box-shadow:inset 0 1px 0 var(--hi),0 0 0 1px color-mix(in srgb,var(--ec) 55%,transparent),0 0 0 4px color-mix(in srgb,var(--ec) 14%,transparent)}
-.cast>.av{grid-row:span 2;width:32px;height:32px;border-radius:50%;background:var(--s3)}
 .cast h3{display:flex;align-items:baseline;gap:8px;min-width:0;margin:0;font-size:13px;font-weight:600;line-height:18px;color:var(--ink1)}
 .cast h3 small{min-width:0;font-size:12px;font-weight:400;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cast .say{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:16px;color:var(--ink2)}
-.cast .say i{width:6px;height:6px;border-radius:50%;background:var(--ink4);flex:none}
-.cast[data-state=run] .say i{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
-.cast[data-state=wait] .say i{background:var(--warn)}.cast[data-state=bad] .say i{background:var(--bad)}
 .cast .links{grid-column:2;display:grid;gap:2px;margin-top:2px;min-width:0}
 .office-link{display:flex;align-items:center;gap:4px;max-width:100%;min-width:0;padding:0;border:0;background:none;color:var(--run);text-align:left;font:inherit;font-size:12px;line-height:18px;cursor:pointer}
 .office-link>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -569,13 +537,9 @@ button{cursor:pointer}
 .office-link>i{flex:none;font-style:normal}
 .office-link:hover>span{text-decoration:underline;text-underline-offset:2px}
 .steps{display:grid;gap:2px;padding:12px}
-.step{position:relative;display:grid;grid-template-columns:16px 1fr auto;align-items:center;gap:8px;min-height:28px;font-size:12px;color:var(--ink3)}
-.step i{width:10px;height:10px;border-radius:50%;border:2px solid var(--s4);background:var(--s2);margin:0 3px;z-index:1}
-.step:not(:last-child)::after{content:"";position:absolute;left:7px;top:19px;bottom:-9px;width:2px;background:var(--s4)}
-.step.d{color:var(--ink2)}.step.d i{background:var(--ec);border-color:var(--ec)}
-.step.n{color:var(--ink1);font-weight:600}.step.n i{border-color:var(--ec);box-shadow:0 0 0 4px color-mix(in srgb,var(--ec) 18%,transparent)}
-.steps.run .step.n i{background:color-mix(in srgb,var(--ec) 30%,var(--s2));animation:stepBreath 1.6s ease-out infinite}
-.step em{font-style:normal;font-size:12px;color:var(--ink3)}.step.n em{color:var(--ec)}
+.step{position:relative;display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:28px;font-size:12px;color:var(--ink3)}
+.step:not(:last-child)::after{content:"";position:absolute;left:6.5px;top:22px;bottom:-6px;width:1px;background:var(--s4)}
+.step em{font-style:normal;font-size:12px;color:var(--ink3)}
 .insp-open{appearance:none;display:flex;align-items:center;justify-content:center;width:100%;height:32px;padding:0 12px;border:0;border-radius:10px;background:var(--s2);box-shadow:inset 0 0 0 1px var(--hair2);color:var(--ink1);font:500 12.5px/1 var(--font);cursor:pointer;transition:background .18s}
 .insp-open:hover{background:var(--s3)}
 .insp-note{margin:0;font-size:12px;line-height:1.7;color:var(--ink3)}
@@ -645,6 +609,8 @@ button{cursor:pointer}
 .bubble-foot{display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-top:4px;min-height:24px;font-size:12px;color:var(--ink3)}
 .bubble-foot .bubble-more{margin:0 auto 0 0}
 .bubble-foot time{font-variant-numeric:tabular-nums;letter-spacing:.02em}
+/* 只有一个移上去才出现的复制：不另占一行，气泡上下留白一样 */
+@media (hover:hover){.bubble>.bubble-foot:has(>.bubble-copy:only-child){margin-top:-18px;pointer-events:none}.bubble>.bubble-foot>.bubble-copy:only-child{pointer-events:auto;translate:8px 6px}}
 .bubble-time{display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:0 5px;border:0;border-radius:5px;background:none;color:var(--ink2);font:inherit;cursor:pointer}
 .bubble-time::before{content:"";width:14px;height:14px;background:currentColor;
   mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 12 12 4M5 4h7v7' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") center/contain no-repeat}
@@ -670,15 +636,10 @@ button{cursor:pointer}
 /* 正在回答：会动的三个点 */
 .is-typing .bubble{display:flex;align-items:center;gap:12px;padding:12px 16px}
 .typing{display:inline-flex;align-items:center;gap:4px}
-.typing i{width:6px;height:6px;border-radius:50%;background:var(--c,var(--ink3));animation:typ 1.25s ease-in-out infinite}
-.typing i:nth-child(2){animation-delay:.16s}.typing i:nth-child(3){animation-delay:.32s}
-@keyframes typ{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+.typing i{width:6px;height:6px;border-radius:50%;background:var(--c,var(--ink3));animation:typ38 1.266667s linear infinite}
+.typing i:nth-child(2){animation-delay:.166667s}.typing i:nth-child(3){animation-delay:.333333s}
 .typing-t{font-size:13px;color:var(--ink2)}
 .typing-el{font-size:12px;color:var(--ink3)}
-.sys-typing{align-self:center;display:inline-flex;align-items:center;gap:12px;max-width:100%;padding:8px 16px 8px 8px;border-radius:999px;background:var(--s3);box-shadow:inset 0 0 0 1px var(--hair);font-size:13px;color:var(--ink2)}
-.sys-typing .room-av{display:flex}.sys-typing .room-av .av{margin-right:-8px;border-radius:50%;background:var(--s1);box-shadow:0 0 0 1.5px var(--s3)}
-.sys-typing .typing{margin-left:8px}.sys-typing .typing i{background:var(--ink3)}
-.sys-typing .num{color:var(--ink3);font-size:12px}
 /* 出错 */
 .is-fail .bubble{--bl:color-mix(in srgb,var(--bad) 30%,var(--hair))}
 .fail-t{font-size:13px;line-height:1.7;color:var(--bad);white-space:pre-wrap;overflow-wrap:anywhere}
@@ -694,12 +655,11 @@ button{cursor:pointer}
 .modcard-who{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2)}
 .modcard-who .av{border-radius:50%;background:var(--cs)}
 .modcard .bubble-body{font-size:14px;line-height:1.75}
-.modcard .bubble-copy{opacity:0}
 /* 轮次、日期的分隔胶囊；系统提示（双方已无实质分歧） */
 .sep{display:flex;align-items:center;gap:12px;margin:4px 0 -4px;font-size:12px;color:var(--ink3)}
 .sep::before,.sep::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,transparent,var(--hair2))}
 .sep::after{background:linear-gradient(90deg,var(--hair2),transparent)}
-.sep span{padding:4px 12px;border-radius:999px;background:var(--s3);box-shadow:inset 0 0 0 1px var(--hair);font-weight:600;letter-spacing:.02em;white-space:nowrap;color:var(--ink2)}
+.sep>span{padding:4px 12px;border-radius:999px;background:var(--s3);box-shadow:inset 0 0 0 1px var(--hair);font-weight:600;letter-spacing:.02em;white-space:nowrap;color:var(--ink2)}
 .sep-day span{background:transparent;box-shadow:none;font-weight:500;color:var(--ink3)}
 .sep-warn span{color:var(--warn-t,var(--warn));background:color-mix(in srgb,var(--warn) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 24%,transparent);white-space:normal;text-align:center}
 .sysnote{align-self:center;display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:6px 16px;border-radius:999px;font-size:12px;color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ok) 22%,transparent)}
@@ -709,7 +669,7 @@ button{cursor:pointer}
 .errbox{margin-bottom:16px;padding:12px 16px;border-radius:14px;color:var(--bad);background:color-mix(in srgb,var(--bad) 8%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 24%,transparent);white-space:pre-wrap;font-size:13px}
 .qbox{margin-bottom:16px;padding:16px;border-radius:14px;background:var(--s2);box-shadow:inset 0 1px 0 var(--hi),0 0 0 1px var(--ring),var(--sh)}
 .qbox .lbl{margin-bottom:8px;font:600 12px/16px var(--font);color:var(--ink3)}
-.pbd>.chat,.pbd>.errbox+.chat{animation:fadeIn .2s ease-out}
+.pbd:not(.enter) :is(.msg,.modcard){animation:none}
 
 /* ---- Markdown ---- */
 code{font-family:var(--f-mono);font-size:12px;padding:1px 6px;border-radius:6px;background:var(--s3);color:var(--ink1)}
@@ -974,6 +934,7 @@ details.sset[open]>summary{margin-bottom:8px}
 .notice{margin:0;padding:16px;border-radius:14px;display:flex;gap:12px;align-items:flex-start;font-size:13px;line-height:1.7;color:var(--ink2);
   background:color-mix(in srgb,var(--warn) 9%,var(--s1));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 28%,transparent)}
 .notice .ic{flex:none;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-weight:600;color:#1b1400;background:var(--warn)}
+[data-theme="glass"] .notice .ic{color:#fff}
 .notice b{display:block;color:var(--ink1);font-weight:600;margin-bottom:2px}
 
 /* ======================================================================
@@ -1052,15 +1013,14 @@ details.sset[open]>summary{margin-bottom:8px}
 .jr-c{display:grid;gap:4px;padding:8px 10px;border-radius:12px;background:var(--s3)}
 .jr-none{color:var(--ink4);text-align:center}
 .jr-len{height:6px;border-radius:3px;background:var(--s4);overflow:hidden}.jr-len i{display:block;height:100%;border-radius:3px}
-.jr-m{font-size:11px;color:var(--ink3)}.jr-m b{font-weight:700}.jr-m .ds1{color:var(--bad)}.jr-m .ds0{color:var(--ok)}.jr-m .ds2{color:var(--warn-t,var(--warn))}
-.jr-curve-l{color:var(--bad)}
+.jr-m{font-size:11px;color:var(--ink3)}.jr-m b{font-weight:700}.jr-m :is(.ds0,.ds1,.ds2){color:var(--ink1)}   /* 有分歧不是出错：靠 ≠、= 分，不用红绿 */
 .jr-foot{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:14px}
 .jr-box{padding:12px 14px;border-radius:14px;background:var(--s3);display:grid;gap:6px;align-content:start}.jr-box>b{font-size:12.5px}
 .jr-evrow{display:grid;grid-template-columns:78px 1fr;align-items:center;gap:8px;font-size:11.5px;color:var(--ink2)}
 .jr-ev{display:flex;height:8px;border-radius:4px;overflow:hidden;gap:1px}.jr-ev i{display:block;height:100%}
 .jr-vr{display:flex;flex-wrap:wrap;gap:3px}.jr-vr i{width:12px;height:12px;border-radius:3px}
 .jr-ms{display:flex;flex-wrap:wrap;gap:4px}.jr-ms span{font-size:11px;padding:3px 8px;border-radius:999px;background:var(--s4);color:var(--ink4)}.jr-ms span.on{background:color-mix(in srgb,var(--ok) 14%,var(--s1));color:var(--ok);font-weight:600}
-.jr-dis{display:grid;gap:5px;padding:8px 10px;border-radius:12px;background:color-mix(in srgb,var(--bad) 5%,var(--s3))}
+.jr-dis{display:grid;gap:5px;padding:8px 10px;border-radius:12px;background:var(--s3)}
 .jr-dbar{display:flex;height:8px;border-radius:4px;overflow:hidden;gap:1px}.jr-dbar i{display:block;height:100%}
 /* 节奏轨道 */
 .rh-host{position:absolute;inset:0;display:flex;flex-direction:column}
@@ -1074,7 +1034,7 @@ details.sset[open]>summary{margin-bottom:8px}
    宽度
    ====================================================================== */
 @media (max-width:1280px){.app{grid-template-columns:240px minmax(0,1fr) 264px}}
-@media (max-height:860px) and (min-width:761px){.rail{overflow:auto;padding:0 14px;margin:0 -14px}.nav{min-height:264px}.views,.rooms,.nav{margin-top:16px}}
+@media (max-height:860px) and (min-width:761px){.views,.rooms,.nav{margin-top:16px}}
 @media (max-height:640px) and (min-width:761px){.views,.rooms,.nav{margin-top:8px}.views button{height:32px}}
 /* 检查器藏起来时，额度挪到总览最上面（仍然只出现一次） */
 @media (max-width:1080px){.app{grid-template-columns:232px minmax(0,1fr)}.insp{display:none}
@@ -1091,6 +1051,14 @@ details.sset[open]>summary{margin-bottom:8px}
   .phd.rec:has(#tabs) .ptl{grid-row:1}
   .phd.rec:has(#tabs) .pmeta{grid-row:2}
   .phd.rec:has(#tabs) .ptools{grid-row:3;margin-top:12px;justify-content:space-between}
+}
+@container pane (min-width:640.02px) and (max-width:820px){
+  .phd.rec:has(#tabs){column-gap:12px}
+  .phd.rec:has(#tabs) :is(.pmeta,.ptools){grid-column:1/-1}
+  .phd.rec:has(#tabs) .ptl{align-self:center}
+  #pane.return-topic .phd.rec:has(#tabs){grid-template-columns:auto minmax(0,1fr)}
+  #pane.return-topic .phd.rec:has(#tabs) .back{grid-column:1;grid-row:1}
+  #pane.return-topic .phd.rec:has(#tabs) .ptl{grid-column:2}
 }
 @container pane (max-width:640px){
   .prow{flex-wrap:wrap}
@@ -1154,6 +1122,11 @@ details.sset[open]>summary{margin-bottom:8px}
   .studio-view .hall-wrap{min-height:52vh}
   .studio-view #pane[data-mode="room"] .hall-wrap{flex:none;min-height:0;aspect-ratio:1}   /* 小屋是横向的等轴测房间：舞台取正方形，上下只留冒泡的位置 */
   .hall-cast-m{display:grid;gap:8px;padding:12px 12px 16px;flex:none;max-height:46%;overflow:auto}
+  @media (orientation:landscape){
+    .studio-view #pane>.pbd{overflow:auto}
+    .studio-view #pane[data-mode="room"] .hall-wrap{aspect-ratio:auto;height:calc(100dvh - 72px);min-height:240px}
+    .hall-cast-m{max-height:none;overflow:visible}
+  }
   .dv-key{padding:2px 14px 8px}.dv-brush{margin:0 12px 8px}
   .ov4-n{padding:4px 12px}.ov4-n em{font-size:28px}.ov4-row{grid-template-columns:1fr}
   .chat{gap:16px}
@@ -1182,7 +1155,7 @@ details.sset[open]>summary{margin-bottom:8px}
 [data-theme="glass"] :is(.scrim,.modal,.hall3d-ask){-webkit-backdrop-filter:none;backdrop-filter:none}
 [data-theme="glass"] .hall3d-ask{background:var(--s1)}
 [data-theme="glass"] .dv4-stage{background:transparent}
-[data-theme="glass"] .sep:not(.sep-day):not(.sep-warn) span{background:var(--s1);box-shadow:inset 0 1px 0 var(--hi),0 0 0 1px var(--ring)}
+[data-theme="glass"] .sep:not(.sep-day):not(.sep-warn)>span{background:var(--s1);box-shadow:inset 0 1px 0 var(--hi),0 0 0 1px var(--ring)}
 @media (max-width:760px){
   [data-theme="glass"] body.sheet .rail{visibility:hidden}
 }
@@ -1270,6 +1243,7 @@ details.sset[open]>summary{margin-bottom:8px}
   </defs>
 </svg>
 <noscript><div class="notice"><div><span lang="zh">请用本机网址打开面板。</span> <span lang="en">Open the panel at its local address.</span> <span lang="ko">로컬 주소로 패널을 열어 주세요.</span> <a href="http://127.0.0.1:8765/%E9%9D%A2%E6%9D%BF.html">http://127.0.0.1:8765/面板.html</a></div></div></noscript>
+<button class="skip" id="skip" type="button" data-i18n="flow.skip">跳到正文</button>
 <div class="app" id="app">
   <aside class="rail" data-i18n-aria="panel.aria.rail" aria-label="导航">
     <button class="brandrow" id="brandBtn" type="button" data-i18n-title="panel.brand.tip" title="回到总览"><span class="brand" id="brand"></span><b class="ttl" data-i18n="panel.brand">Roundbench</b></button>
@@ -1281,6 +1255,7 @@ details.sset[open]>summary{margin-bottom:8px}
       <button type="button" data-view="timeline" data-i18n-title="panel.nav.timeline.sub" title="每一天"><span class="vi"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 13.5h12"/><circle cx="4" cy="10" r="1.2"/><circle cx="7" cy="6.5" r="1.2"/><circle cx="10" cy="9" r="1.2"/><circle cx="13" cy="4" r="1.2"/></svg></span><b data-i18n="panel.nav.timeline">时间线</b></button>
     </nav>
     <p class="sr" id="liveStatus" role="status" aria-live="polite"></p>
+    <div class="rail-mid">
     <section class="rooms" id="now" data-state="loading" data-i18n-aria="panel.aria.rooms" aria-label="正在会商"><div class="idle" data-i18n="panel.loading.short">正在读取……</div></section>
     <aside class="nav card" data-i18n-aria="panel.aria.nav" aria-label="窗口与话题">
       <label class="srch"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.4 3.4" stroke-linecap="round"/></svg><input id="q" type="search" data-i18n-ph="panel.search.ph" data-i18n-aria="panel.search.ph" placeholder="搜索窗口、话题或问题" aria-label="搜索窗口、话题或问题" title="Ctrl K" aria-keyshortcuts="Control+K" autocomplete="off"><button id="qx" type="button" hidden data-i18n-aria="panel.search.clear" aria-label="清空搜索"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 3l6 6M9 3 3 9"/></svg></button></label>
@@ -1289,6 +1264,7 @@ details.sset[open]>summary{margin-bottom:8px}
       <button class="btn" id="navNotice" type="button" data-i18n="panel.nav.viewAction" hidden>查看</button>
       <div class="navlist" id="navlist"><div class="waiting"><span class="dots3"><i></i><i></i><i></i></span><span data-i18n="panel.loading.records">正在读取会商记录……</span></div></div>
     </aside>
+    </div>
     <div class="stale-note" id="staleClients" role="status" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.55-3.7"/><path d="M13.5 2.5v2.9h-2.9"/></svg><span class="sn-t"></span><button class="sn-x" type="button" data-i18n-aria="panel.client.dismiss" aria-label="知道了" data-i18n-title="panel.client.dismiss" title="知道了"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3 3 9"/></svg></button></div>
     <div class="railfoot">
       <span class="live" id="live" role="status" data-state="connecting"><i></i><span data-i18n="panel.live.connecting">连接中</span></span>
@@ -1310,6 +1286,8 @@ details.sset[open]>summary{margin-bottom:8px}
     <header class="phd" id="phd"></header>
     <div class="pbd" id="pbd"></div>
   </section>
+
+  <div id="feedBar" role="status" inert></div>
 
   <aside class="insp" id="insp" data-view="home" data-i18n-aria="panel.aria.insp" aria-label="检查器">
     <section aria-labelledby="inspQuotaH"><div class="insp-h" id="inspQuotaH"><b data-i18n="panel.insp.quota">额度</b></div><div class="quota" id="quota"></div></section>
@@ -1338,6 +1316,15 @@ syncThemeButtons(document.documentElement.dataset.theme);
 <script src="面板素材/vendor/d3/d3.min.js"></script>
 <script src="面板素材/视图/数据视图.js"></script>
 <script src="面板素材/视图/项目改动.js"></script>
+<script src="面板素材/视图/操作.js"></script>
+<script src="面板素材/视图/额度.js"></script>
+<script src="面板素材/视图/导航.js"></script>
+<script src="面板素材/视图/空桌.js"></script>
+<script src="面板素材/视图/开一场.js"></script>
+<script src="面板素材/视图/结论.js"></script>
+<script src="面板素材/视图/总览.js"></script>
+<script src="面板素材/视图/实况.js"></script>
+<script src="面板素材/视图/实况画面.js"></script>
 <script>
 'use strict';
 /* =====================================================================
@@ -1353,13 +1340,20 @@ const T = s => {
   const stamp = String(s).replace(' ', 'T');
   return new Date(/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(stamp) ? stamp + sourceOffset : stamp);
 };
-// 旧档案来自首尔。带偏移的时间戳自带时区，新快照也可从终态的绝对时间还原发布端偏移。
-let sourceOffset = '+09:00';
+// 没写时区的时间：从服务来的就是这台电脑的时间；直接打开的旧档案来自首尔。终态带着绝对时间，能算出发布端的时区时以它为准。
+let sourceOffset = /^https?:$/.test(location.protocol) ? '' : '+09:00';
 function readSourceOffset(rows){
   const row = rows.find(r => Number.isFinite(r.result_at) && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(r.finished));
   if (!row) return;
   const minutes = Math.round((Date.parse(row.finished.replace(' ', 'T') + 'Z') - row.result_at * 1000) / 60000);
-  if (Math.abs(minutes) <= 840) sourceOffset = (minutes < 0 ? '-' : '+') + String(Math.floor(Math.abs(minutes) / 60)).padStart(2,'0') + ':' + String(Math.abs(minutes) % 60).padStart(2,'0');
+  if (minutes === -new Date(row.result_at * 1000).getTimezoneOffset()) sourceOffset = '';   // 和看的人同一个时区：交给浏览器，夏令时也对
+  else if (Math.abs(minutes) <= 840) sourceOffset = (minutes < 0 ? '-' : '+') + String(Math.floor(Math.abs(minutes) / 60)).padStart(2,'0') + ':' + String(Math.abs(minutes) % 60).padStart(2,'0');
+}
+/* 绝对时刻 → 和记录里一样的写法，好放在一起排 */
+function stampOf(sec){
+  const t = new Date(sec * 1000), m = /^([+-])(\d\d):(\d\d)$/.exec(sourceOffset);
+  if (m) t.setMinutes(t.getMinutes() + t.getTimezoneOffset() + (m[1] === '-' ? -1 : 1) * (m[2] * 60 + +m[3]));
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${hm(t)}:${pad(t.getSeconds())}`;
 }
 const ss = {get(k, v){ try { const x = localStorage.getItem('council.' + k); return x === null ? v : JSON.parse(x); } catch(e){ return v; } },
   set(k, v){ try { localStorage.setItem('council.' + k, JSON.stringify(v)); } catch(e){} }};
@@ -1464,8 +1458,8 @@ function trProg(p, detail){
 /* 讨论过程里的轮次标题（"第 1 轮 · 交叉质询"） */
 const STAGE_WORDS = {'独立作答': 'panel.stage.open', '交叉质询': 'panel.stage.cross', '部分完成': 'panel.stage.partial', 'Partially completed': 'panel.stage.partial', '일부 완료': 'panel.stage.partial'};
 function trRound(t){ const m = String(t || '').match(/^第 (\d+) 轮\s*·\s*(.*)$/); if (!m) return t;
-  const st = m[2].split(/\s*·\s*/).map(x => STAGE_WORDS[x] ? tr(STAGE_WORDS[x]) : x).join(' · ');   /* 「独立作答 · 部分完成」逐段翻译 */
-  return tr('panel.round.title', {n: m[1], stage: st}); }
+  const [stage, ...rest] = m[2].split(/\s*·\s*/), open = stage === '独立作答', part = x => STAGE_WORDS[x] ? tr(STAGE_WORDS[x]) : x;
+  return [open || stage === '交叉质询' ? NowState.word(open ? 'phase.open' : 'phase.cross', LANG(), {n:m[1]}) : tr('panel.round.title', {n:m[1], stage:part(stage)}), ...rest.map(part)].join(' · '); }
 
 /* ---------- 成员：名字、颜色、头像——一律来自 面板素材/成员.js 和 配色.js，不写死三位；以后接入的 AI 自动出现 ---------- */
 const MEM = window.Members || null;
@@ -1543,7 +1537,7 @@ function askingApp(r){
   if (asker === 'user') return engine ? 'user' : app;
   return mname(asker) || asker;
 }
-const unknownOrigin = r => !r.origin || !r.origin.id || /^src·/.test(String(r.origin.id));
+const unknownOrigin = r => !r.origin || !r.origin.id || (r.source !== '面板' && /^src·/.test(String(r.origin.id)));   // 在面板里开的归在「面板」名下，不算没记下窗口
 const pkOf = r => (typeof r.project === 'string' && r.project) || (appOf(r) + '|' + (normTitle((r.origin && r.origin.title) || '') || appOf(r)));
 
 /* 窗口颜色：最近活跃的窗口优先拿到互不相同的颜色，分到之后不再变；颜色只是辅助（小圆点），窗口名始终写出来。
@@ -1587,8 +1581,6 @@ function until(x){ const t = typeof x === 'number' ? new Date(x * 1000) : x ? ne
 /* 重置时间的说法统一走这里：没有时间就不写，已经过了写"已重置"，不到 1 分钟写"即将重置" */
 function resetIn(x, approx){ const t = typeof x === 'number' ? new Date(x * 1000) : x ? new Date(x) : null; if (!t || isNaN(t)) return '';
   const ms = t - Date.now(); return ms <= 0 ? tr('panel.q.wasReset') : ms < 60000 ? tr('panel.q.resetSoon') : tr(approx ? 'panel.q.resetInApprox' : 'panel.q.resetIn', {t: until(t)}); }
-function dur(sec){ sec = Math.max(0, Math.round(sec || 0)); const m = Math.floor(sec / 60), s = sec % 60;
-  return m >= 60 ? tr('panel.t.durH', {h: Math.floor(m / 60), m: m % 60}) : m ? tr('panel.t.durM', {m, s: pad(s)}) : tr('panel.t.durS', {s}); }
 function durShort(sec){ sec = Math.max(0, Math.round(sec || 0)); return sec < 60 ? tr('panel.t.secs', {n: sec}) : sec < 3600 ? tr('panel.t.mins', {n: Math.round(sec / 60)}) : tr('panel.t.hoursF', {n: (sec / 3600).toFixed(1)}); }
 function fmtBytes(b){ if (b == null) return '—'; return b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB' : (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB'; }
 function dayLabel(t){ const d0 = new Date(); d0.setHours(0, 0, 0, 0); const d = new Date(t); d.setHours(0, 0, 0, 0); const diff = Math.round((d0 - d) / 86400000);
@@ -1598,7 +1590,6 @@ function dayLabel(t){ const d0 = new Date(); d0.setHours(0, 0, 0, 0); const d = 
 const short = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
 /* 标题只取题目第一段：去掉开头的 # 和引用符号，遇到后面的 "## 背景" 这种小标题就截断 */
 const cleanTitle = s => short(String(s || '').replace(/^[\s#>*\-•]+/, '').split(/\s#{1,6}\s/)[0].replace(/[*`]/g, '').trim(), 200) || tr('panel.untitled');
-const elapsed = r => (Date.now() - (T(r.started) || Date.now())) / 1000;
 /* 已中断的"进行中"（进程不在了，或很久没有更新）不算进行中。面板数据.js 只有最近 300 条，更早的记录只在索引里，
    旧版索引只写 stale_reason、没有 stale，所以两个都看；不然这种记录会一直显示"进行中"、计时一直走、也删不掉 */
 const isStale = r => (r.state === 'running' || r.state === 'queued' || r.state === 'unknown') && !!(r.stale || r.stale_reason);
@@ -1606,7 +1597,7 @@ const isRun = r => (r.state === 'running' || r.state === 'queued') && !isStale(r
 
 /* ---------- 与本机面板服务通信 ---------- */
 async function api(path, body, timeout){
-  if (body !== undefined && ['/api/ask', '/api/handoff', '/api/bring'].includes(path)) return submitAction(path, body, timeout);
+  if (body !== undefined && ['/api/ask', '/api/start', '/api/handoff', '/api/bring'].includes(path)) return submitAction(path, body, timeout);
   return fetchApi(path, body);
 }
 /* 仅保存请求指纹和编号，重开或刷新弹窗后仍可核对同一笔提交。 */
@@ -1617,7 +1608,8 @@ async function submitAction(path, body, timeout, resume = false){
   const key = 'council.pending.' + Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
   let id = pendingActions.get(key);
   try { id ||= localStorage.getItem(key); } catch(e){}
-  const resultField = path === '/api/ask' ? 'id' : path === '/api/handoff' ? 'how' : 'topic';
+  const asks = path === '/api/ask' || path === '/api/start';
+  const resultField = asks ? 'id' : path === '/api/handoff' ? 'how' : 'topic';
   const complete = result => result?.ok === true && ((typeof result[resultField] === 'string' && result[resultField].trim()) ||
     (path === '/api/ask' && body.quote && result.copy_only === true && typeof result.text === 'string'));
   const forget = () => {
@@ -1632,7 +1624,7 @@ async function submitAction(path, body, timeout, resume = false){
       if (receipt.state === 'done' && complete(receipt.result)){ forget(); return receipt.result; }
       if (path === '/api/bring' && receipt.state === 'partial' && complete(receipt.result) && receipt.result.note_saved === true)
         return {...receipt.result, partial:true, repair:send};
-      if (path === '/api/ask' && receipt.state === 'partial' && receipt.result?.state === 'created' && typeof receipt.result.id === 'string')
+      if (asks && receipt.state === 'partial' && receipt.result?.state === 'created' && typeof receipt.result.id === 'string')
         created = receipt.result.id;
       if (receipt.state === 'error' && receipt.result?.ok === false){
         forget(); throw Object.assign(new Error(startupErrorText(receipt.result) || receipt.result.error || tr('panel.err.partial')), {status:receipt.status, reply:receipt.result});
@@ -1640,12 +1632,10 @@ async function submitAction(path, body, timeout, resume = false){
     }
     await refreshNow();
     const jobs = [...(D?.jobs || []), ...(X?.records || [])];
-    if (path === '/api/ask') {
-      const job = jobs.find(r => r.request_id === id && r.id);
-      if (job && !created){
-        if (['running','done','error','interrupted'].includes(job.state)){ forget(); return {ok:true, id:job.id}; }
-        created = job.id; unknown = false;
-      }
+    if (asks) {
+      const job = jobs.find(r => created ? r.id === created : r.request_id === id && r.id);
+      if (job && ['running','done','error','interrupted','stopped'].includes(job.state)){ forget(); return {ok:true, id:job.id}; }
+      if (job && !created){ created = job.id; unknown = false; }
     } else {
       const kind = path === '/api/handoff' ? 'handoff' : 'return';
       const topics = [...(D?.threads || []), ...(X?.topics || [])];
@@ -1799,7 +1789,7 @@ function dialog({title, body, ok = tr('panel.ok'), danger = true, wide = false, 
 
 /* ---------- 数据：本机网址和手机用 fetch（带 ETag，没变就不重新下载）；file:// 下用脚本标签 ---------- */
 let D = null, X = null, M = null, lastGen = '', lastIdx = '', lastOk = 0;
-let dataBusy = false, indexBusy = false, dataFailed = false, indexFailed = false, producerChecked = 0;
+let dataBusy = null, indexBusy = null, dataFailed = false, indexFailed = false, producerChecked = 0;
 let activityAt = -Infinity, activityFailures = 0;
 let KEPT = {projects: [], topics: [], records: []};
 const ETAGS = {};
@@ -1836,23 +1826,27 @@ function fileSnapshot(path, name, accept){
     if (err) return reject(new Error('读取失败'));
     try { accept(window[name]); resolve(); } catch(e){ reject(e); }
   })); }
-async function pollData(){
-  if (document.hidden) return;
-  if (dataBusy){ setLive(); return; }
-  dataBusy = true;
+function pollData(){
+  if (document.hidden) return Promise.resolve();
+  if (dataBusy){ setLive(); return Promise.resolve(); }
+  return dataBusy = readData().finally(() => { dataBusy = null; setLive(); });
+}
+async function readData(){
   try {
     if (HTTP){
       const headers = await fetchText('面板数据.js', t => onData(parseVar(t)));
       const age = headers.get('X-Council-Data-Age');
       producerChecked = age !== null && /^\d+$/.test(age) ? Date.now() - Number(age) * 1000 : 0;
+      Live.beat(undefined, producerChecked);
     } else await fileSnapshot('面板数据.js', 'COUNCIL_DATA', onData);
     lastOk = Date.now(); dataFailed = false;
-  } catch(e){ dataFailed = true; } finally { dataBusy = false; }
-  setLive(); }
-async function pollIndex(){
-  if (document.hidden) return;
-  if (indexBusy) return;
-  indexBusy = true;
+  } catch(e){ dataFailed = true; }
+}
+function pollIndex(){
+  if (document.hidden || indexBusy) return Promise.resolve();
+  return indexBusy = readIndex().finally(() => { indexBusy = null; setLive(); });
+}
+async function readIndex(){
   try {
     if (HTTP) await fetchText('面板索引.js', t => onIndex(parseVar(t)));
     else await fileSnapshot('面板索引.js', 'COUNCIL_INDEX', onIndex);
@@ -1860,8 +1854,8 @@ async function pollIndex(){
   } catch(e){
     if (!indexFailed && !X && D) scheduleRender();
     indexFailed = true;
-  } finally { indexBusy = false; }
-  setLive(); }
+  }
+}
 const rowsHave = (rows, key) => Array.isArray(rows) && rows.every(r => r && typeof r[key] === 'string');
 function onData(d){
   if (!d || !d.generated || typeof d.generated !== 'string' || !rowsHave(d.jobs, 'id') || (d.threads != null && !rowsHave(d.threads, 'key'))) throw new Error('panel data incomplete');
@@ -1874,6 +1868,7 @@ function onData(d){
   if (!HTTP && signature === lastGen) return;
   const firstSnapshot = !D;
   if (!!d.home !== !!D?.home && (SEL.type === 'rec' || SEL.type === 'topic')) PANE_SIG = '';  // 窄屏交接入口随正文缓存
+  if (!HTTP) Live.snapshot(d);
   lastGen = signature; D = d; if (typeof onDataExtra === 'function') onDataExtra(d); scheduleRender(); if (typeof applyNav === 'function') applyNav(d.nav, firstSnapshot); }
 function onIndex(x){
   if (!x || !x.generated || typeof x.generated !== 'string' || !rowsHave(x.records, 'id') || (x.topics != null && !rowsHave(x.topics, 'key'))) throw new Error('panel index incomplete');
@@ -1887,8 +1882,11 @@ function scheduleRender(){ if (rafR || document.hidden) return;
   /* 窗口被遮住时浏览器可能不给绘制帧：半秒还没轮到就直接画，免得一直停在「正在读取」 */
   const draw = () => { if (!rafR) return; cancelAnimationFrame(rafR); clearTimeout(late); rafR = 0; if (!document.hidden) renderAll(); }, late = setTimeout(draw, 500);
   rafR = requestAnimationFrame(draw); }
-function refreshNow(){ lastGen = ''; lastIdx = ''; delete ETAGS['面板数据.js']; delete ETAGS['面板索引.js']; return Promise.all([pollData(), pollIndex()]); }
+/* 操作做完后重读一遍：正在路上的那次可能是操作之前发出的，等它回来再读 */
+async function refreshNow(){ await Promise.all([dataBusy, indexBusy]);
+  lastGen = ''; lastIdx = ''; delete ETAGS['面板数据.js']; delete ETAGS['面板索引.js']; return Promise.all([pollData(), pollIndex()]); }
 function setLive(){
+  Live.check();
   const el = $('#live');
   let key = 'live';
   if (!D) key = 'nodata';
@@ -1954,7 +1952,7 @@ function localPanelURL(){
   const preview = location.pathname.split('/').some(p => p.toLowerCase() === encodeURIComponent('.预览').toLowerCase() || p === '.预览');
   return 'http://127.0.0.1:' + (preview ? 8878 : 8765) + '/%E9%9D%A2%E6%9D%BF.html';
 }
-function showNotice(){ if (D) return;
+function showNotice(){ if (D || window.EmptyTable?.fail()) return;
   const action = HTTP ? `<button type="button" class="btn" id="retrySnapshots">${esc(tr('panel.notice.retry'))}</button>`
     : `<a href="${localPanelURL()}">${esc(tr('panel.notice.open'))}</a>`;
   $('#noticeTxt').innerHTML = (HTTP && !REMOTE ? tr('panel.notice.server') + ' ' : '') + action;
@@ -2009,6 +2007,8 @@ function build(){
   for (const t of (X && X.topics) || []) topics.set(t.key, Object.assign({}, t));
   for (const t of (D && D.threads) || []) topics.set(t.key, Object.assign(topics.get(t.key) || {}, t));
   const byName = new Map(); for (const t of topics.values()) if (t.name && !byName.has(t.name)) byName.set(t.name, t.key);
+  /* 从 Muse 带回来的结果跟着它的话题：没看过的算未读，时间也按带回那一刻排 */
+  for (const x of Array.isArray(D?.returns) ? D.returns : []){ const t = x && topics.get(x.key); if (t) (t.back ||= []).push(x); }
   const kp = new Set(KEPT.projects || []), kt = new Set(KEPT.topics || []), kr = new Set(KEPT.records || []);
   const projects = new Map(), byTopic = new Map();
   for (const r of recs.values()){
@@ -2032,8 +2032,9 @@ function build(){
     if (r.engines) noteEngines(r.engines); if (r.moderator_engine) noteEngines([r.moderator_engine]);
   }
   for (const p of projects.values()){
+    if (p.app === '面板' && p.title === p.app) p.title = appInfo(p.app).label;
     if (!p.title) p.title = p.unknown ? tr('panel.proj.unknown') : (p.key.split('|').slice(1).join('|') || p.app);
-    p.kept = kp.has(p.key); p.items = itemsOf(p, topics, kt, kr);
+    p.kept = kp.has(p.key); p.items = itemsOf(p, topics, kt, kr); for (const it of p.items) if (it.last > p.last) p.last = it.last;
     p.ntopics = p.items.filter(it => it.type === 'topic').length;
   }
   const plist = [...projects.values()].sort((a, b) => (b.run - a.run) || (a.unknown - b.unknown) || b.last.localeCompare(a.last));
@@ -2054,6 +2055,7 @@ function itemsOf(p, topics, kt, kr){
   }
   for (const it of m.values()){
     it.recs.sort((a, b) => String(b.started).localeCompare(String(a.started)));
+    for (const x of it.topic?.back || []){ const t = stampOf(x.t); if (t > it.last) it.last = t; }
     it.top = it.recs[0];
     it.kept = it.type === 'topic' ? kt.has(it.tk) : kr.has(it.top.id);
     it.name = it.type === 'topic' ? ((it.topic && it.topic.name) || it.top.thread) : cleanTitle(it.top.title);
@@ -2080,9 +2082,7 @@ function renderAll(){
 /* ---------- 额度：顶栏小胶囊 + 总览里的详细卡片 ---------- */
 const CL_ERR = {expired: 'panel.q.err.expired', not_logged_in: 'panel.q.err.notLogged', 'HTTP 429': 'panel.q.err.rate'};   // 不把 expired 这种代码直接给人看
 function startupErrorText(data){
-  if (data?.seat_errors?.some(e => e.start_error_code)){
-    return data.seat_errors.map(e => e.seat + ' · ' + e.label + ' · ' + (startupErrorText(e) || e.error)).join('\n');
-  }
+  if (data?.seat_errors?.length) return data.seat_errors.map(e => { const x = engOf(String(e.label || '').split(' · ')[0]); return (x ? mname(x) : e.label || e.seat) + ' · ' + (startupErrorText(e) || e.error); }).join('\n');   // 说是谁，不写席位和型号
   const code = data?.start_error_code;
   if (!['missing','denied','exit','timeout','offline','cli'].includes(code)) return data?.start_error;
   const message = tr('panel.agError.' + code, {n:data.start_error_value});
@@ -2097,7 +2097,7 @@ function quotaInfo(){
   const ag = d.antigravity || {}, startup = ag.starting ? tr('panel.st.starting') : startupErrorText(ag);
   const agStatus = () => {
     const row = q.antigravity;
-    if (row && startup) Object.assign(row, {off:false, pending:true, warn:!ag.starting, main:startup,
+    if (row && startup && !row.state) Object.assign(row, {off:false, pending:true, warn:!ag.starting, main:startup,
       sub:'', tip:row.off || row.left == null ? startup : startup + '\n' + row.tip});
     return q;
   };
@@ -2115,6 +2115,7 @@ function quotaInfo(){
       q[e] = {left:main ? 100-main.used : null, old:!!main && now >= main.stale_at, pending:!main && rows.some(w => w && now >= w.gone_at),
         main:main ? tr('panel.q.left', {w:label(main)}) : tr('panel.q.na'), def:df[e],
         sub:main && now >= main.stale_at ? sample(main) : '', tip:lines.join('\n') || tr('panel.q.noReading')};
+      window.QuotaPace?.apply(q[e], e, main, valid);
     }
     return agStatus();
   }
@@ -2200,13 +2201,13 @@ const quotaIds = () => memberIds();
 /* 额度卡供检查器和设置使用。窄屏总览在最近动态上方显示紧凑按钮，点开对应成员的完整卡片。 */
 const QOPEN = new Set();
 function quotaHTML(q = quotaInfo(), ids = quotaIds(), single = false){
-  const allUnknown = !single && ids.length && ids.every(e => q[e].left == null && !q[e].warn && !q[e].off && !q[e].old && !q[e].pending);
+  const allUnknown = !single && ids.length && ids.every(e => q[e].left == null && !q[e].state && !q[e].warn && !q[e].off && !q[e].old && !q[e].pending);
   const group = allUnknown ? `<button class="quota-group" type="button" data-quota-group aria-expanded="${QOPEN.has('group')}">${esc(tr('panel.q.unavailable'))} <span aria-hidden="true">${QOPEN.has('group') ? '▴' : '▾'}</span></button>` : '';
   if (allUnknown && !QOPEN.has('group')) return group;
   return group + ids.map(e => { const x = q[e], low = !x.old && x.left != null && x.left < 15, open = single || QOPEN.has(e);
-    const st = x.off ? 'off' : x.old ? 'old' : low ? 'low' : x.warn ? 'warning' : x.left == null ? 'none' : 'ok';
+    const st = x.state || (x.off ? 'off' : x.old ? 'old' : low ? 'low' : x.warn ? 'warning' : x.left == null ? 'none' : 'ok'), side = window.QuotaPace?.side(x);
     const more = [x.sub, x.def ? tr('panel.q.defaultShort', {m: prettyDefault(x.def)}) : '', x.tip].filter(Boolean).join('\n');
-    return `<button type="button" data-quota="${esc(e)}" class="qm${low || x.warn ? ' low' : ''}${x.old ? ' old' : ''}" data-state="${st}" aria-expanded="${open}" title="${esc(x.tip + (x.def ? '\n' + tr('panel.q.default', {m: prettyDefault(x.def)}) : ''))}" style="--ec:${ecss(e)}">${av(e, 28)}<span class="qn"><em>${esc(mname(e))}</em><small>${esc(x.main || tr('panel.q.leftGeneric'))}</small></span><b class="num">${x.old ? OLD_TAG() : ''}${x.off ? esc(tr('panel.q.offShort')) : x.left == null ? '—' : x.left + '%'}</b>${x.left != null ? `<span class="mtr" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${x.left}" aria-label="${esc(mname(e) + ' ' + (x.main || ''))}"><i style="width:${x.left}%"></i></span>` : ''}<span class="qd">${esc(more)}</span></button>`; }).join(''); }
+    return `<button type="button" data-quota="${esc(e)}" class="qm${low || x.warn ? ' low' : ''}${x.old ? ' old' : ''}${x.fast ? ' fast' : ''}" data-state="${st}" aria-expanded="${open}" title="${esc(x.tip + (x.def ? '\n' + tr('panel.q.default', {m: prettyDefault(x.def)}) : ''))}" style="--ec:${ecss(e)}">${av(e, 28)}<span class="qn"><em>${esc(mname(e))}</em><small>${esc(x.main || tr('panel.q.leftGeneric'))}</small></span><b class="num">${x.old ? OLD_TAG() : ''}${side ?? (x.off ? esc(tr('panel.q.offShort')) : x.left == null ? '—' : x.left + '%')}</b>${x.left != null ? `<span class="qmt"><span class="mtr" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${x.left}" aria-label="${esc(mname(e) + ' ' + (x.main || ''))}"><i style="width:${x.left}%"></i></span>${window.QuotaPace?.tick(x) || ''}</span>` : ''}<span class="qd">${esc(more)}</span></button>`; }).join(''); }
 let compactQuota = '', quotaDeadline = 0, quotaTimer = 0;
 function renderQuota(){
   const now = Date.now() / 1000;
@@ -2222,52 +2223,27 @@ function renderQuota(){
   }
   const box = $('#homeQuota'); if (!box) return;
   const chips = quotaIds().map(e => {
-    const x = q[e], n = x.left == null ? '—' : x.left + '%', label = [mname(e), x.main, n, x.sub].filter(Boolean).join(' · ');
-    return `<button type="button" class="quota-chip" data-quota-chip="${esc(e)}" aria-expanded="${compactQuota === e}" aria-label="${esc(label)}" title="${esc(label)}">${av(e,20)}${x.old ? OLD_TAG() : ''}<b class="num">${n}</b></button>`;
+    const x = q[e], word = window.QuotaPace?.short(x), n = word || (x.left == null ? '—' : x.left + '%'), label = [mname(e), x.main, n, x.sub].filter(Boolean).join(' · ');
+    return `<button type="button" class="quota-chip" data-state="${x.state || ''}" data-quota-chip="${esc(e)}" aria-expanded="${compactQuota === e}" aria-label="${esc(label)}" title="${esc(label)}">${av(e,20)}${x.old ? OLD_TAG() : ''}<b class="${word ? 'txt' : 'num'}">${esc(n)}</b></button>`;
   }).join('');
   const content = '<div class="quota-chips">' + chips + '</div>' + (q[compactQuota] ? quotaHTML(q, [compactQuota], true) : '');
   if (box.dataset.html !== content){ box.innerHTML = content; box.dataset.html = content; }
 }
 
-/* ---------- 现场：每位成员此刻在做什么（给工作室和检查器）+ 左栏"正在会商" ---------- */
-const PRI = {idle: 0, sleep: 0, off: 0, done: 1, error: 1, wait: 2, review: 3, think: 4, mod: 4, run: 5};
-const STC = {run: 'run', think: 'run', mod: 'run', review: 'run', wait: 'wait', done: 'ok', error: 'bad'};
-let MODE = 'idle', LINKS = [], LIVE_SIG = '', studioStates = {};
+/* ---------- 现场：谁在做什么由 视图/实况.js 从 now 里读，画面在 视图/实况画面.js；这里只管问服务、记下看到过的动静 ---------- */
+let LIVE_SIG = '', studioStates = {};
 /* 屏幕矮（≤860 高）的电脑：左栏把高度留给窗口列表（手机上左栏就是整页，照常） */
 const SHORT = matchMedia('(max-height: 860px) and (min-width: 761px)');
 const ACT_KINDS = new Set(['think','read','search','shell','edit','write','tool']);
 const FLOW_KINDS = new Set(['ask','answer','fetched','error','assign','statement','challenge','agree','verify','summary','handoff','return']);
-let activityGuests = null;   // /api/live 里的 guests：外来成员（Muse）正在替我们干活。旧服务没有这个字段就是 null
-const guestSeen = new Map(), guestLeft = new Map(), guestDone = new Map(), GUEST_LEAVE_MS = 5000;
-/* 在干活的访客：优先用 /api/live（1 秒一次），拿不到时用面板数据里的。收回后留 5 秒做「带回」的动作再离场。 */
-function liveGuests(){
-  const fresh = activityGuests && performance.now() - activityAt <= 60000, raw = fresh ? activityGuests : Array.isArray(D?.guests) ? D.guests : [];
-  const nowMs = Date.now(), ok = g => g && typeof g.id === 'string' && MEM?.get(g.id) && Number.isFinite(g.since), out = raw.filter(g => ok(g) && g.state === 'working').map(g => ({...g}));
-  const keys = new Set(out.map(g => g.handoff || g.id));
-  for (const g of out) guestSeen.set(g.handoff || g.id, g);
-  for (const [k, g] of guestSeen){
-    if (keys.has(k)) continue;
-    if (nowMs / 1000 - g.since > 3590){ guestSeen.delete(k); guestLeft.delete(k); continue; }   // 超过一小时不再列出：不是带回，不做动作
-    if (!guestLeft.has(k)) guestLeft.set(k, nowMs);
-    if (nowMs - guestLeft.get(k) < GUEST_LEAVE_MS) out.push({...g, state: 'returned', left: guestLeft.get(k)});
-    else { guestDone.set(k, {...g, state: 'returned', left: guestLeft.get(k)}); guestSeen.delete(k); guestLeft.delete(k); if (guestDone.size > 3) guestDone.delete(guestDone.keys().next().value); }
-  }
-  return out;
-}
-/* 节奏轨道里的「交接」：正在等的、刚带回的，加上这次打开面板以来带回过的几条（面板重开就没有了，历史记录里没有交接） */
-function handoffRows(){
-  const rows = liveGuests(), have = new Set(rows.map(g => g.handoff || g.id));
-  for (const [k, g] of guestDone) if (!have.has(k) && Date.now() - g.left < 3600000) rows.push(g);
-  return rows.map(g => ({id: 'handoff:' + (g.handoff || g.id), kind: 'ask', handoff: true, returned: g.state === 'returned', title: g.topic || '', engines: [g.id], mod: null,
-    asker: g.from && MEM?.get(g.from) ? engId(g.from) : null, rounds: 1, step: g.state === 'returned' ? 2 : 1, started: g.since * 1000, stageSince: g.since * 1000, seatDone: [], seatSince: [g.since * 1000],
-    state: 'running', cls: g.id}));
-}
+let activityGuests = null;   // /api/live 里的 guests：交出去的人（Muse）。旧服务没有这个字段就是 null
+function liveGuests(){ return Live.guests(); }
 let activityJobs = {}, activityServerTime = 0, activityPollAt = -Infinity, activityRequest = null, activitySig = '';
 const observedEvents = new Map();
 const ROOM_EVENTS = 5, OBSERVED_LIMIT = 256, HISTORY_TTL = 10 * 60000;
 function liveJobs(forStudio = false){
-  const age = performance.now() - activityAt;
-  if (age > 60000) return {};
+  const age = Live.age();
+  if (!Live.fresh()) return {};
   const now = activityServerTime + age / 1000;
   // 场景用本地墙钟比较活动与传递时间；只换算传入场景的副本。
   const offset = forStudio ? Date.now() / 1000 - now : 0;
@@ -2275,7 +2251,7 @@ function liveJobs(forStudio = false){
     seats: j.seats, act: Object.fromEntries(Object.entries(j.act).filter(([,a]) =>
       a && ACT_KINDS.has(a.k) && Number.isFinite(a.t) && now - a.t <= 60
     ).map(([seat,a]) => [seat, offset ? {...a, t:a.t + offset, since:(a.since ?? a.t) + offset} : a])),
-    flow:offset ? j.flow.filter(f => Number.isFinite(f?.t)).map(f => ({...f, t:f.t + offset})) : j.flow
+    flow:offset ? j.flow.filter(f => Number.isFinite(f?.t)).map(f => ({...f, t:f.t + offset})) : j.flow, now:j.now
   }]));
 }
 function compareEvents(a,b){
@@ -2314,7 +2290,7 @@ function refreshActivity(){
     observedEvents.delete(id);
     if (SEL.type === 'rec' && SEL.key === id) detailExpired = true;
   }
-  const jobs = liveJobs(), sig = JSON.stringify(jobs);
+  const sig = Live.sig();
   if (activitySig === sig) {
     if (detailExpired) updateRecordTrail(M.recs.get(SEL.key));
     return;
@@ -2327,7 +2303,7 @@ function refreshActivity(){
 async function pollActivity(force = false){
   if (!HTTP || document.hidden) return;
   refreshActivity();
-  const interval = M?.running.length || SEL.type === 'studio' ? 1000 : 10000;
+  const interval = Live.cadence();
   if (activityRequest || (!force && performance.now() - activityPollAt < interval - 50)) return;
   const request = new AbortController(); activityRequest = request; activityPollAt = performance.now();
   const timer = setTimeout(() => request.abort(), 6000);
@@ -2341,7 +2317,7 @@ async function pollActivity(force = false){
     if (!entries.every(([,j]) => dict(j) && dict(j.act) && dict(j.seats) && Array.isArray(j.flow))) throw new Error('live jobs');
     for (const [id, j] of entries) rememberEvents(id, j);
     activityGuests = Array.isArray(snap.guests) ? snap.guests : null;
-    activityJobs = snap.jobs; activityAt = performance.now(); activityServerTime = snap.t; activityFailures = 0;
+    activityJobs = snap.jobs; activityAt = performance.now(); activityServerTime = snap.t; activityFailures = 0; Live.beat(snap.t);
   } catch(e){ if (!document.hidden && request.signal.reason !== 'hidden') activityFailures++; }
   finally { clearTimeout(timer); if (activityRequest === request) activityRequest = null; setLive(); }
   refreshActivity();
@@ -2358,8 +2334,8 @@ function transferRows(r, limit){
   const name = e => e && `<span class="transfer-member" style="--ec:${ecss(e)}">${esc(['user','system'].includes(e) ? tr('panel.endpoint.' + e) : mname(e))}</span>`;
   return (limit ? sorted.slice(-limit) : sorted).map(f => {
     const actors = f.k === 'fetched' ? name(f.to) : [name(f.from), name(f.to)].filter(Boolean).join('<span>→</span>');
-    const label = short(f.l || '', 40);
-    return `<span class="transfer-row" data-event="${esc(f.id)}" data-kind="${esc(f.k)}"><time>${hm(new Date(f.t * 1000))}</time>${actors || ''}<span class="transfer-kind">${esc(tr('panel.event.' + f.k))}</span>${label ? `<span class="transfer-label" title="${esc(label)}">· ${esc(label)}</span>` : ''}</span>`;
+    const label = short(f.k === 'error' && r.seat_errors?.length && r.error || f.l || '', 40);
+    return `<span class="transfer-row" data-event="${esc(f.id)}" data-kind="${esc(f.k)}"><time>${hm(new Date(f.t * 1000))}</time>${actors || ''}<span class="transfer-kind">${esc(tr((ACT_KINDS.has(f.k) ? 'panel.did.' : 'panel.event.') + f.k))}</span>${label ? `<span class="transfer-label" title="${esc(label)}">· ${esc(label)}</span>` : ''}</span>`;
   }).join('');
 }
 function updateRecordTrail(r){
@@ -2392,98 +2368,12 @@ function updateRecordTrail(r){
   if (!latest) preview.replaceChildren();
   else if (!preview.firstChild?.isEqualNode(latest)) preview.replaceChildren(latest.cloneNode(true));
 }
-function debatePhase(r){
-  const d = r.progress_detail || r.status?.progress_detail, p = String(r.progress || '');
-  if (d?.stage) return {stage: d.stage, round: Number.isInteger(d.round) ? d.round : null};
-  const m = p.match(/第 (\d+) 轮/);
-  return {stage: /主持/.test(p) ? 'summary' : /核验/.test(p) ? 'verify' : m ? 'round' : '', round: m ? +m[1] : null};
-}
-function stageStates(){
-  const ids = memberIds(), ORDER = Object.fromEntries(ids.map((e, i) => [e, i]));
-  const S = Object.create(null); ids.forEach(e => S[e] = {st: 'idle', say: tr('panel.st.idle'), n: 0, el: null, look: 0, jobs: []});
-  const put = (e, st, say, r, toward) => { e = engId(e); const a = S[e]; if (!a) return; a.n++;
-    if (r && !a.jobs.includes(r)) a.jobs.push(r);
-    const ahead = r?.state === 'queued' ? (r.queue?.ahead ?? Infinity) : null;
-    if (PRI[st] > PRI[a.st] || PRI[st] === PRI[a.st] && (a.queuedAhead == null || ahead != null && ahead < a.queuedAhead)){ a.queuedAhead = ahead; a.st = st; a.say = say; a.el = r && (st === 'run' || st === 'think' || st === 'mod') ? r.id : null; a.look = toward && S[toward] ? Math.sign(ORDER[toward] - ORDER[e]) : 0; } };
-  LINKS = []; MODE = 'idle';
-  const live = liveJobs();
-  for (const r of M.running){
-    const wc = pcol(r._pk);
-    if (r.state === 'queued'){ put(engOf(askingApp(r)), 'wait', queueText(r), r); continue; }
-    if (r.kind === 'ask'){
-      const t = engId((r.engines || [])[0]); if (!S[t]) continue;
-      const sd = engOf(askingApp(r));
-      put(t, 'run', tr('panel.st.answering'), r);
-      if (sd && sd !== t){ put(sd, 'wait', tr('panel.st.waitFor', {name: mname(t)}), r, t); LINKS.push({from: sd, to: t, wc}); } else LINKS.push({from: null, to: t, wc});
-    } else {
-      const parts = (r.engines || []).map(engId), mod = engId(r.moderator_engine), {stage, round} = debatePhase(r);
-      if (stage === 'summary'){ put(mod, 'mod', tr('panel.st.summarizing'), r); parts.forEach(e => { if (e !== mod) put(e, 'wait', tr('panel.st.waitMod'), r, mod); });
-        [...new Set(parts)].filter(e => e !== mod && S[e] && S[mod]).forEach(e => LINKS.push({from: e, to: mod, wc})); }
-      else if (stage === 'verify'){ for (const e of new Set([...parts, mod])) put(e, 'wait', tr('panel.st.waitVerify'), r); }
-      else { const say = round === null ? tr('panel.st.debating') : round === 0 ? tr('panel.st.opening') : tr('panel.st.roundN', {n: round}); parts.forEach(e => put(e, 'think', say, r));
-        if (S[mod] && !parts.includes(mod)) put(mod, 'wait', tr('panel.st.waitToMod'), r, parts[0]);
-        const u = [...new Set(parts)].filter(e => S[e]); for (let a = 0; a < u.length; a++) for (let b = a + 1; b < u.length; b++) LINKS.push({from: u[a], to: u[b], both: true, wc}); }
-    }
-  }
-  const last = M.latest;
-  if (M.running.length) MODE = 'work';
-  else if (last && last.state === 'done' && Date.now() - (T(last.finished) || 0) < 180000) involvedOf(last).forEach(e => put(e, 'done', tr('panel.st.justDone')));
-  else if (last && last.state === 'error' && Date.now() - (T(last.finished) || T(last.updated) || 0) < 600000) involvedOf(last).forEach(e => put(e, 'error', tr('panel.st.lastError')));
-  else if (new Date().getHours() < 7) ids.forEach(e => put(e, 'sleep', tr('panel.st.asleep')));
-  const ag = (D && D.antigravity) || {};
-  for (const r of M.running){
-    if (r.state === 'queued') continue;
-    for (const [seat, a] of Object.entries(live[r.id]?.act || {})){
-      const member = S[engId(a.e || live[r.id].seats[seat])];
-      if (!member || member.activityTime >= a.t) continue;
-      if (!member.jobs.includes(r)) member.jobs.push(r);
-      Object.assign(member, {activityTime:a.t, st:'run', el:r.id, say:tr('panel.event.' + a.k), label:a.l || ''});
-    }
-  }
-  if (S.antigravity && (ag.starting || M.running.some(r => r.ag_starting)))
-    Object.assign(S.antigravity, {st:'starting', say:tr('panel.st.starting'), label:''});
-  else if (S.antigravity && (ag.start_error || ag.start_error_code)){
-    const message = startupErrorText(ag);
-    Object.assign(S.antigravity, {st:'startError', say:message, label:message});
-  }
-  else if (S.antigravity && ag.running === false && PRI[S.antigravity.st] <= PRI.done && S.antigravity.st !== 'error'){ S.antigravity.st = 'off'; S.antigravity.say = tr(ag.stuck ? 'panel.st.appStuck' : 'panel.st.appClosed'); S.antigravity.stuck = !!ag.stuck; }
-  return S; }
-function involvedOf(r){ const s = new Set((r.engines || []).filter(isEng).map(engId)); if (isEng(r.moderator_engine)) s.add(engId(r.moderator_engine)); const x = engOf(askingApp(r)); if (x) s.add(x); return [...s]; }
+const stageStates = Live.members;
 /* 一场会商里出现的成员（参与方 + 主持人），按出现顺序、不重复 */
 const whoOf = r => [...new Set([...(r.engines || []), r.moderator_engine].filter(isEng).map(engId))];
-function renderLive(){
-  const S = stageStates(); studioStates = S;
-  /* 导航里工作室右边的数量胶囊：只在有会商进行时出现，样式和"正在会商"那颗一样 */
-  const vs = $('#vStudio'), nr = M.running.length;
-  if (vs){ vs.hidden = !nr; vs.textContent = nr ? nfmt(nr) : ''; vs.title = nr ? tr('panel.live.nRunning', {n: nr}) : ''; }
-  $('#goStudio').setAttribute('aria-label', tr('panel.nav.studio') + (nr ? ' · ' + tr('panel.live.nRunning', {n: nr}) : ''));
-  const run = M.running, lowH = SHORT.matches, cap = lowH ? 2 : 4;   // 不能叫 short：会挡住下面要用的 short() 截断函数
-  const now = $('#now'), visible = run.slice(0, cap), live = liveJobs(), trails = visible.map(r => r.state === 'queued' ? '' : roomNow(live[r.id]));
-  const sig = JSON.stringify([LANG(), lowH, !!M.latest, run.map(r => [r.id, r.state, phaseOf(r), r.title, r.thread, r._pk, r.engines, r.moderator_engine])]);
-  if (sig !== LIVE_SIG){ LIVE_SIG = sig;
-    let h;
-    const l = M.latest, focused = now.contains(document.activeElement) ? document.activeElement.closest('[data-open]')?.dataset.open : null;
-    if (run.length) h = `<div class="rooms-h"><b>${esc(tr('panel.rooms.running'))}</b><em class="cnt" title="${esc(tr('panel.live.nRunning', {n: run.length}))}">${nfmt(run.length)}</em></div>` + visible.map((r, i) => roomCard(r, trails[i])).join('') + (run.length > cap ? `<div class="idle">${esc(tr('panel.rooms.more', {n: run.length - cap}))}</div>` : '');
-    else h = `<div class="rooms-h"><span class="okd" aria-hidden="true"></span><b>${esc(tr('panel.rooms.idle'))}</b></div>`;
-    now.dataset.state = run.length ? 'running' : l ? 'idle' : 'empty'; now.innerHTML = h;
-    const cards = now.querySelectorAll('.room');
-    cards.forEach((card, i) => { card.querySelector('.transfer-list')._rows = trails[i]; });
-    if (focused) Array.from(now.querySelectorAll('[data-open]')).find(card => card.dataset.open === focused)?.focus({preventScroll:true});
-  } else {
-    now.querySelectorAll('.room').forEach((card, i) => {
-      const trail = card.querySelector('.transfer-list');
-      if (trail._rows !== trails[i]) { trail.innerHTML = trails[i]; trail._rows = trails[i]; }
-    });
-  }
-  /* 进度播报（读屏和智能体）：一行常驻的隐藏状态，只在场数或哪一场到了哪一步变了时才改，不会每分钟重读一遍 */
-  const say = run.length ? tr('panel.live.nRunning', {n: run.length}) + ' · ' + run.slice(0, 3).map(r => short(r.thread || cleanTitle(r.title), 24) + ' ' + phaseOf(r)).join('；') : M.latest ? tr('panel.rooms.idle') : '';
-  const ls = $('#liveStatus'); if (ls && ls.textContent !== say) ls.textContent = say;
-  renderInsp(); }
+function renderLive(){ studioStates = stageStates(); LiveUI.rail(); LiveUI.paint(); renderInsp(); }
 /* 一场会商现在到了哪一步（短说法，用在房间卡、检查器） */
-function queueText(r){
-  const n = r.queue?.ahead;
-  return Number.isInteger(n) && n >= 0 ? tr('panel.queue.ahead', {n}) : tr('panel.p.queued');
-}
+function queueText(r){ return Live.queueText(r); }
 function moderatorProgress(r, progress, detail){
   if (r.state === 'running' && r.ag_starting) return tr('panel.p.agStarting');
   if (r.moderator_engine && r.moderator_note && (detail?.stage === 'summary' || /接替主持|主持人总结中/.test(progress || ''))){
@@ -2493,31 +2383,7 @@ function moderatorProgress(r, progress, detail){
   }
   return trProg(progress, detail);
 }
-function phaseOf(r){
-  if (r.state === 'queued') return queueText(r);
-  if (r.kind !== 'debate' && !r.ag_starting) return tr('panel.st.answering');
-  return moderatorProgress(r, r.progress, r.progress_detail || r.status?.progress_detail) || tr('panel.p.running'); }
-/* 一张"房间"卡：头像叠在一起 + 标题 + 窗口 · 阶段 + 计时 + 阶段小点 */
-function roomNow(job){
-  const active = new Map();
-  for (const [seat, a] of Object.entries(job?.act || {}).sort((a,b) => b[1].t - a[1].t)){
-    const member = a.e || job.seats?.[seat];
-    if (member && !active.has(member)) active.set(member, a);
-  }
-  if (!active.size) return '';
-  const [member, a] = active.entries().next().value;
-  return `<span class="transfer-row" data-kind="${esc(a.k)}"><span class="transfer-member" style="--ec:${ecss(member)}">${esc(mname(member))}</span><span class="transfer-kind">${esc(tr('panel.event.' + a.k))}</span>${a.l ? `<span class="transfer-label" title="${esc(a.l)}">· ${esc(a.l)}</span>` : ''}${active.size > 1 ? `<b class="room-others" title="${esc([...active.keys()].slice(1).map(mname).join(', '))}">+${active.size - 1}</b>` : ''}</span>`;
-}
-function roomCard(r, rows = r.state === 'queued' ? '' : roomNow(liveJobs()[r.id])){
-  const p = projOf(r._pk), S = stepsOf(r), who = whoOf(r);
-  const phase = phaseOf(r);
-  const title = cleanTitle(r.title) || r.thread || r.id;
-  return `<button class="room" type="button" data-open="${esc(r.id)}" data-state="${r.state === 'queued' ? 'queued' : 'running'}" data-kind="${r.kind === 'debate' ? 'debate' : 'ask'}" style="--wc:${pcol(r._pk)};--ec:${S.ec}" title="${esc(title + (p ? ' · ' + p.title : ''))}">
-    <span class="room-av" data-n="${Math.min(3, who.length)}">${who.map(e => av(e, 24)).join('')}</span>
-    <span class="room-t"${langAttr(title)}>${esc(short(title, 30))}</span>
-    <span class="room-el num" data-el="${esc(r.id)}">${dur(elapsed(r))}</span>
-    <span class="room-m"><b>${esc(phase)}</b><em>${esc(p ? p.title : '')}</em></span>
-    <span class="room-st" role="progressbar" aria-valuemin="0" aria-valuemax="${S.list.length}" aria-valuenow="${S.cur}" aria-valuetext="${esc(S.list[S.cur] || '')}">${S.list.map((x, i) => `<i class="${i < S.cur ? 'd' : i === S.cur ? 'n' : ''}" title="${esc(x)}"></i>`).join('')}</span><span class="transfer-list">${rows}</span></button>`; }
+function phaseOf(r){ return Live.phase(r); }
 /* 右侧检查器：额度在最上面（renderQuota 画），下面跟着当前视图走；每页最多 3 节（额度 + 两节）。
    小节一律是 .insp-h 标题 + 卡片；数据图、节奏轨道的小节由 数据视图.js 经 setInsp() 给出 */
 let INSP_EXTRA = '', INSP_SIG = '';
@@ -2525,15 +2391,14 @@ const inspSec = (title, body, extra = '') => `<div class="insp-h"><b>${esc(title
 function renderInsp(){
   if (!M) return;
   let h = '';
-  const run = M.running.slice().sort((x, y) => ((x.state === 'queued') - (y.state === 'queued')) || String(y.started).localeCompare(String(x.started)));
+  const run = Live.list()[0];
   if (SEL.type === 'studio' && STUDIO_MODE === 'rhythm'){
     h += INSP_EXTRA || '';
   } else if (SEL.type === 'studio'){
     /* 成员（每位：头像、名字、这场实际用的模型、状态、正在参与的会商）+ 进行中那一场的进度（只有一场进度：其余几场在左栏"正在会商"里） */
-    h += inspSec(tr('panel.insp.cast'), `<div class="insp-cast" id="hallCast">${hallCast()}</div>`);
-    if (run[0]){ const r = run[0], S = stepsOf(r);
-      h += inspSec(tr('panel.insp.progress'), `<div class="steps${r.state === 'running' ? ' run' : ''}" style="--ec:${S.ec}" role="list">${S.list.map((x, i) => `<div class="step ${i < S.cur ? 'd' : i === S.cur ? 'n' : ''}" role="listitem"${i === S.cur ? ' aria-current="step"' : ''}><i></i><span>${esc(x)}</span>${i === S.cur ? `<em>${esc(tr('panel.step.now'))}</em>` : i < S.cur ? '<em>✓</em>' : ''}</div>`).join('')}</div>
-        <button class="insp-open" type="button" data-open="${esc(r.id)}">${esc(tr('panel.insp.openRec'))}</button>`, `<span class="num" data-el="${esc(r.id)}">${dur(elapsed(r))}</span>`); }
+    h += inspSec(tr('panel.insp.cast'), '<div class="insp-cast" id="hallCast"></div>');
+    if (run) h += inspSec(tr('panel.insp.progress'), `<div class="steps" id="liveSteps" role="list"></div>
+        <button class="insp-open" type="button" data-open="${esc(run.id)}">${esc(tr('panel.insp.openRec'))}</button>`, `<span class="num" data-el="${esc(run.id)}"></span>`);
   } else if (VIEWS.includes(SEL.type)){
     h += INSP_EXTRA || '';
   } else {
@@ -2541,7 +2406,8 @@ function renderInsp(){
   }
   viewAttrs($('#insp'));
   const sig = h.replace(/data-el="[^"]*">[^<]*</g, '');
-  if (sig !== INSP_SIG){ INSP_SIG = sig; const hot = (document.querySelector('#inspBody .cast.hot') || {}).dataset?.eng; $('#inspBody').innerHTML = h; if (hot) document.querySelector(`#inspBody .cast[data-eng="${hot}"]`)?.classList.add('hot'); } }
+  if (sig !== INSP_SIG){ INSP_SIG = sig; $('#inspBody').innerHTML = h; }
+  LiveUI.inspector(run); }
 let detailOpener = null;
 function setInsp(html, opener, refresh = false){
   const active = document.activeElement, inside = active?.closest('#dvDetail,#inspBody');
@@ -2575,22 +2441,14 @@ function todayBox(){
   return `<div class="now-side"><div class="ns-h">${esc(n ? tr('panel.today.sum', {n, w: wins.size}) : tr('panel.today.none'))}</div>
     <div class="ns-e">${ids.map(e => `<span title="${esc(tr('panel.today.engTip', {name: mname(e), n: eng[e]}))}">${av(e, 16)}<b class="num">${eng[e]}</b></span>`).join('')}</div>
     <div class="ns-bars">${days.map((d, i) => `<i class="${i === 6 ? 'ns-td' : ''}" style="height:${Math.max(10, Math.round(d.n / max * 100))}%" title="${esc(tr('panel.today.dayTip', {d: d.lab, n: d.n}))}"></i>`).join('')}</div></div>`; }
-$('#now').addEventListener('click', e => {
-  const b = e.target.closest('[data-open]'); if (!b) return;
-  if (b.classList.contains('room')) select({type:'rec', key:b.dataset.open}, true);
-  else openRecord(b.dataset.open, true);
-});
 $('#insp').addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b){ openRecord(b.dataset.open, true); return; }
   const j = e.target.closest('[data-act="studio-job"]'); if (j) openRecord(j.dataset.id, true); });
 
 /* ---------- 左栏：窗口 → 会话项 ---------- */
-/* 刷新后保留：左栏筛选、总览「统计」的展开状态、工作室镜头（读写都包在 ss 的 try/catch 里；值不认识就回到默认） */
+/* 刷新后保留：左栏筛选、工作室镜头（读写都包在 ss 的 try/catch 里；值不认识就回到默认） */
 const NAV_FILTERS = ['all', 'unread', 'run', 'issue', 'kept'];
 const savedFilter = () => { const f = ss.get('navFilter', 'all'); return NAV_FILTERS.includes(f) ? f : 'all'; };
 const savedCamera = () => ss.get('studioCam', 'full') === 'seats' ? 'seats' : 'full';
-const savedStatsOpen = () => { const o = ss.get('homeStats', null), r = {};
-  if (o && typeof o === 'object') for (const k of ['narrow', 'desktop']) if (typeof o[k] === 'boolean') r[k] = o[k];
-  return r; };
 let Q = '', FILT = savedFilter(), NAV_SHOW = 8, OLD_OPEN = false, NAV_SIG = '', NAV_TOUCH = 0, navTimer = 0;
 const ITEM_SHOW = new Map();
 const pageKey = pk => JSON.stringify([pk, FILT, Q]);
@@ -2606,6 +2464,7 @@ function isOpen(p, idx){ if (Q || FILT !== 'all') return !filteredClosed.has(p.k
 /* 搜索看这一项里的每一条记录（话题的每一轮提问和回答摘录），不只是最新一轮：不然多轮话题里早先问过的话搜不到 */
 function matchQ(it, p){
   if (!Q) return true;
+  const day = window.Overview?.onDay(Q, it, p); if (day) return day;
   const pattern = new RegExp(Q.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'), 'iu');
   for (const r of it.recs){   // buildModel 已按最近提问排序
     for (const field of [r.title, r.excerpt]){
@@ -2622,8 +2481,9 @@ function matchExcerpt(hit){
     '<mark>' + esc(hit.text.slice(hit.index, end)) + '</mark>' +
     esc(hit.text.slice(end, end + 48)) + (end + 48 < hit.text.length ? '…' : '');
 }
-function runTag(it){ const r = it.recs.find(x => x._run); if (!r) return '';
-  return `<span class="run"><i class="ld"></i>${r.state === 'queued' ? esc(tr('panel.p.queuedShort')) : `<span class="num" data-el="${esc(r.id)}">${dur(elapsed(r))}</span>`}</span>`; }
+function runTag(it){ const r = Live.list().find(x => it.recs.includes(x)); if (!r) return '';   // 同一话题里几问同时在跑：说正在答的那一问
+  const st = Live.state(r);
+  return `<span class="run" data-state="${st}">${NowState.mark(st, 12)}${st === 'queued' ? esc(NowState.word('queued', LANG())) : `<span class="num" data-el="${esc(r.id)}"></span>`}</span>`; }
 /* 辩论模板（后端写的是中文名） */
 const TPL = {'通用': 'general', '选题': 'ideas', '审阅': 'review', '决策': 'decide'};
 const tplName = t => (TPL[t] ? tr('panel.tpl.' + TPL[t]) : t);
@@ -2632,14 +2492,14 @@ const debateName = n => (n === 3 ? tr('panel.kind.debate3') : n > 3 ? tr('panel.
 function whoLine(it){
   const r = it.top;
   if (it.type === 'debate'){ const es = (r.engines || []).filter(isEng);
-    return `<span class="mdl">${es.map(e => av(e, 15)).join('')}<span>${esc(debateName(new Set(es).size))}${r.template && r.template !== '通用' ? ' · ' + esc(tplName(r.template)) : ''}</span></span>`; }
+    return `<span class="mdl">${es.map(e => av(e, 15)).join('')}<span>${esc(debateName(new Set(es).size))}${r.template && r.template !== '通用' ? ' · ' + esc(tplName(r.template)) : ''}</span></span>${window.Verdict?.tag(r) || ''}`; }
   return mdl((r.labels || [])[0], 15, true) + (it.type === 'topic' ? `<span class="i2-n">· ${esc(trn('panel.turns', (it.topic && it.topic.turns) || it.recs.length))}</span>` : ''); }
 const kindIcon = it => it.type === 'topic' ? `<span class="ki" title="${esc(tr('panel.kind.topic'))}">#</span>` : it.type === 'debate' ? `<span class="ki kd" title="${esc(tr('panel.kind.debate'))}">⇄</span>` : `<span class="ki ka" title="${esc(tr('panel.kind.ask'))}">${esc(tr('panel.kind.askIcon'))}</span>`;
 const issueLabel = r => r.state === 'error' ? tr('panel.issue.error') : r.stale_reason === 'exited' ? tr('panel.issue.exited') : tr('panel.issue.check');
 const staleMessage = r => r.stale_reason === 'exited' ? tr('panel.stale.exited') : r.stale_reason === 'timeout' ? tr('panel.stale.timeout') : tr('panel.stale.unknown');
 const hasIssue = it => !it.run && (it.lastErr || isStale(it.top));
-function itemRight(it){ if (it.run) return runTag(it); if (isStale(it.top)) return `<span class="warn">${esc(issueLabel(it.top))}</span>`;
-  if (it.lastErr) return `<span class="bad">${esc(tr('panel.issue.error'))}</span>`; return `<span>${when(it.last)}</span>`; }
+function itemRight(it, at){ if (it.run) return runTag(it); const t = at ? ' · ' + esc(at) : ''; if (isStale(it.top)) return `<span class="warn">${esc(issueLabel(it.top))}${t}</span>`;
+  if (it.lastErr) return `<span class="bad">${esc(tr('panel.issue.error'))}${t}</span>`; if (it.top.state === 'stopped') return `<span>${esc(NowState.word('stopped', LANG()))}${t}</span>`; return `<span>${at ? esc(at) : when(it.last)}</span>`; }
 const SEEN = new Set(); let SEEN_READY = false;
 /* ---------- 未读：面板数据里带 u:1 的记录就是没看过的（结束了、结束时间不早于服务第一次记账、编号不在 已读.json 里）。
    打开记录页或话题页就算看过：POST /api/seen；旧服务、预览不收（403 / 404）时记在本页 sessionStorage 里，界面照样消掉 ---------- */
@@ -2651,10 +2511,10 @@ function storedList(key, pairs = false){
   } catch(e){ return []; }
 }
 const saveRead = () => { try { sessionStorage.setItem('council.read', JSON.stringify([...READ].slice(-600))); } catch(e){} };
-const isFinished = r => r.state === 'done' || r.state === 'error' || r.stale_reason === 'exited';
+const isFinished = r => r.state === 'done' || r.state === 'error' || r.state === 'stopped' || r.stale_reason === 'exited';
 const readKey = r => JSON.stringify(r.result_version ? [r.id, r.result_version] : [r.id, r.state, r.finished || r.updated || r.started || '']);
 const isUnread = r => r.u === 1 && !READ.has(readKey(r));
-const itemUnread = it => it.recs.some(isUnread);
+const itemUnread = it => it.recs.some(isUnread) || !!it.topic?.back?.some(isUnread);
 const seenQ = new Map(storedList('seenQ', true)), KEEP = new Set();
 const saveSeenQ = () => { try { sessionStorage.setItem('council.seenQ', JSON.stringify([...seenQ])); } catch(e){} };
 let restoreSeen = seenQ.size > 0;
@@ -2682,6 +2542,12 @@ function markSeen(recs){
   if (!changed) return;
   saveRead();
   setTimeout(() => { if (!M) return; renderNav(true); if (SEL.type === 'home' || SEL.type === 'proj') renderPane(true); }, 0); }
+/* 带回来的结果：打开它的话题就算看过 */
+function seenReturns(key){
+  const rows = (M.topics.get(key)?.back || []).filter(isUnread); if (!rows.length || document.hidden || $('#app').inert) return;
+  rows.forEach(x => { READ.add(readKey(x)); if (FILT === 'unread') KEEP.add(x.id); }); saveRead(); setTimeout(() => { if (M) renderNav(true); }, 0);
+  if (HTTP && !REMOTE) api('/api/seen', {ids:rows.map(x => x.id), by:'panel'}).catch(() => {});
+}
 async function flushSeen(){
   if (seenBusy || !seenQ.size || document.hidden || restoreSeen || !HTTP || REMOTE) return;
   seenBusy = true;
@@ -2724,20 +2590,21 @@ function itemHTML(it, p, rich, inProj, hit){   // inProj：在窗口页里，不
   const cur = (SEL.type === 'topic' && it.type === 'topic' && SEL.key === it.tk && (!SEL.pk || SEL.pk === p.key)) || (SEL.type === 'rec' && it.type !== 'topic' && SEL.key === it.top.id);
   const fr = SEEN_READY && !SEEN.has(it.top.id), un = itemUnread(it);
   return `<button class="it${cur ? ' cur' : ''}${fr ? ' fresh' : ''}"${un ? ' data-unread="1"' : ''} type="button" data-act="item" data-key="${esc(it.key)}" data-pk="${esc(p.key)}"${hit?.id ? ` data-focus="${esc(hit.id)}"` : ''} style="--wc:${pcol(p.key)}">${un ? '<i class="udot" aria-hidden="true"></i>' : ''}${kindIcon(it)}
-    <span class="itx"><span class="i1"><span title="${esc(it.name)}"${langAttr(it.name)}>${esc(it.name)}</span>${it.kept ? STAR_MINI() : ''}${un ? `<span class="sr"> · ${esc(tr('panel.unread'))}</span>` : ''}</span><span class="i2">${hit?.id ? `<span class="search-excerpt"${langAttr(hit.text)}>${matchExcerpt(hit)}</span>` : (rich && !inProj ? `<span class="ptag"><i></i>${esc(short(p.title, 16))}</span>·` : '') + whoLine(it)}</span>${rich && it.top.excerpt ? `<span class="ex"${langAttr(it.top.excerpt)}>${esc(it.top.excerpt)}</span>` : ''}</span>
-    <span class="ir">${itemRight(it)}</span></button>`; }
+    <span class="itx"><span class="i1"><span title="${esc(it.name)}"${langAttr(it.name)}>${esc(it.name)}</span>${it.kept ? STAR_MINI() : ''}${un ? `<span class="sr"> · ${esc(tr('panel.unread'))}</span>` : ''}</span><span class="i2">${hit?.id ? `<span class="search-excerpt"${langAttr(hit.text)}>${matchExcerpt(hit)}</span>` : (rich && !inProj ? `<span class="ptag"><i></i>${esc(short(p.title, 16))}</span>·` : '') + (LiveUI.news(it.topic) || whoLine(it))}</span>${rich && it.top.excerpt ? `<span class="ex"${langAttr(it.top.excerpt)}>${esc(it.top.excerpt)}</span>` : ''}</span>
+    <span class="ir">${itemRight(it, rich && window.Overview?.timeOf(it.last, !inProj))}</span></button>`; }
+const runsOf = p => p.recs.filter(r => r._run), runText = p => NowState.countText(Live.count([], runsOf(p)), LANG());   // 「2 进行 · 1 排队」
 function projHTML(p, idx){
   const open = isOpen(p, idx), cur = SEL.type === 'proj' && SEL.pk === p.key, ai = appInfo(p.app);
-  const its = open ? p.items.filter(it => matchQ(it, p) && itemPass(it, p)) : [], lim = FILT === 'unread' ? its.length : itemLimit(p.key), shown = its.slice(0, lim);
+  const pass = open || FILT === 'issue' ? p.items.filter(it => matchQ(it, p) && itemPass(it, p)) : [], its = open ? pass : [], lim = FILT === 'unread' ? its.length : itemLimit(p.key), shown = its.slice(0, lim);
   const ci = its.findIndex(it => (SEL.type === 'topic' && it.type === 'topic' && SEL.key === it.tk) || (SEL.type === 'rec' && it.type !== 'topic' && SEL.key === it.top.id));
   if (ci >= lim) shown.push(its[ci]);   // 正在看的那一项排得靠后时，也把它显示出来
   /* 进行中的窗口：标题行右边一颗呼吸的小圆点加数量胶囊；副行吃满整行宽度 */
-  const st = FILT === 'issue' ? `<span class="pst" title="${esc(trn('panel.proj.nIssues', its.length))}">${nfmt(its.length)}</span>` : p.run ? `<em class="cnt" title="${esc(tr('panel.proj.nRunning', {n: p.run}))}">${nfmt(p.run)}</em>` : '';
+  const st = FILT === 'issue' ? `<span class="pst" title="${esc(trn('panel.proj.nIssues', pass.length))}">${nfmt(pass.length)}</span>` : p.run ? `<em class="cnt" data-st="${Live.count([], runsOf(p)).running ? 'run' : 'wait'}" title="${esc(runText(p))}">${nfmt(p.run)}</em>` : '';
   const nun = p.items.filter(it => unreadRow(it, p)).length, unp = nun ? `<em class="unr" title="${esc(tr('panel.unread.n', {n: nun}))}">${nfmt(nun)}<span class="sr"> ${esc(tr('panel.unread'))}</span></em>` : '';
   const lt = p.unknown ? '' : when(p.last);
-  const line2 = `<span>${esc(p.unknown ? tr('panel.proj.line2old', {app: ai.label, n: p.recs.length}) : trn('panel.proj.line2', p.recs.length, {app: ai.label}))}</span>` + (lt ? `<i aria-hidden="true">·</i><time title="${esc(String(p.last).slice(0, 16))}">${esc(lt)}</time>` : '');
+  const line2 = `<span>${esc(p.unknown ? tr('panel.proj.line2old', {app: ai.label, n: p.recs.length}) : trn('panel.proj.line2', p.recs.length, {app: ai.label}).slice(p.title === ai.label ? ai.label.length + 3 : 0))}</span>` + (lt ? `<i aria-hidden="true">·</i><time title="${esc(String(p.last).slice(0, 16))}">${esc(lt)}</time>` : '');
   return `<div class="proj${open ? ' open' : ''}${cur ? ' cur' : ''}" data-pk="${esc(p.key)}" data-state="${p.run ? 'running' : 'idle'}" style="--wc:${pcol(p.key)}">
-    <button class="ph" type="button" data-act="proj" aria-expanded="${open}" title="${esc(tr('panel.proj.from', {app: ai.label}) + ' · ' + p.title + (p.run ? ' · ' + tr('panel.proj.nRunning', {n: p.run}) : ''))}">
+    <button class="ph" type="button" data-act="proj" aria-expanded="${open}" title="${esc(tr('panel.proj.from', {app: ai.label}) + ' · ' + p.title + (p.run ? ' · ' + runText(p) : ''))}">
       <span class="pic">${appIcon(p.app, 18)}</span>
       <span class="pt1"><span title="${esc(p.title)}"${langAttr(p.title)}>${esc(p.title)}</span>${p.kept ? STAR_MINI() : ''}${unp}${st}</span><span class="chev">${SVG.chev}</span>
       <span class="pt2">${line2}</span></button>
@@ -2745,11 +2612,11 @@ function projHTML(p, idx){
   </div>`; }
 /* 筛选：全部 / 进行中 / 已保留（有进行中或保留的内容时才出现） */
 const unreadRow = (it, p) => itemUnread(it) && (!Q || matchQ(it, p));
-const itemPass = (it, p) => FILT === 'unread' ? unreadRow(it, p) || it.recs.some(r => KEEP.has(r.id)) : FILT === 'run' ? it.run > 0 : FILT === 'issue' ? hasIssue(it) : FILT === 'kept' ? (p.kept || it.kept) : true;
+const itemPass = (it, p) => FILT === 'unread' ? unreadRow(it, p) || it.recs.some(r => KEEP.has(r.id)) || !!it.topic?.back?.some(x => KEEP.has(x.id)) : FILT === 'run' ? it.run > 0 : FILT === 'issue' ? hasIssue(it) : FILT === 'kept' ? (p.kept || it.kept) : true;
 const projPass = p => FILT === 'all' || p.items.some(it => itemPass(it, p));
 function renderFilter(){
   const nr = M.running.length, nk = M.plist.filter(p => p.kept || p.items.some(it => it.kept)).length + M.soloTopics.filter(t => M.kt.has(t.key)).length;
-  const issues = M.plist.reduce((n, p) => n + p.items.filter(hasIssue).length, 0), nu = M.plist.reduce((n, p) => n + p.items.filter(it => unreadRow(it, p)).length, 0);
+  const issues = M.plist.reduce((n, p) => n + p.items.filter(hasIssue).length, 0), nu = M.plist.reduce((n, p) => n + p.items.filter(it => unreadRow(it, p)).length, 0) + M.soloTopics.filter(t => t.back?.some(isUnread)).length;
   const waiting = (FILT === 'kept' || FILT === 'unread') && !(D && (X || indexFailed));
   const show = waiting || nr > 0 || nk > 0 || issues > 0 || nu > 0 || FILT === 'unread' && (!!Q || KEEP.size > 0);
   if (!show || (FILT === 'run' && !nr) || (FILT === 'issue' && !issues) ||
@@ -2758,14 +2625,20 @@ function renderFilter(){
   const h = show ? btn('all', tr('panel.f.all')) + (nu || FILT === 'unread' ? btn('unread', tr('panel.f.unread'), nu, 'nf-unread') : '') + (issues ? btn('issue', tr('panel.f.issue'), issues, 'nf-issue') : '') + (nr ? btn('run', tr('panel.f.run'), nr, 'nf-run') : '') + (nk || FILT === 'kept' ? btn('kept', tr('panel.f.kept'), nk) : '') : '';
   el.hidden = !show; if (el.dataset.h !== h){ el.innerHTML = h; el.dataset.h = h; } }
 $('#nfil').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; if (b.dataset.f !== FILT){ KEEP.clear(); filteredClosed.clear(); } FILT = b.dataset.f; ss.set('navFilter', FILT); NAV_TOUCH = 0; $('#navlist').scrollTop = 0; renderNav(true); });
+const soloGuest = t => Live.guests().find(g => g.key === t.key && g.state !== 'returned' && g.state !== 'failed');
+const soloAt = t => { const g = soloGuest(t), x = LiveUI.latest(t.back); return g ? stampOf(g.since) : x ? stampOf(x.t) : ''; };   // 最近一次交出去或带回来
 function renderNav(force){
   if (!M) return;
   if (!force && Date.now() - NAV_TOUCH < 3500){ clearTimeout(navTimer); navTimer = setTimeout(() => renderNav(), 3600); return; }   // 正在滚动或指着列表时不重排
   const curView = PHONE.matches && SEL.type === 'home' && !SEL.sheet ? '' : SEL.type;   // 手机上左栏本身就是首页：没打开总览时不高亮"总览"
   renderFilter(); $$('#views [data-view]').forEach(b => b.setAttribute('aria-current', b.dataset.view === curView ? 'page' : 'false'));
   const known = M.plist.filter(p => !p.unknown).filter(projPass), old = M.plist.filter(p => p.unknown).filter(projPass);
-  const solo = M.soloTopics.filter(t => (FILT === 'all' || (FILT === 'kept' && M.kt.has(t.key))) && (!Q || String(t.name || t.key).toLowerCase().includes(Q)));
-  const soloHTML = solo.map(t => `<button class="it${SEL.type === 'topic' && SEL.key === t.key ? ' cur' : ''}" type="button" data-act="item" data-key="t:${esc(t.key)}"><span class="ki" aria-hidden="true">#</span><span class="itx"><span class="i1" title="${esc(t.name || t.key)}">${esc(t.name || t.key)}${M.kt.has(t.key) ? STAR_MINI() : ''}</span></span><span class="ir">${esc(trn('panel.turns', t.turns || 0))}</span></button>`).join('');
+  const solo = M.soloTopics.filter(t => (FILT === 'all' || (FILT === 'unread' && t.back?.some(x => isUnread(x) || KEEP.has(x.id))) || (FILT === 'kept' && M.kt.has(t.key))) && (!Q || String(t.name || t.key).toLowerCase().includes(Q)));
+  const soloRow = t => {
+    const un = !!t.back?.some(isUnread), news = LiveUI.news(t, true);
+    return `<button class="it${SEL.type === 'topic' && SEL.key === t.key ? ' cur' : ''}" type="button" data-act="item" data-key="t:${esc(t.key)}"${un ? ' data-unread="1"' : ''}>${un ? '<i class="udot" aria-hidden="true"></i>' : ''}<span class="ki" aria-hidden="true">#</span><span class="itx"><span class="i1" title="${esc(t.name || t.key)}"><span${langAttr(t.name)}>${esc(t.name || t.key)}</span>${M.kt.has(t.key) ? STAR_MINI() : ''}</span>${news ? `<span class="i2">${news}</span>` : ''}</span><span class="ir">${esc(news ? when(soloAt(t)) : trn('panel.turns', t.turns || 0))}</span></button>`;
+  };
+  const soloHTML = solo.map(soloRow).join('');
   let h = '';
   if (Q){
     const hits = M.plist.filter(p => p.items.some(it => itemPass(it, p) && matchQ(it, p)));
@@ -2777,13 +2650,14 @@ function renderNav(force){
     const limit = FILT === 'unread' ? list.length : NAV_SHOW;
     const visible = list.slice(0, limit), current = M.projects.get(SEL.pk);
     if (current && list.includes(current) && !visible.includes(current)) visible.push(current);
-    h += visible.map((p, i) => projHTML(p, i)).join('')
+    const moved = solo.filter(soloAt);
+    h += [...visible.map((p, i) => [p.last, projHTML(p, i)]), ...moved.map(t => [soloAt(t), soloRow(t)])].sort((a, b) => b[0].localeCompare(a[0])).map(x => x[1]).join('')
       + (list.length > visible.length ? `<button class="more pm" type="button" data-act="moreproj">${esc(trn('panel.more.projs', Math.min(10, list.length - visible.length), {total: list.length}))}</button>` : '');
     const showOld = OLD_OPEN || FILT === 'unread' || M.projects.get(SEL.pk)?.unknown;
     if (old.length) h += `<button class="sec btn-sec${showOld ? ' open' : ''}" type="button" data-act="old" aria-expanded="${showOld}">${esc(tr('panel.proj.unknown'))} <em>${nfmt(old.reduce((s, p) => s + p.recs.length, 0))}</em><span class="chev">${SVG.chev}</span></button>` + (showOld ? old.map(p => projHTML(p, 99)).join('') : '');
-    h += soloHTML;
+    h += solo.filter(t => !moved.includes(t)).map(soloRow).join('');
     if (!h && FILT !== 'all') h = `<div class="empty"><div class="ic">◷</div><div><b>${esc(tr(FILT === 'run' ? 'panel.empty.noRun' : FILT === 'unread' ? 'panel.empty.noUnread' : 'panel.empty.noKept'))}</b>${esc(tr('panel.empty.seeAll'))}</div></div>`;
-    if (!h) h = (D || X) ? `<div class="empty"><div class="ic">◷</div><div><b>${esc(tr('panel.empty.none'))}</b>${esc(tr('panel.empty.noneTip'))}</div></div>`
+    if (!h) h = (D || X) ? `<div class="empty"><div class="ic">◷</div><div><b>${esc(tr('panel.empty.none'))}</b></div></div>`
       : `<div class="waiting"><span class="dots3"><i></i><i></i><i></i></span>${esc(tr('panel.loading.records'))}</div>`;
   }
   { const nw = M.plist.filter(p => !p.unknown).length; $('#goHome').title = nw ? tr('panel.nav.homeMeta', {w: nw, n: nfmt(M.recs.size)}) : ''; }
@@ -2885,12 +2759,14 @@ function openResult(id, push){
   const r = M && M.recs.get(id);
   if (!X && (!r || r._tk?.startsWith('n:'))){ pendingResult = {id, push, hash:location.hash}; return; }
   if (r && r._tk && !r._tk.startsWith('n:')) return select({type: 'topic', key: r._tk, pk: r._pk, focus: id}, push);
+  if (/^topic-/.test(id)) return select({type: 'topic', key: id.slice(6)}, push);
   openRecord(id, push); }
 /* 当前视图的名字：主区和检查器的 data-view 同一套取值；工作室的看法（room / rhythm）写在 data-mode */
 const viewName = () => SEL.type === 'rec' ? (M && M.recs.get(SEL.key)?.kind === 'debate' ? 'debate' : 'ask') : SEL.type;
 function viewAttrs(el){ el.dataset.view = viewName(); if (SEL.type === 'studio') el.dataset.mode = STUDIO_MODE; else delete el.dataset.mode; }
 function renderPane(force){
   if (!M) return;
+  if (force) LiveUI.rail();   // 左栏跟着当前页走：总览页收成一行
   if (SEL.type !== 'topic') topicReceiptObserver?.disconnect();
   document.body.classList.toggle('studio-view', SEL.type === 'studio');
   document.body.classList.toggle('data-view', VIEWS.includes(SEL.type));
@@ -2918,13 +2794,15 @@ function head({title = '', full = '', meta = '', tools = '', snapshot = '', rec 
 function setHead(html, rec = false){ const sig = (rec ? 'r|' : 'v|') + html.replace(/data-el="[^"]*">[^<]*</g, '');   // 计时的数字每秒由 tick() 更新，不算变化
   const ph = $('#phd'); if (ph.dataset.sig === sig) return;
   const prevDiff = ph.querySelector('.project-diff');
-  ph.innerHTML = html; ph.dataset.sig = sig; ph.classList.toggle('rec', rec);
+  ph.innerHTML = html; ph.dataset.sig = sig; LiveUI.paint(ph); ph.classList.toggle('rec', rec);
   const project = ph.querySelector('.project-site');
   const nextDiff = project?.querySelector('.project-diff');
   if (nextDiff && prevDiff?.dataset.ref === nextDiff.dataset.ref && prevDiff.lang === nextDiff.lang) nextDiff.replaceWith(prevDiff);
   if (project && history.state?.projectFor === project.dataset.rid) project.open = true;
 }
-function setBody(html, sig){ if (sig === PANE_SIG) return false; PANE_SIG = sig; const b = $('#pbd'), top = b.scrollTop; b.innerHTML = html;
+let ENTERED = null, ENTERED_TAB = null;   // 已经淡入过的那一页
+function setBody(html, sig){ if (sig === PANE_SIG) return false; PANE_SIG = sig; const b = $('#pbd'), top = b.scrollTop; b.innerHTML = html; LiveUI.paint(b);
+  b.classList.toggle('enter', ENTERED !== SEL || ENTERED_TAB !== TAB); if (!html.includes('class="waiting"')){ ENTERED = SEL; ENTERED_TAB = TAB; }
   if (RAW.size){
     const mounted = new Set([...b.querySelectorAll('[data-raw]')].map(el => el.dataset.raw));
     for (const key of RAW.keys()) if (!mounted.has(key)) RAW.delete(key);
@@ -2979,14 +2857,6 @@ function mchip(label, mod = false, takeover = '', choice = null){ const x = pars
   return `<span class="mchip${mod ? ' mod' : ''}${note ? ' choice-chip' : ''}" ${note ? 'tabindex="0" aria-label="' + esc([tip, note, takeover].filter(Boolean).join(' · ')) + '"' : 'title="' + esc([tip,takeover].filter(Boolean).join(' · ')) + '"'}>${mod ? CROWN : ''}${x.e ? av(x.e, 16) : ''}<span>${esc(txt)}</span>${note ? '<span class="choice-tip" role="tooltip">' + esc(note) + '</span>' : ''}${takeover ? '<small>' + esc(tr('panel.mod.takeover')) + '</small>' : ''}${x.relay ? `<span class="tagx">${esc(tr('panel.relay'))}</span>` : ''}</span>`; }
 const stamp = s => { const t = T(s); return t && !isNaN(t) ? `<span class="num" title="${esc(String(s).slice(0, 16))}">${esc(mdDate(t) + ' ' + hm(t))}</span>` : ''; };
 
-function stepsOf(r){
-  if (r.kind === 'ask'){ const t = (r.engines || [])[0]; return {cur: r.state === 'queued' ? 0 : 1, list: [tr('panel.step.asked'), r.ag_starting ? tr('panel.p.agStarting') : tr('panel.step.answers', {name: isEng(t) ? mname(t) : tr('panel.other')}), tr('panel.step.back', {app: zsp(appInfo(askingApp(r)).label)})], ec: isEng(t) ? ecss(t) : 'var(--run)'}; }
-  const rounds = r.rounds == null ? 1 : +r.rounds, {stage, round} = debatePhase(r), hasMod = isEng(r.moderator_engine), list = [tr('panel.stage.open')];
-  for (let i = 1; i <= rounds; i++) list.push(rounds > 1 ? tr('panel.step.crossN', {n: i}) : tr('panel.stage.cross'));
-  if (hasMod) list.push(tr('panel.step.verdict'));
-  const cur = stage === 'summary' || stage === 'verify' ? list.length - 1 : Math.min(round || 0, list.length - 1);
-  if (r.ag_starting) list[cur] = tr('panel.p.agStarting');
-  return {cur, list, ec: hasMod ? ecss(r.moderator_engine) : 'var(--group)'}; }
 let stopStudio = null, HALL = null, HALL_DEMO = '';
 let weather = null, weatherRequest = 0;
 async function pollWeather(){
@@ -3004,18 +2874,13 @@ async function pollWeather(){
 /* 工作室要的状态：只给它真实会商里能读到的东西（谁、哪一场、到了哪一步、标题、开始时间）。
    v4.1：members（现在接入的成员，按界面顺序；以后接入更多 AI 时工作室跟着多一张桌子）；
    jobs（所有进行中和排队的会商，进行中的在前、新的在前；每一项和 job 同样的结构）；job 仍是 jobs[0]；lang 是界面语言 */
-function jobState(r, more){
-  const p = String(r.progress || ''), {stage, round} = debatePhase(r);
-  return Object.assign({id: r.id, kind: r.kind === 'ask' ? 'ask' : 'debate', state: r.state === 'queued' ? 'queued' : 'running',
-    title: cleanTitle(r.title || r.thread || r.id), thread: r.thread || '', engines: (r.engines || []).filter(isEng).map(engId), mod: isEng(r.moderator_engine) ? engId(r.moderator_engine) : null,
-    sender: engOf(askingApp(r)), agStarting: !!r.ag_starting, progress: p, progressText: moderatorProgress(r, p, r.progress_detail || r.status?.progress_detail), phase: stage === 'summary' || stage === 'verify' ? stage : round >= 1 ? 'round' : 'opening',
-    ...(r.state === 'queued' && r.queue ? {queue:r.queue} : {}), round: round || 0, started: (T(r.started) || new Date()).getTime(), more}, (vc => vc ? {verifyCounts: vc} : {})(verifyCountsOf(r))); }
+function jobState(r, more){ return Live.jobState(r, more); }
 /* 最近 60 秒内的单问完成和出错反馈，辩论庆祝保留 12 秒；工作室按结果版本只播放一次。
    {id, state: 'done'|'error', title, kind, at}；at 是结束时间（毫秒） */
 function terminalJob(r){
   return {id:r.id, state:r.state, result_version:r.result_version, kind:r.kind === 'ask' ? 'ask' : 'debate', title:cleanTitle(r.title) || r.thread || r.id,
     thread:r.thread || '', sender:engOf(askingApp(r)), engines:(r.engines || []).filter(isEng).map(engId),
-    mod:isEng(r.moderator_engine) ? engId(r.moderator_engine) : null, verifyCounts:verifyCountsOf(r)};
+    mod:isEng(r.moderator_engine) ? engId(r.moderator_engine) : null, verifyCounts:verifyCountsOf(r), now:Live.now(r)};
 }
 function finishedJobs(){
   const now = Date.now(), out = [];
@@ -3039,7 +2904,7 @@ function liveModel(e){
   return {text: df ? prettyDefault(df) : '', raw: df ? tr('panel.q.default', {m: prettyDefault(df)}) : '', live: false}; }
 /* 没看过的结果（工作室里放"没看过的信"）：最新的在前、最多 12 条；eng 单问取回答者、辩论取主持人 */
 function unreadForHall(){
-  return [...M.recs.values()].filter(r => isUnread(r) && isFinished(r)).map(r => { const f = T(r.finished) || T(r.updated) || T(r.started), at = f && !isNaN(f) ? f.getTime() : 0;
+  return [...M.recs.values()].filter(r => isUnread(r) && isFinished(r) && r.state !== 'stopped').map(r => { const f = T(r.finished) || T(r.updated) || T(r.started), at = f && !isNaN(f) ? f.getTime() : 0;
     const e = r.kind === 'debate' ? (isEng(r.moderator_engine) ? r.moderator_engine : (r.engines || []).find(isEng)) : (r.engines || []).find(isEng);
     return {id: r.id, eng: e ? engId(e) : '', title: r.thread || cleanTitle(r.title) || r.id, at}; })
     .sort((a, b) => b.at - a.at).slice(0, 12); }
@@ -3054,10 +2919,10 @@ function verifyCountsOf(r){
   return any ? c : null; }
 function hallState(){
   const q = quotaInfo(), df = (D && D.defaults) || {}, engines = {}, roster = memberIds(), guests = liveGuests(), members = roster.slice();
-  for (const g of guests) if (!members.includes(g.id) && members.length < 8) members.push(g.id);   // 访客坐在名单后面，名单满八位时不加
+  for (const g of guests) if (g.state !== 'late' && !members.includes(g.id) && members.length < 8) members.push(g.id);   // 访客坐在名单后面，名单满八位时不加；超过一小时还没带回的不再坐在桌边，小屋只在门上挂牌子
   for (const e of members){ const a = studioStates[e] || {jobs: []}, mm = liveModel(e);
     engines[e] = {st: a.st || 'idle', say: a.say || tr('panel.st.idle'), jobs: (a.jobs || []).map(r => r.id), model: mm.text, modelLive: mm.live, modelDefault: df[e] ? prettyDefault(df[e]) : '', quota: q[e]}; }
-  const run = M.running.slice().sort((x, y) => ((x.state === 'queued') - (y.state === 'queued')) || String(y.started).localeCompare(String(x.started)));
+  const run = Live.list();
   const jobs = run.map((r, i) => jobState(r, i === 0 ? run.length - 1 : 0));
   const job = jobs[0] || null, r = run[0];
   const l = M.latest; let recent = null;
@@ -3065,56 +2930,25 @@ function hallState(){
     if ((l.state === 'done' && age < 180000) || (l.state === 'error' && age < 600000)) recent = terminalJob(l); }
   const day = new Date().toDateString(); let today = 0;
   for (const x of M.recs.values()){ const t = T(x.started); if (t && t.toDateString() === day) today++; }
-  return {now: Date.now(), lang: LANG(), weather, members, guests: guests.filter(g => members.includes(g.id)), engines, jobs, job, live: liveJobs(true), recent, finished: finishedJobs(), unread: unreadForHall(), unreadCount: [...M.recs.values()].filter(r => isUnread(r) && isFinished(r)).length, today, archiveCount:M.recs.size, agOff: D?.antigravity?.running === false && !['starting','startError'].includes(engines.antigravity?.st),
+  return {now: Date.now(), lang: LANG(), weather, members, guests: guests.filter(g => g.state === 'late' || members.includes(g.id)), engines, jobs, job, live: liveJobs(true), recent, finished: finishedJobs(), unread: unreadForHall(), unreadCount: [...M.recs.values()].filter(r => isUnread(r) && isFinished(r)).length, today, archiveCount:M.recs.size, agOff: D?.antigravity?.running === false && !['starting','startError'].includes(engines.antigravity?.st),
     last: l ? {id: l.id, title: l.thread || cleanTitle(l.title) || l.id, state: l.state, result_version:l.result_version} : null}; }
 /* 工作室检查器的成员卡：头像、名字、这场实际用的模型、状态、正在参与的会商（额度只在检查器顶部出现一次，这里不再画） */
-function hallCast(){
-  return memberIds().map(e => { const a = studioStates[e] || {jobs: [], st: 'idle', say: tr('panel.st.idle')}, mm = liveModel(e);
-    const st = ['run', 'think', 'mod', 'review'].includes(a.st) ? 'run' : ['wait','starting'].includes(a.st) ? 'wait' : ['error','startError'].includes(a.st) ? 'bad' : 'idle';
-    const assigned = M.running.filter(r => r.state === 'queued' && !a.jobs.includes(r) && involvedOf(r).includes(e));
-    const links = [...a.jobs,...assigned].slice(0,3).map(r => { const t = cleanTitle(r.title) || r.thread || r.id;
-      const phase = r.state === 'queued' ? tr('panel.p.queued') : r.kind === 'ask' && engId(r.engines?.[0]) !== e
-        ? tr('panel.st.waitFor', {name:mname(r.engines?.[0])}) : phaseOf(r);
-      return `<button class="office-link" type="button" data-act="studio-job" data-id="${esc(r.id)}" title="${esc(t)}"><span${langAttr(t)}>${esc(t)}</span><small>${esc(phase)}</small><i aria-hidden="true">›</i></button>`; }).join('');
-    return `<section class="cast" data-eng="${esc(e)}" data-state="${st}" style="--ec:${ecss(e)}">${av(e, 32)}<h3>${esc(mname(e))}${mm.text ? `<small title="${esc(mm.raw)}">${esc(mm.text)}</small>` : ''}</h3>
-      <div class="say"${a.label ? ` title="${esc(a.label)}"` : ''}><i></i>${esc(a.st === 'sleep' ? tr('panel.st.nightIdle') : a.st === 'off' ? tr(a.stuck ? 'panel.st.appStuck' : 'panel.st.appNotOpen') : a.say)}</div>
-      ${links ? `<div class="links">${links}</div>` : ''}</section>`; }).join(''); }
+function hallCast(){ return LiveUI.cast(); }
 /* 工作室有两种看法：3D 小屋（谁在干什么）和节奏轨道（这一场每个人说了多少、怎样汇成结论） */
 let STUDIO_MODE = ss.get('studioMode', 'room') === 'rhythm' ? 'rhythm' : 'room', RHYTHM = null;
 let RHYTHM_PICK = null;   // 从记录页点「节奏轨道」：打开节奏轨道时直接显示这一场（不管它多早）
-/* 这一轮谁已经答完：本轮开始时主持人给每位发一条 assign，答完各记一条 statement（流水里的顺序就是事实）。
-   取最后一串连续的 assign 作为本轮；没在这一串里的人本轮不用答，算已完成。同一位成员占两个席位时按出现顺序数。
-   返回每个席位的 {done, since}（since 是本轮对这位发出 assign 的时刻，毫秒）。 */
-function seatProgress(r, es){
-  const flow = (liveJobs(true)[r.id]?.flow || []).filter(f => f && FLOW_KINDS.has(f.k)).slice().sort(compareEvents);
-  let end = -1; for (let i = flow.length - 1; i >= 0; i--) if (flow[i].k === 'assign'){ end = i; break; }
-  let from = end; while (from > 0 && flow[from - 1].k === 'assign') from--;
-  const block = end < 0 ? [] : flow.slice(from, end + 1), after = end < 0 ? [] : flow.slice(end + 1);
-  const seen = {}, said = {};
-  for (const f of after) if (f.k === 'statement') said[f.from] = (said[f.from] || 0) + 1;
-  const last = [...flow].reverse().find(f => f.k === 'statement');
-  return {seats: es.map(e => { const n = seen[e] = (seen[e] || 0) + 1, mine = block.filter(f => f.to === e), a = mine[n - 1];
-      return {done: !!block.length && (!a || (said[e] || 0) >= n), since: a ? a.t * 1000 : null}; }),
-    stageSince: last ? last.t * 1000 : null};
-}
-function liveForRhythm(){
-  return M.running.map(r => { const S = stepsOf(r), es = (r.engines || []).filter(isEng).map(engId), sp = r.kind === 'debate' ? seatProgress(r, es) : {seats: [], stageSince: null};
-    return {id: r.id, kind: r.kind === 'debate' ? 'debate' : 'ask', title: r.thread || cleanTitle(r.title) || r.id, engines: es, mod: isEng(r.moderator_engine) ? engId(r.moderator_engine) : null,
-      asker: engOf(askingApp(r)), rounds: r.rounds == null ? 1 : +r.rounds, step: S.cur, started: (T(r.started) || new Date()).getTime(),
-      seatDone: sp.seats.map(x => x.done), seatSince: sp.seats.map(x => x.since), stageSince: sp.stageSince,
-      state:r.state, cls: r.kind === 'debate' ? (es.length >= 3 ? 'debate' : 'debate2') : es[0] || 'other'}; }).concat(handoffRows()); }
 function paneStudio(){
   const cam = HALL ? HALL.camera() : 'full', demo = HALL ? HALL.isDemo() : false, room = STUDIO_MODE === 'room';
   const modes = [['room', tr('panel.studio.room')], ['rhythm', tr('panel.studio.rhythm')]].map(([k, t]) => `<button type="button" data-act="studio-mode" data-mode="${k}" aria-pressed="${STUDIO_MODE === k}">${esc(t)}</button>`).join('');
   const segs = [['full', tr('panel.cam.full')], ['seats', tr('panel.cam.seats')]].map(([k, t], i) => `<button type="button" data-act="hall-cam" data-cam="${k}" aria-pressed="${cam === k}" title="${esc(tr('panel.cam.tip', {name: t, k: i + 1}))}">${esc(t)}</button>`).join('');
-  const nr = M.running.length, sub = (room ? tr('panel.studio.hall') : tr('panel.studio.rhythmSub')) + ' · ' + (nr ? trn('panel.studio.nRunning', nr) : tr('panel.studio.noRun'));
+  const sub = (room ? tr('panel.studio.hall') : tr('panel.studio.rhythmSub')) + ' · ' + (NowState.countText(Live.count(), LANG()) || tr('panel.studio.noRun'));
   head({title: tr('panel.nav.studio'), full: sub,
     tools: `<span class="seg" role="group" data-role="studio-mode" aria-label="${esc(tr('panel.studio.modeAria'))}">${modes}</span>`
       + (room ? `<span class="seg" role="group" data-role="camera" aria-label="${esc(tr('panel.cam.aria'))}">${segs}</span><button class="ibtn lbl hall-demo" type="button" data-act="hall-demo" aria-pressed="${demo}" aria-label="${esc(tr('panel.demo.start'))}" title="${esc(tr(demo ? 'panel.demo.stop' : 'panel.demo.tip'))}">${demo ? SVG.stop : SVG.play}<span>${esc(tr('panel.demo.btn'))}</span></button>` : '')});
   viewAttrs($('#pane'));
   if (!$('#hallHost')){
-    setBody(`<div class="hall-wrap"><div id="hallHost" class="hall-host" role="region" aria-label="${esc(tr('panel.nav.studio'))}" aria-description="${esc(tr('panel.insp.studioNote').replace(/<[^>]+>/g, ''))}"><div class="hall-loading"><span class="dots3"><i></i><i></i><i></i></span>${esc(tr('panel.studio.loading'))}</div></div><div id="rhHost" class="dv-host rh-host" hidden></div><div class="hall-demo-label" id="hallDemoLabel" role="status" hidden></div></div><div class="hall-cast-m" id="hallCastM"></div>`, 'studio');
-    HALL = null; RHYTHM = null;
+    setBody(`<div class="hall-wrap">${window.EmptyTable?.ghost() || ''}<div id="hallHost" class="hall-host" role="region" aria-label="${esc(tr('panel.nav.studio'))}" aria-description="${esc(tr('panel.insp.studioNote').replace(/<[^>]+>/g, ''))}"><div class="sr" role="status">${esc(tr('panel.studio.loading'))}</div></div><div id="rhHost" class="dv-host rh-host" hidden></div><div class="hall-demo-label" id="hallDemoLabel" role="status" hidden></div></div><div class="hall-cast-m" id="hallCastM"></div>`, 'studio');
+    HALL = null; RHYTHM = null; window.EmptyTable?.paint();
   }
   $('#hallHost').hidden = !room; $('#rhHost').hidden = room;
   /* 演示到第几幕：写在舞台底部的小字幕里（不放进页头，免得每换一幕页头的控件就挪一下） */
@@ -3132,6 +2966,7 @@ function paneStudio(){
         if (!host.isConnected || HALL || SEL.type !== 'studio' || STUDIO_MODE !== 'room') return;
         try { HALL = window.CouncilHall.mount(host, hallState, {demo: /[?&]demo=1/.test(location.search), theme: STUDIO_THEME[curTheme()], lang: LANG(), members: memberIds(),
           onOpen: id => { if (!HALL?.isDemo() && M.recs.has(id)) openRecord(id, true); else toast(tr('panel.demo.noRec')); },
+          onTopic: key => { if (M.topics.has(key)) select({type:'topic', key}, true); },
           onArchive: () => goHome(),
           onActor: e => { $$('#inspBody .cast').forEach(c => c.classList.toggle('hot', c.dataset.eng === e)); },
           // 演示模式下 mount() 还没返回就会回调 onDemo，那时 HALL 仍是 null；只记下标签，等 mount 返回后再刷新页头，避免 paneStudio→start→mount 无限递归
@@ -3153,6 +2988,7 @@ function paneStudio(){
   } else {
     if (HALL) HALL.pause(true);   // 小屋藏起来时不画，省显卡
     if (RHYTHM) loadStats();
+    else if (window.EmptyTable?.none()) $('#rhHost').innerHTML = EmptyTable.html();
     else {
       $('#rhHost').innerHTML = `<div class="hall-loading"><span class="dots3"><i></i><i></i><i></i></span>${esc(tr('panel.loading.all'))}</div>`;
       loadStats().then(st => {
@@ -3160,14 +2996,13 @@ function paneStudio(){
         if (!st || !window.DataViews){ $('#rhHost').innerHTML = `<div class="empty"><div class="ic">◌</div><div><b>${esc(tr('panel.stats.none'))}</b>${esc(tr('panel.stats.wait'))}</div></div>`; return; }
         $('#rhHost').innerHTML = '';
         const initial = RHYTHM_PICK; RHYTHM_PICK = null;
-        RHYTHM = DataViews.mount('rhythm', $('#rhHost'), st, {theme: curTheme(), lang: LANG(), inspect: setInsp, live: liveForRhythm, initial,
-          lookup: id => { const r = M.recs.get(id); return r ? {title: r.thread ? r.thread + ' · ' + cleanTitle(r.title) : cleanTitle(r.title), error: r.error, sr: r.stale_reason, state: r.state} : null; },
+        RHYTHM = DataViews.mount('rhythm', $('#rhHost'), st, {theme: curTheme(), lang: LANG(), inspect: setInsp, live: Live.rhythm, initial,
+          lookup: id => { const r = M.recs.get(id); return r ? {title: r.thread ? r.thread + ' · ' + cleanTitle(r.title) : cleanTitle(r.title), error: r.error, sr: r.stale_reason, state: r.state, now: Live.now(r)} : null; },
           open: id => openRecord(id, true)});
         stopStudio = () => { if (HALL) HALL.destroy(); HALL = null; HALL_DEMO = ''; if (RHYTHM){ RHYTHM.destroy(); RHYTHM = null; } };
       });
     }
   }
-  const cm = $('#hallCastM'), ch = hallCast(); if (cm && cm.dataset.content !== ch){ cm.innerHTML = ch; cm.dataset.content = ch; }
   renderInsp();
 }
 /* 数据视图：流向 / 星图 / 时间线（面板素材/视图/数据视图.js，用 d3 画；数据来自 面板统计.js） */
@@ -3202,6 +3037,7 @@ function statsNotice(){
 function paneData(kind){
   const sub = tr('panel.dv.' + kind + '.sub') + (STATS ? ' · ' + tr('panel.dv.total', {n: nfmt(STATS.counts.total)}) : '');
   head({title: tr('panel.nav.' + kind), full: sub, tools: '<div class="dv-tools" id="dvTools"></div>'});
+  if (window.EmptyTable?.show(kind)) return;
   if ($('#dvHost')?.dataset.kind !== kind){
     setBody(`<div id="dvStat"></div><div class="dv-host" id="dvHost" data-kind="${kind}"></div><div id="dvDetail" hidden></div>`, 'dv|' + kind);
   }
@@ -3213,35 +3049,16 @@ function paneData(kind){
   }
   if (!DATAV){
     DATAV = DataViews.mount(kind, host, STATS, {theme: curTheme(), lang: LANG(), tools: $('#dvTools'), inspect: setInsp,
-      lookup: id => { const r = M.recs.get(id); return r ? {title: r.thread ? r.thread + ' · ' + cleanTitle(r.title) : cleanTitle(r.title)} : null; },
+      lookup: id => { const r = M.recs.get(id); return r ? {title: r.thread ? r.thread + ' · ' + cleanTitle(r.title) : cleanTitle(r.title), error: r.error, sr: r.stale_reason, state: r.state, now: Live.now(r)} : null; },
       open: id => /^handoff:topic-/.test(id) ? select({type: 'topic', key: id.slice(14).replace(/:\d+$/, ''), pk: ''}, true) : openRecord(id, true), topic: key => select({type: 'topic', key, pk: ''}, true), project: pk => select({type: 'proj', pk}, true)});
     DATAV.kind = kind; DATAV.stats = STATS;
     stopData = () => { DATAV.destroy(); DATAV = null; INSP_EXTRA = ''; detailOpener = null; };
   } else if (DATAV.stats !== STATS){ DATAV.update(STATS); DATAV.stats = STATS; }
 }
-const homeStatsOpen = savedStatsOpen();
 const compactOverview = matchMedia('(max-width:1080px)');
 compactOverview.addEventListener('change', () => { if (M && SEL.type === 'home') paneHome(); });
-/* 窄屏在最近动态之前显示额度，在其后显示折叠的统计图。 */
-function paneHome(force){
-  head({title: tr('panel.nav.home'), full: tr('panel.home.meta', {w: M.plist.filter(p => !p.unknown).length, n: nfmt((X && X.records_total) || (D && D.records_total) || M.recs.size)})});
-  const all = []; for (const p of M.plist) for (const it of p.items) if (!it.run) all.push([it, p]);
-  all.sort((a, b) => b[0].last.localeCompare(a[0].last));
-  const recent = all.slice(0, 8);
-  const top = statsNotice() + (STATS && window.DataViews ? DataViews.overviewHTML(STATS) : statsFailed ? '' : `<div class="ov4-wait"><span class="dots3"><i></i><i></i><i></i></span>${esc(tr('panel.loading.sum'))}</div>`);
-  loadStats();
-  const list = (compactOverview.matches ? `<div class="home-quota" id="homeQuota" aria-label="${esc(tr('panel.insp.quota'))}"></div>` : '')
-    + `<section class="ov-recent" data-view="recent" aria-labelledby="recentH"><div class="h3" id="recentH">${esc(tr('panel.home.recent'))}</div>`
-    + (recent.length ? `<div class="rowlist">${recent.map(([it, p]) => itemHTML(it, p, true)).join('')}</div>` : M.recs.size ? '' : `<div class="empty"><div class="ic">◷</div><div><b>${esc(tr('panel.empty.none'))}</b>${esc(tr('panel.empty.noneTip'))}</div></div>`) + '</section>';
-  const size = compactOverview.matches ? 'narrow' : 'desktop', opened = homeStatsOpen[size] ?? !compactOverview.matches;
-  const stats = `<summary>${SVG.chevDown}${esc(tr('panel.home.stats'))}</summary>${top}</details>`;
-  const h = list + `<details id="homeStats" class="home-stats"${opened ? ' open' : ''}>` + stats;
-  if (setBody(h, 'home|' + size + '|' + curTheme() + '|' + LANG() + '|' + statsVersion + '|' + (list + stats).replace(/data-el="[^"]*">[^<]*</g, ''))){
-    const group = $('#homeStats');
-    group.ontoggle = () => { if (group.isConnected){ homeStatsOpen[size] = group.open; ss.set('homeStats', homeStatsOpen); } };
-    if (compactOverview.matches) renderQuota();
-    if (STATS && window.DataViews) DataViews.overviewMount($('#pbd'), STATS);
-  } }
+/* 总览在 视图/总览.js：开一场、进行中、需要你、按天分组的历史、统计。窄屏最上面多一行额度。 */
+function paneHome(){ Overview.render(); }
 
 function paneProject(force){
   const p = projOf(SEL.pk); if (!p) return missing(tr('panel.missing.proj'));
@@ -3250,7 +3067,7 @@ function paneProject(force){
     `<span class="num" title="${esc([p.first ? tr('panel.proj.first', {d: String(p.first).slice(0, 10)}) : '', p.wins.size > 1 ? tr('panel.proj.wins', {n: p.wins.size}) + ' · ' + tr('panel.proj.winsTip') : ''].filter(Boolean).join('\n'))}">${esc(trn('panel.proj.nRecs', p.recs.length))}</span>`,
     `<span class="num">${esc(trn('panel.proj.nTopics', p.ntopics))}</span>`,
     p.last ? `<span title="${esc(tr('panel.meta.last', {t: String(p.last).slice(0, 16)}))}">${esc(ago(p.last))}</span>` : '',
-    p.run ? `<span class="st-run"><i class="ld"></i>${esc(tr('panel.proj.nRunning', {n: p.run}))}</span>` : ''];
+    p.run ? `<span class="st-run">${NowState.mark(Live.count([], runsOf(p)).running ? 'running' : 'queued')}${esc(runText(p))}</span>` : ''];
   head({title: p.title, full: p.title, text: true, rec: true, meta, kind: tr('panel.sec.windows'), tools: actBtns('project', p.key, p.kept, {noDel: !!p.run})});
   OPEN = OPEN || {type: 'proj', show: 15};
   const its = p.items, shown = its.slice(0, lim);
@@ -3292,22 +3109,14 @@ function aiMsg({eng, label, text, time, role = '', mod = false, face = 'normal',
     <span class="msg-av">${e ? av(e, 40, '', face) : '<span class="tico">?</span>'}${mod ? `<i class="msg-crown">${CROWN}</i>` : ''}</span>
     <div class="msg-col"><div class="msg-meta"><b class="msg-name">${esc(e ? mname(e) : tr('panel.other'))}</b>${roleB}${model && model !== mname(e) ? `<span class="msg-model" title="${esc(String(label || '').replace(/（订阅）/, ''))}">${esc(model)}</span>` : ''}${parseLabel(label).relay ? `<span class="tagx">${esc(tr('panel.relay'))}</span>` : ''}${meta ? `<span class="msg-extra">${esc(meta)}</span>` : ''}</div>
       <div class="bubble"><div class="bubble-body${open ? ' open' : ''}">${md(text)}</div>${msgFoot(time, text, null, action)}</div></div></div>`; }
-/* 正在回答 / 排队：一个会动的"…"气泡（头像闭着眼，在想） */
-function typingMsg({eng, text, rid}){
-  if (M.recs.get(rid)?.ag_starting) text = tr('panel.p.agStarting');
-  const e = isEng(eng) ? engId(eng) : null;
-  return `<div class="msg msg-ai is-typing" style="--c:${ecss(e)};--cs:${esoft(e)}"><span class="msg-av">${e ? av(e, 40, '', 'closed') : ''}</span>
-    <div class="msg-col"><div class="msg-meta"><b class="msg-name">${esc(e ? mname(e) : tr('panel.other'))}</b></div>
-      <div class="bubble"><span class="typing"><i></i><i></i><i></i></span><span class="typing-t">${esc(text)}</span>${rid && M.recs.get(rid) ? `<span class="typing-el num" data-el="${esc(rid)}">${dur(elapsed(M.recs.get(rid)))}</span>` : ''}</div></div></div>`; }
-/* 辩论进行中：居中的一条状态（几位同时在写） */
-function typingSys({who, text, rid}){
-  return `<div class="sys-typing"><span class="room-av">${(who || []).map(e => av(e, 22, '', 'closed')).join('')}</span><span class="typing"><i></i><i></i><i></i></span><span>${esc(text)}</span>${rid && M.recs.get(rid) ? `<span class="num" data-el="${esc(rid)}">${dur(elapsed(M.recs.get(rid)))}</span>` : ''}</div>`; }
+/* 正在答的那一问、辩论正在进行的那一轮：由 LiveUI 画，自己更新，不用整页重画 */
+const typingMsg = ({rid}) => LiveUI.slot('turn', rid), typingSys = ({rid}) => LiveUI.slot('board', rid);
 /* 出错 / 中断：左边一个红色的系统气泡（头像换成叉叉眼） */
 function failMsg({eng, why, rid, pk, record, time}){
-  const e = isEng(eng) ? engId(eng) : null;
-  return `<div class="msg msg-ai is-fail" style="--c:var(--bad);--cs:color-mix(in srgb,var(--bad) 8%,transparent)"><span class="msg-av">${e ? av(e, 40, '', 'x') : ''}</span>
-    <div class="msg-col"><div class="msg-meta"><b class="msg-name">${esc(e ? mname(e) : tr('panel.other'))}</b><span class="msg-role is-bad">${esc(tr('panel.issue.error'))}</span></div>
-      <div class="bubble"><div class="fail-t">${esc(why)}</div>${rid ? `<button class="qmore" type="button" data-act="item" data-key="r:${esc(rid)}" data-pk="${esc(pk || '')}">${esc(tr('panel.chat.viewRec'))} ›</button>` : ''}${msgFoot(time, '', null, againButton(record, true))}</div></div></div>`; }
+  const e = isEng(eng) ? engId(eng) : null, act = window.JobActions?.fix(record) || '', soft = window.JobActions?.soft(record);
+  return `<div class="msg msg-ai is-fail${soft ? ' is-soft' : ''}"${soft ? '' : ' style="--c:var(--bad);--cs:color-mix(in srgb,var(--bad) 8%,transparent)"'}><span class="msg-av">${e ? av(e, 40, '', soft ? 'closed' : 'x') : ''}</span>
+    <div class="msg-col"><div class="msg-meta"><b class="msg-name">${esc(e ? mname(e) : tr('panel.other'))}</b>${soft ? '' : `<span class="msg-role is-bad">${esc(tr('panel.issue.error'))}</span>`}</div>
+      <div class="bubble"><div class="fail-t">${soft ? NowState.mark(soft, 14) : ''}${esc(why)}</div>${act ? `<div class="ja-act">${act}</div>` : ''}${rid ? `<button class="qmore" type="button" data-act="item" data-key="r:${esc(rid)}" data-pk="${esc(pk || '')}">${esc(tr('panel.chat.viewRec'))} ›</button>` : ''}${act && !time ? '' : msgFoot(time, '', null, act ? '' : againButton(record, true))}</div></div></div>`; }
 /* 主持人总结：居中的金边卡片，顶上一顶小皇冠 */
 function modCard({label, text}){
   const e = engOf(label);
@@ -3316,6 +3125,7 @@ function modCard({label, text}){
     <div class="bubble-body">${md(text)}</div>${msgFoot('', text)}</section>`; }
 /* 带回的进展：话题时间线里的整宽卡片（不分左右，不算轮数）；超过 8 行折叠，沿用气泡的展开 */
 function bringCard(x){
+  const lost = LiveUI.lost(x); if (lost) return lost;
   const t = x.at, from = x.from || '', e = engOf(from), nm = e ? mname(e) : from;
   let text = x.text, files = [];   /* 带回时末尾的"改过的文件："清单单独列成小标签 */
   { const fm = text.match(/(?:^|\n\n)改过的文件：\n((?:- .*(?:\n|$))+)\s*$/); if (fm){ files = fm[1].trim().split('\n').map(s => s.replace(/^- /, '')); text = text.slice(0, fm.index).trim(); } }
@@ -3370,7 +3180,7 @@ function paneTopic(force){
   if (!t && !recs.length) return missing(tr('panel.missing.topic'));
   const last = recs[recs.length - 1], name = (t && t.name) || (last && last.thread) || tk.replace(/^n:/, '');
   const pks = [...new Set(recs.map(r => r._pk))], p = projOf(SEL.pk) || projOf(pks[pks.length - 1]);
-  const kept = M.kt.has(tk), runs = recs.filter(r => r._run), eng = (t && t.engine) || (last && (last.engines || [])[0]);
+  const kept = M.kt.has(tk), runs = recs.filter(r => r._run), lead = Live.list().find(r => runs.includes(r)), eng = (t && t.engine) || (last && (last.engines || [])[0]);
   const lab = last ? (last.labels || [])[0] : '';
   /* 元信息一行：发起窗口 · 回答方（头像 + 模型）· 几轮 · 最近一次 · 正在回答 */
   const upd = (t && t.updated) || (last && last._last);
@@ -3378,20 +3188,24 @@ function paneTopic(force){
     lab ? mchip(lab) : eng ? `<span class="mchip">${av(eng, 16)}<span>${esc(mname(eng))}</span></span>` : '',
     `<span class="num">${esc(trn('panel.turns', (t && t.turns) || recs.length))}</span>`,
     upd ? `<span title="${esc(tr('panel.meta.last', {t: String(upd).slice(0, 16)}))}">${esc(ago(upd))}</span>` : '',
-    runs.length ? `<span class="st-run"><i class="ld"></i>${esc(phaseOf(runs[0]))} <span class="num" data-el="${esc(runs[0].id)}">${dur(elapsed(runs[0]))}</span></span>` : '',
+    runs.length ? LiveUI.slot('status', lead.id, 'span', 'st-run') : '',
     p && p.kept && !kept ? `<span class="star" title="${esc(tr('panel.topic.keptWithProj'))}">${SVG.starOn}</span>` : ''];
   head({title: name, full: name, text: true, rec: true, meta, kind: tr('panel.kind.topic'),
-    tools: actBtns('topic', tk, kept, {copy: t && D && D.home ? D.home + '\\话题\\' + tk + '.md' : '', open: t ? {topic: tk} : null, noDel: !!runs.length || !!(t && t.busy) || recs.some(r => isStale(r) && r.stale_reason !== 'exited')})});
+    tools: (runs.length === 1 && window.JobActions?.slot(runs[0]) || '') + actBtns('topic', tk, kept, {copy: t && D && D.home ? D.home + '\\话题\\' + tk + '.md' : '', open: t ? {topic: tk} : null, noDel: !!runs.length || !!(t && t.busy) || recs.some(r => isStale(r) && r.stale_reason !== 'exited')})});
+  window.JobActions?.mount();
   /* 正在回答的提问：数据里的标题只有前 240 个字，完整问题在这条记录的 view.js 里，读到后换上；没读到之前截断处加"…" */
   const VW = window.COUNCIL_VIEW || {};
   runs.forEach(r => { if (!VW[r.id]) loadEntry('会商记录/' + r.id + '/view.js', 'COUNCIL_VIEW', r.id, err => {
     if (!err && (window.COUNCIL_VIEW || {})[r.id] && SEL.type === 'topic' && SEL.key === tk) scheduleRender(); }); });
   const qOf = r => (VW[r.id] && VW[r.id].question) || (String(r.title || '') + (String(r.title || '').length >= 240 ? '…' : ''));
-  const pend = runs.map(r => { const st = T(r.started); return `<div class="turn" data-rid="${esc(r.id)}">${meMsg({app: askingApp(r), text: qOf(r), time: st && !isNaN(st) ? hm(st) : '', record: r})}`
-      + typingMsg({eng: (r.engines || [])[0], text: r.state === 'queued' ? queueText(r) : tr('panel.chat.answering', {name: mname((r.engines || [])[0]) || tr('panel.other')}), rid: r.id}) + '</div>'; }).join('');
+  let pend = runs.map(r => { const st = T(r.started); return `<div class="turn" data-rid="${esc(r.id)}">${meMsg({app: askingApp(r), text: qOf(r), time: st && !isNaN(st) ? hm(st) : '', record: r})}`
+      + typingMsg({rid: r.id}) + '</div>'; }).join('');
+  const away = LiveUI.slot('away', tk);   // 交给 Muse 的那一条，接在最后
+  if ((!t || tk.startsWith('n:')) && Live.guests().some(g => g.key === tk)) pend += away;
   if (!OPEN || OPEN.key !== tk) OPEN = {type:'topic', key:tk};
   if (!t || tk.startsWith('n:')){   // 没有话题文件（太旧或还没生成）：列出这个话题里的每一条记录
-    const h = `<div class="lnote" style="margin-top:0">${esc(tr('panel.topic.noFile'))}</div><div class="rowlist">${recs.filter(r => !r._run).reverse().map(r => itemHTML({key: 'r:' + r.id, type: 'ask', recs: [r], top: r, last: r._last, run: r._run ? 1 : 0, err: 0, name: cleanTitle(r.title), kept: M.kr.has(r.id), lastErr: r.state === 'error'}, projOf(r._pk) || p, false)).join('')}</div>`;
+    const past = recs.filter(r => !r._run).reverse();   // 第一问还在跑时没有可列的：不写那句话，也不留一个空框
+    const h = !past.length ? '' : `<div class="lnote" style="margin-top:0">${esc(tr('panel.topic.noFile'))}</div><div class="rowlist">${past.map(r => itemHTML({key: 'r:' + r.id, type: 'ask', recs: [r], top: r, last: r._last, run: r._run ? 1 : 0, err: 0, name: cleanTitle(r.title), kept: M.kr.has(r.id), lastErr: r.state === 'error'}, projOf(r._pk) || p, false)).join('')}</div>`;
     const body = (pend ? '<div class="chat">' + pend + '</div>' : '') + h;
     setBody(body + resultActions(), 'tnf|' + tk + '|' + LANG() + '|' + body.replace(/data-el="[^"]*">[^<]*</g, ''));
     if (SEL.focus && !OPEN.positioned){
@@ -3401,8 +3215,8 @@ function paneTopic(force){
     return; }
   const path = t.file || ('话题/' + tk + '.view.js');
   /* 每条记录的状态（进行中 / 中断 / 出错 / 完成）一变就重画：每一轮对应哪条记录、失败的提问放在哪里，都跟着它 */
-  const rsig = recs.map(r => JSON.stringify([r.id, r.result_version, r.state, r._run, r.stale, r.stale_reason, r.error, r.started, r.finished,
-    r._pk, r.title, r.asker, r.engines, r.seconds, r._run && [r.queue?.ahead, r.ag_starting, qOf(r)]])).join(',');
+  const rsig = recs.map(r => JSON.stringify([r.id, r.result_version, r._run || r.state, r._run, r.stale, r.stale_reason, r.error, r.started, r.finished,
+    r._pk, r.title, r.asker, r.engines, r.seconds, r._run && qOf(r)])).join(',');
   const draw = (v, error, checking = false) => {
     const cached = OPEN.renderedTurns, lang = LANG(), focus = SEL.focus, day = new Date().toDateString();
     const details = recs.map(r => window.COUNCIL_VIEW?.[r.id]);
@@ -3428,7 +3242,7 @@ function paneTopic(force){
     const visible = PANE_SIG !== sig && !first && !atBottom && [...b.querySelectorAll('.turn[data-rid]')].find(el => el.getBoundingClientRect().bottom > paneTop);
     const offset = visible && visible.getBoundingClientRect().top - paneTop;
     const menus = PANE_SIG === sig ? [] : [...b.querySelectorAll('.turn-more[open]')].map(el => el.closest('.turn')?.dataset.rid).filter(Boolean);
-    const changed = setBody(`<div class="chat">${body}${pend}</div>` + (turns && (recs.length || v.md?.trim()) ? resultActions() : ''), sig);
+    const changed = setBody(`<div class="chat">${body}${pend}${away}</div>` + (turns && (recs.length || v.md?.trim()) ? resultActions() : ''), sig);
     if (first && v && SEL.focus && recs.some(r => r.id === SEL.focus) && !b.querySelector(`.turn[data-rid="${CSS.escape(SEL.focus)}"]`)){
       if (!checking) openRecord(SEL.focus, false);
       return;
@@ -3455,7 +3269,7 @@ function paneTopic(force){
         const anchor = b.querySelector('.turn[data-rid="' + CSS.escape(visible.dataset.rid) + '"]');
         if (anchor) b.scrollTop += anchor.getBoundingClientRect().top - paneTop - offset;
       } }
-    watchTopicResults(); };
+    watchTopicResults(); if (v) seenReturns(tk); };
   const v0 = (window.COUNCIL_THREAD || {})[tk];
   if (OPEN.rsig !== rsig){ OPEN.rsig = rsig; draw(v0 || null, null, true); }
   const current = OPEN;
@@ -3508,7 +3322,7 @@ function topicTurns(src, recs, openLast, focus, turns){
     return {...x, at: (x.rec && T(x.rec.started)) || ans, ans, raw: x.time, bring: x.k === 'note'};
   });
   const used = new Set(sections.map(x => x.rec?.id));
-  for (const r of recs) if (!used.has(r.id) && !r._run && (r.state === 'error' || isStale(r))){
+  for (const r of recs) if (!used.has(r.id) && !r._run && (r.state === 'error' || r.state === 'stopped' || isStale(r))){
     items.push({at: T(r.started), fail: r}); ids.add(r.id);
   }
   items.sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -3522,7 +3336,7 @@ function topicTurns(src, recs, openLast, focus, turns){
     if (x.bring){ out += bringCard(x); return; }
     if (x.fail){   // 失败、中断的提问：问题（看过详情的用完整问题）＋没有回答的原因，可以点开这条记录看全部
       const r = x.fail, e = (r.engines || [])[0], v = (window.COUNCIL_VIEW || {})[r.id];
-      const why = isStale(r) ? staleMessage(r) : r.error || String(r.excerpt || '').replace(/^出错：/, '') || tr('panel.err.noReason');
+      const why = window.JobActions?.say(r) || (isStale(r) ? staleMessage(r) : '') || r.error || String(r.excerpt || '').replace(/^出错：/, '') || tr('panel.err.noReason');
       out += `<div class="turn" data-rid="${esc(r.id)}">${meMsg({app: askingApp(r), text: (v && v.question) || r.title, time: qt})}${failMsg({eng: e, why, rid:r.id, pk:r._pk, record:r, time:r.finished ? hm(T(r.finished)) : ''})}</div>`;
       return; }
     const e = engOf(x.to), at = x.rec && T(x.rec.finished), took = x.rec && x.rec.seconds != null ? tr('panel.rec.took', {d: durShort(x.rec.seconds)}) : '';
@@ -3554,18 +3368,18 @@ function paneRecord(force){
   const id = SEL.key, r = M.recs.get(id); if (!r) return missing(tr('panel.missing.rec'));
   const p = projOf(r._pk), deb = r.kind === 'debate', kept = M.kr.has(id), run = r._run;
   /* 元信息按宽度换行：发起窗口 · 话题 · 参与者（头像 + 模型）· 主持人（皇冠）· 时间、用时。模板和轮数写在参与者的 title 里 */
-  const how = deb ? [r.template ? tplName(r.template) : '', r.rounds != null ? trn('panel.rec.maxRounds', r.rounds) : ''].filter(Boolean).join(' · ') : '';
+  const how = deb ? [r.template ? tplName(r.template) : '', r.rounds != null ? NowState.rounds(r.rounds, LANG()) : ''].filter(Boolean).join(' · ') : '';
   const parts = `<span class="mgrp"${how ? ` title="${esc(how)}"` : ''}>${deb ? (r.labels || []).map((l, i) => mchip(l, false, '', r.choices?.['abc'[i]])).join('<span class="sep-x" aria-hidden="true">⇄</span>') : mchip((r.labels || [])[0], false, '', r.choices?.target)}</span>`;
   const mod = deb && isEng(r.moderator_engine) ? mchip(r.moderator || mname(r.moderator_engine), true, r.moderator_note, r.choices?.moderator) : '';
   const status = v => {
     const detail = r.progress_detail || r.status?.progress_detail || (v && v.state === r.state && (v.progress_detail || v.status?.progress_detail));
-    if (run) return `<span class="st-run"><i class="ld"></i>${esc(r.state === 'queued' ? queueText(r) : moderatorProgress(r, r.progress, detail) || tr('panel.p.running'))} · <span class="num" data-el="${esc(r.id)}">${dur(elapsed(r))}</span></span>`;
-    if (isStale(r)) return `<span class="st-warn">${esc(staleMessage(r))}</span>`;
+    if (run) return LiveUI.slot('status', r.id, 'span', 'st-run');
+    if (window.JobActions?.soft(r)) return `<span class="st-off">${esc(NowState.word(JobActions.stateOf(r), LANG()))}</span>`;
     if (r.state === 'error'){
-      const partial = detail?.stage === 'partial' ? trProg(r.progress, detail) : '';
+      const at = Live.now(r)?.resume, partial = at?.phase ? JobActions.point(at) : detail?.stage === 'partial' ? trProg(r.progress, detail) : '';
       return `<span class="st-bad">${esc([tr('panel.issue.error'), partial].filter(Boolean).join(' · '))}</span>`;
     }
-    return r.seconds != null ? `<span class="num" title="${esc(tr('panel.rec.took', {d: durShort(r.seconds)}))}">${esc(durShort(r.seconds))}</span>` : '';
+    return [r.seconds != null ? `<span class="num" title="${esc(tr('panel.rec.took', {d: durShort(r.seconds)}))}">${esc(durShort(r.seconds))}</span>` : '', window.JobActions?.cost(r, v)].filter(Boolean).join('<i class="msep" aria-hidden="true">·</i>');
   };
   const dir = D && D.home ? D.home + '\\会商记录\\' + id : '';
   const title = cleanTitle(r.title);
@@ -3573,11 +3387,11 @@ function paneRecord(force){
   const rfPill = r.rf ? `<button class="lnk rfp" type="button" data-act="item" data-key="r:${esc(r.rf)}" data-pk="${esc(src ? src._pk : '')}" title="${esc(tr('panel.ask.from', {t: src ? cleanTitle(src.title) : r.rf}))}">${SVG.ret}<span${langAttr(src ? src.title : '')}>${esc(tr('panel.ask.from', {t: src ? short(cleanTitle(src.title), 24) : '…'}))}</span></button>` : '';
   const meta = [projLink(p), rfPill, r._tk ? `<button type="button" class="lnk" data-act="record-topic" data-id="${esc(id)}" title="${esc(r.thread)}"${langAttr(r.thread)}>#${esc(short(r.thread, 24))}</button>` : '', parts, mod, stamp(r.started)];
   const header = v => head({title, full: String(r.title || title).trim(), text: true, rec: true, meta:[...meta.slice(0,3), r._tk && Number.isInteger(v?.omitted) && v.omitted > 0 ? `<button type="button" class="lnk omitted" data-act="record-topic" data-whole="1" data-id="${esc(id)}">${esc(tr('panel.topic.omitted',{n:v.omitted}))}</button>` : '', ...meta.slice(3), status(v)], snapshot: projectSite(r, v), kind: tr(deb ? 'panel.kind.debate' : 'panel.kind.ask'),
-    tools: (deb ? `<span class="seg" id="tabs" role="tablist" aria-label="${esc(tr('panel.tab.aria'))}"></span>` : '') + actBtns('record', id, kept, {copy: dir, open: {record: id}, noDel: run || (isStale(r) && r.stale_reason !== 'exited')})});
+    tools: (deb ? `<span class="seg" id="tabs" role="tablist" aria-label="${esc(tr('panel.tab.aria'))}"></span>` : '') + (window.JobActions?.slot(r) || '') + actBtns('record', id, kept, {copy: dir, open: {record: id}, noDel: run || (isStale(r) && r.stale_reason !== 'exited')})});
   /* 看过的记录先用缓存马上画出来：切标签页不用等网络，头部重画后标签页也当场补上（以前要等这次读取回来，标签页会空一下） */
   const matches = (v, record) => v && (!record.result_version || v.result_version === record.result_version);
   const v0 = (window.COUNCIL_VIEW || {})[id], cached = matches(v0,r) ? v0 : null;
-  header(cached);
+  header(cached); window.JobActions?.mount();
   const entering = !OPEN || OPEN.key !== id;
   if (entering) OPEN = {type:'rec',key:id};
   if (cached) renderRecBody(cached,r);
@@ -3589,7 +3403,7 @@ function paneRecord(force){
     const currentRecord = M.recs.get(id) || r;
     // 旧版详情没有版本号。独立记录可在成功重读且状态一致后展示，签收仍需与索引版本一致。
     if (matches(v,currentRecord) || (!err && v && !v.result_version && v.state === currentRecord.state)){
-      header(v); renderRecBody(v, currentRecord); return;
+      header(v); window.JobActions?.mount(); renderRecBody(v, currentRecord); return;
     }
     /* 只有服务确实说没有这个文件（404）才说"还没有详情文件"；网络一时失败（服务重启、手机信号不好）只说暂时读不到，
        下一次刷新会再读。已经画出来的内容（有缓存时）不会被换成错误提示 */
@@ -3636,24 +3450,27 @@ function renderRecBody(v, r){
   const st = T(r.started), qTime = st && !isNaN(st) ? hm(st) : '', fin = T(r.finished), aTime = fin && !isNaN(fin) ? hm(fin) : '';
   /* 已中断的不再显示"……（会自动更新）"的转圈：它不会再更新了 */
   const progress = moderatorProgress(r, r.progress || v.progress, r.progress_detail || v.progress_detail || v.status?.progress_detail);
-  const stalePill = stale ? sepPill(staleMessage(r) + (progress ? tr('panel.rec.stoppedAt', {p: progress}) : ''), 'sep-warn') : '';
+  const bar = v.kind === 'debate' && window.JobActions?.barHTML(r, progress) || '';   // 停在哪、留下多少、从哪接着跑
+  const stalePill = stale && !bar ? sepPill(staleMessage(r) + (progress ? tr('panel.rec.stoppedAt', {p: progress}) : ''), 'sep-warn') : '';
   const files = (v.files || []).length || (v.dirs || []).length ? `<div class="qbox"><div class="lbl">${esc(tr('panel.rec.materials'))}</div>${md([...(v.files || []).map(f => '- ' + tr('panel.rec.file') + f), ...(v.dirs || []).map(d => '- ' + tr('panel.rec.dir') + d)].join('\n'))}</div>` : '';
   let h, tabs = null;
   if (v.kind === 'debate'){
     tabs = v.summary ? [['sum', tr('panel.tab.sum')], ['tr', tr('panel.tab.tr')], ['q', tr('panel.tab.q')]] : [['tr', tr('panel.tab.tr')], ['q', tr('panel.tab.q')]];
     if (!TAB || !tabs.find(x => x[0] === TAB)) TAB = tabs[0][0];
-    const jr = TAB === 'tr' && STATS && window.DataViews ? DataViews.journeyHTML(STATS.records.find(x => x.i === r.id), STATS, (r.labels || []).map(l => parseLabel(l).name || '')) : '';
-    if (TAB === 'tr' && !STATS) loadStats().then(st => { if (st && !document.hidden && SEL.type === 'rec' && SEL.key === r.id && (window.COUNCIL_VIEW || {})[r.id] === v) { PANE_SIG = ''; renderRecBody(v, M.recs.get(r.id) || r); } });
+    /* 旅程图用的是统计：停过又接着跑的，统计可能还停在停下那一刻，对不上就先不画，新的到了再画 */
+    const sr = TAB === 'tr' && !running && STATS?.records.find(x => x.i === r.id), had = STATS, late = sr && (sr.s !== r.state || (sr.sec ?? null) !== (r.seconds ?? null));
+    const jr = sr && !late && window.DataViews ? DataViews.journeyHTML(sr, STATS, (r.labels || []).map(l => parseLabel(l).name || '')) : '';
+    if (TAB === 'tr' && (!STATS || late)) loadStats().then(st => { if (st && st !== had && !document.hidden && SEL.type === 'rec' && SEL.key === r.id && (window.COUNCIL_VIEW || {})[r.id] === v) { PANE_SIG = ''; renderRecBody(v, M.recs.get(r.id) || r); } });
     const wait = running ? typingSys({who: whoOf(r), text: r.state === 'queued' ? queueText(r) : progress || tr('panel.p.running'), rid: r.id}) : stalePill;
-    h = TAB === 'sum' ? '<div class="record-conclusion">' + conclusionHTML(v.summary) + '</div>' + err
-      : TAB === 'tr' ? jr + err + `<div class="chat">${meMsg({app: askingApp(r), text: v.question, time: qTime, verb: 'start'})}${renderTranscript(v.transcript, v.seat_errors || r.seat_errors) || ''}${wait}</div>`
+    h = TAB === 'sum' ? '<div class="record-conclusion">' + (window.Verdict ? Verdict.dress(conclusionHTML(v.summary), v.summary, r, v.question) : conclusionHTML(v.summary)) + '</div>' + err
+      : TAB === 'tr' ? (running ? LiveUI.slot('journey', r.id) : jr) + err + `<div class="chat">${meMsg({app: askingApp(r), text: v.question, time: qTime, verb: 'start'})}${renderTranscript(v.transcript, v.seat_errors || r.seat_errors) || ''}${wait}</div>`
       : `<div class="qbox"><div class="lbl">${esc(tr('panel.rec.question'))}</div>${md(v.question)}</div>${files}`;
   } else {
     const e = (r.engines || [])[0];
-    const wait = running ? typingMsg({eng: e, text: r.state === 'queued' ? queueText(r) : tr('panel.chat.answering', {name: mname(e) || tr('panel.other')}), rid: r.id}) : stalePill;
+    const wait = running ? typingMsg({eng: e, text: r.state === 'queued' ? queueText(r) : tr('panel.chat.answering', {name: mname(e) || tr('panel.other')}), rid: r.id}) : '';
     h = (v.answer ? err : '') + `<div class="chat"><div class="turn">${meMsg({app: askingApp(r), text: v.question, time: qTime})}`
       + (v.answer ? aiMsg({eng: e, label: (r.labels || [])[0], text: v.answer, time: aTime, open: true, action:againButton(r, true)})
-        : wait || failMsg({eng: e, why: reason || tr('panel.rec.noAnswer'), record:r, time:aTime})) + '</div></div>' + files;
+        : wait || failMsg({eng: e, why: window.JobActions?.say(r) || (stale ? staleMessage(r) : reason) || tr('panel.rec.noAnswer'), record:r, time:aTime})) + '</div></div>' + files;
   }
   h += resultActions();
   const tb = $('#tabs'); if (tb && tabs){ const ks = tabs.map(x => x.join(':')).join('|');
@@ -3663,11 +3480,15 @@ function renderRecBody(v, r){
   tabPanel(tabs ? 'tab-' + TAB : '');
   const kids = [...M.recs.values()].filter(x => x.rf === r.id).sort((a, b) => String(a.started).localeCompare(String(b.started)));
   if (kids.length) h += `<section class="derived" aria-label="${esc(tr('panel.ask.derived'))}"><div class="h3">${esc(tr('panel.ask.derived'))}</div><div class="rowlist">${kids.map(k => itemHTML({key: 'r:' + k.id, type: 'ask', recs: [k], top: k, last: k._last, run: k._run ? 1 : 0, err: 0, name: cleanTitle(k.title), kept: M.kr.has(k.id), lastErr: k.state === 'error'}, projOf(k._pk) || p, false)).join('')}</div></section>`;
-  const b = $('#pbd'), top = b.scrollTop, nearBottom = b.scrollHeight - top - b.clientHeight < 120;
-  const oldTrail = $('#recordTrail');
-  if (setBody(h, 'rec|' + v.id + '|' + LANG() + '|' + v.updated + '|' + (isFinished(r) ? hashStr(h) : r.state === 'queued' ? queueText(r) : progress) + '|' + (v.state || '') + '|' + r.state + (stale ? '|' + (r.stale_reason || 'stale') : '') + '|' + TAB + '|' + kids.map(k => k.id + k.state).join(','))){ clampBubbles(b, TAB === 'tr' ? expandAll : null); if (running && nearBottom && TAB === 'tr') b.scrollTop = b.scrollHeight; }
-  if (oldTrail?.dataset.rid === r.id && !oldTrail.isConnected){ if (r.kind === 'debate') b.append(oldTrail); else b.prepend(oldTrail); b.scrollTop = top; }
+  h += bar;
+  /* 先把流水、操作条放回原处，再定位置：本来在最底下的跟着往下，否则停在原来看的地方 */
+  const b = $('#pbd'), top = b.scrollTop, end = running && TAB === 'tr' && top > 0 && b.scrollHeight - top - b.clientHeight < 120, oldTrail = $('#recordTrail');
+  const changed = setBody(h, ['rec', v.id, LANG(), running ? '' : v.updated, hashStr(h), running ? '' : v.state || '', running || r.state, stale ? r.stale_reason || 'stale' : '', TAB, kids.map(k => k.id + k.state).join(',')].join('|'));
+  if (oldTrail?.dataset.rid === r.id && !oldTrail.isConnected){ if (r.kind === 'debate') b.append(oldTrail); else b.prepend(oldTrail); }
+  if (changed) clampBubbles(b, TAB === 'tr' ? expandAll : null); else LiveUI.paint();
   updateRecordTrail(r);
+  { const jb = b.querySelector(':scope > .ja-bar'); if (jb?.nextElementSibling) b.append(jb); }   // 操作条总在最后，贴着底边
+  if (changed) b.scrollTop = end ? b.scrollHeight : top;
   if (OPEN && !OPEN.positioned){
     if (history.state?.recordReading?.id === r.id) b.scrollTop = history.state.recordReading.top;
     OPEN.positioned = true;
@@ -3675,7 +3496,7 @@ function renderRecBody(v, r){
   recordReceiptObserver?.disconnect();
   if (recordResultShown(v, r, TAB)){
     const tab = TAB, selected = SEL;
-    const targets = r.state === 'error' || r.stale_reason === 'exited' ? '.errbox, .fail-t, .sep-warn span'
+    const targets = r.state !== 'done' ? '.errbox, .fail-t, .sep-warn span, .ja-bar'
       : tab === 'sum' ? '.record-conclusion' : '.msg-ai .bubble-body, .modcard .bubble-body, .chat-md';
     const observer = recordReceiptObserver = new IntersectionObserver(entries => {
       const current = M.recs.get(r.id);
@@ -3691,7 +3512,7 @@ function recordResultShown(v, r, tab){
   if (v.id !== r.id || v.kind !== r.kind || !isFinished(r)) return false;
   if (r.result_version && v.result_version !== r.result_version) return false;
   if (v.kind === 'debate' && tab === 'q') return false;
-  if (r.stale_reason === 'exited') return true;
+  if (r.stale_reason === 'exited' || r.state === 'stopped') return true;
   if (r.state !== v.state) return false;
   if (v.state === 'error') return !!(v.error || r.error);
   return !!(v.kind === 'ask' ? v.answer?.trim() : (tab === 'sum' ? v.summary : v.transcript)?.trim());
@@ -4008,7 +3829,7 @@ async function handoffSelected(scope){
       }, {signal:listeners.signal});
       instance.saveDraft = () => ({key:draftKey, scope:type === 'topic' ? 'topic' : 'turn'});
       let museSent = null, copiedUntil = 0;   // 交给 Muse 之后：服务端返回的全文，和"已复制"的短暂状态
-      let dirty = false, cut = false, target = 'claude', avail = saved?.avail || {}, busy = false, pending = null, manual = !!saved, checking = false, deliveryNote = saved?.deliveryNote || '';
+      let dirty = false, lineCut = false, cut = false, target = 'claude', avail = saved?.avail || {}, busy = false, pending = null, manual = !!saved, checking = false, deliveryNote = saved?.deliveryNote || '';
       let preview = instance.request || resume ? false : null, confirmedTopic = saved?.confirmedTopic || (topicKey ? returnTopic : '');
       for (const b of box.querySelectorAll('[data-scope]')) b.onclick = () => {
         if (busy || pending || b.getAttribute('aria-pressed') === 'true') return;
@@ -4041,7 +3862,7 @@ async function handoffSelected(scope){
         box.querySelectorAll('.ho-tg .stg').forEach(b => b.classList.toggle('na', !!(avail[b.dataset.e] && avail[b.dataset.e].ok === false)));
         if (preview === true) note.textContent = tr('panel.sel.preview');
         if (museSent && museSent.opened === false) note.textContent = tr('panel.ho.museClosed', {name: mname('muse')});
-        if (pending || deliveryNote) note.textContent = pending?.message || startupErrorText(deliveryNote.reply) || deliveryNote.message || deliveryNote;
+        if (pending || deliveryNote && !note.textContent) note.textContent = pending?.message || startupErrorText(deliveryNote.reply) || deliveryNote.message || deliveryNote;
         draft.readOnly = folder.readOnly = busy || !!pending || !!museSent;
         box.querySelectorAll('[data-scope],#handoffNav,.ho-regen').forEach(b => { b.disabled = busy || !!pending || !!museSent; });
         const enabled = !busy && !checking && preview === false && (!!pending || !!museSent || (!!valid && !capOver && !blocked));
@@ -4062,10 +3883,10 @@ async function handoffSelected(scope){
       };
       folder.value = known && absolute(known) ? known : ''; { const d = folder.value.trim(); hoState.dir = d && absolute(d) ? d : ''; }
       gen(); update();
-      draft.oninput = () => { if (!silent){ dirty = true; update(); } };
-      folder.oninput = () => { const d = folder.value.trim(); hoState.dir = d && absolute(d) ? d : ''; if (!dirty) gen(); update(); };
+      draft.oninput = () => { if (!silent){ dirty = true; deliveryNote = ''; update(); } };
+      folder.oninput = () => { deliveryNote = ''; const d = folder.value.trim(); hoState.dir = d && absolute(d) ? d : ''; if (!dirty) gen(); update(); };
       box.querySelector('.ho-pills').addEventListener('click', e => {
-        const b = e.target.closest('.hp'); if (b && !dirty){ on[b.dataset.k] = !on[b.dataset.k]; gen(); update(); return; }
+        const b = e.target.closest('.hp'); if (b && !dirty){ deliveryNote = ''; on[b.dataset.k] = !on[b.dataset.k]; gen(); update(); return; }
         if (e.target.closest('.ho-regen')){ dirty = false; const r = compose(on, Infinity);
           const link = target === 'claude' && !fits(r.text) ? composeFit(on) : r; fitted = link.text; cut = link.cut;
           /* 用输入命令写回，保住原生撤销栈：Ctrl+Z 能找回手改的字 */
@@ -4079,7 +3900,8 @@ async function handoffSelected(scope){
         readLine = preview === false && confirmedTopic && hasTopicHistory && (e === 'claude' || avail[e]?.mcp)
           ? tr('panel.ho.readTopic', {topic:JSON.stringify(confirmedTopic)}) : '';
         if (dirty && previous && previous !== readLine && draft.value.startsWith(previous + '\n\n'))
-          draft.setRangeText('', 0, previous.length + 2, 'preserve');
+          { draft.setRangeText('', 0, previous.length + 2, 'preserve'); lineCut = true; }
+        else if (dirty && lineCut && readLine && !draft.value.startsWith(readLine + '\n\n')){ draft.setRangeText(readLine + '\n\n', 0, 0, 'preserve'); lineCut = false; }
         retNote = preview === true ? tr('panel.ho.previewReturn') : preview === false && confirmedTopic
           ? tr(e === 'claude' ? 'panel.ho.back' : 'panel.ho.returnTopic', {name:e === 'claude' ? JSON.stringify(confirmedTopic) : confirmedTopic}) : '';
         folder.placeholder = tr(e === 'claude' ? 'panel.ho.folderPh' : 'panel.ho.folder');
@@ -4135,7 +3957,7 @@ async function handoffSelected(scope){
               hasTopicHistory = true;
               readLine = tr('panel.ho.readTopic', {topic:JSON.stringify(j.topic)});
             }
-            if (dirty || !cut){ draft.value = j.brief; dirty = true; launchText = j.brief; }
+            if (dirty || !cut){ draft.value = fitted = launchText = j.brief; }   // 用服务端定稿的全文；这不算手改，内容开关照样能用
             else { gen(); launchText = fitted; }
           }
           if (action === 'copy' || action === 'save'){
@@ -4166,6 +3988,7 @@ async function handoffSelected(scope){
             pending = null;
             if (['wt','console','sent','confirmed','muse'].includes(j.how)){
               ss.set('handoffTarget', target); instance.sent = true;
+              if (j.how === 'muse') LiveUI.sent(j.topic, j.text);   // 弹窗已经关掉也记下，话题里还能再复制
               persist(null);
             } else if (instance.active()){
               requestId = crypto.randomUUID();
@@ -4209,7 +4032,7 @@ async function handoffSelected(scope){
           pick(!manual && !dirty ? next : target);
         } catch { preview = null; } finally { checking = false; update(); }
       };
-      recheck.onclick = checkTargets;
+      recheck.onclick = () => { deliveryNote = ''; checkTargets(); };
       window.addEventListener('focus', () => { if (!recheck.hidden && instance.active()) checkTargets(); }, {signal:listeners.signal});
       if (instance.request || resume) go(); else checkTargets();
       box.querySelector('#handoffCopy').onclick = () => go('copy');
@@ -4360,7 +4183,7 @@ function selPromptText(mode, c){
   const ctx = c.text.length < 400 && c.ctx && c.ctx.length > c.text.length + 20 ? c.ctx : '';   // 原句本身够长（≥ 400 字）就不再附上下文
   return tr('panel.sel.' + (mode === 'verify' ? 'tplVerify' : 'tplAsk') + (ctx ? '' : 'Nc'), {author, q, quote, ctx}); }
 async function waitRec(id){ for (let i = 0; i < 14 && !(M && M.recs.has(id)); i++){ refreshNow(); await new Promise(r => setTimeout(r, 250)); } }
-async function askAgain(id){
+async function askAgain(id, who){
   if (!canWrite()) return;
   const r = M.recs.get(id), selection = SEL, serial = dialogSerial;
   if (r?.kind !== 'ask' || !isFinished(r) || !isEng(r.engines?.[0])) return;
@@ -4368,15 +4191,19 @@ async function askAgain(id){
     resolve(!err && window.COUNCIL_VIEW?.[id])));
   if (SEL !== selection || serial !== dialogSerial) return;
   if (typeof v?.question !== 'string' || !v.question.trim()){ toast(tr('panel.rec.viewLater'), true); return; }
-  selDialog('again', engId(r.engines[0]), {ref:id, q:v.question});
+  selDialog('again', engId(r.engines[0]), {ref:id, q:v.question, who});
 }
 function selDialog(mode, target, c){
   const again = mode === 'again', diff = mode === 'diff';
-  const members = again ? [target] : memberIds().filter(e => mode === 'verify' || e !== c.author);
+  /* 再问一次：原来那位排第一，后面是现在能换的人；用不了的也列出来，写明原因 */
+  let first = target, members = again ? [target, ...memberIds().filter(e => e !== target)] : memberIds().filter(e => mode === 'verify' || e !== c.author);
+  const off = e => again && e !== first ? window.JobActions?.why(e) : null;
+  if (again && c.who && !off(c.who)) target = c.who;
   if (!members.includes(target)) target = again ? '' : members[0];
+  const seat = e => { const no = off(e); return `<button type="button" role="radio" class="stg"${no ? ` disabled title="${esc(no.text)}"` : ''} data-e="${esc(e)}" aria-checked="${e === target}" tabindex="${e === (target || members[0]) ? 0 : -1}">${av(e, 20)}<span>${esc(mname(e))}</span></button>`; };
   const materials = again ? '<div id="againModels" class="sctl"></div><div id="askMaterials" role="status"></div>' : '';
-  dialog({title: tr(diff ? 'panel.diff.ask' : again ? 'panel.ask.again' : mode === 'verify' ? 'panel.sel.titleVerify' : 'panel.sel.titleAsk'), ok: tr('panel.sel.send'), danger: false,
-    body: `<div class="handoff-form sel-form"><div class="sel-row"><div class="sel-targets" role="radiogroup" aria-label="${esc(tr('panel.sel.target'))}">${members.map(e => `<button type="button" role="radio" class="stg" ${again ? 'disabled' : ''} data-e="${esc(e)}" aria-checked="${e === target}" tabindex="${e === (target || members[0]) ? 0 : -1}">${av(e, 20)}<span>${esc(mname(e))}</span></button>`).join('')}</div><button type="button" class="webpill" role="switch" aria-checked="false">${esc(tr('panel.sel.web'))}</button></div>`
+  dialog({title: tr(diff ? 'panel.diff.ask' : again ? (c.who ? 'flow.other' : 'panel.ask.again') : mode === 'verify' ? 'panel.sel.titleVerify' : 'panel.sel.titleAsk'), ok: tr('panel.sel.send'), danger: false,
+    body: `<div class="handoff-form sel-form"><div class="sel-row"><div class="sel-targets" role="radiogroup" aria-label="${esc(tr('panel.sel.target'))}">${members.map(seat).join('')}</div><button type="button" class="webpill" role="switch" aria-checked="false">${esc(tr('panel.sel.web'))}</button></div>`
       + `<textarea id="selPrompt"${again ? ' class="again-prompt" rows="4"' : ''} aria-label="${esc(tr('panel.sel.prompt'))}"></textarea>` + (diff || again ? '<pre id="selExcerpt" hidden></pre><div id="selPick" hidden></div>' : '') + materials + '</div>',
     bind(box, rerender, okb, instance){
       let pending = null, copyText = null, changed = false, materials = null;
@@ -4391,10 +4218,12 @@ function selDialog(mode, target, c){
       let note = $('#selNote'); if (!note){ note = document.createElement('span'); note.id = 'selNote'; note.setAttribute('role', 'status'); $('#modal .mact').prepend(note); } note.textContent = ''; note.className = '';
       const webBtn = box.querySelector('.webpill');
       const copyOnly = () => diff && (target === 'antigravity' || copyText !== null);
+      const other = () => again && target !== first;   // 换了人：原来那位的模型、联网都不带过去
       const syncWeb = () => {
-        okb.disabled = !pending && !instance.request && (!target || !ready || changed);
+        okb.disabled = !pending && !instance.request && (!target || !ready || changed || again && !memberIds().includes(target));
+        if (again) box.querySelector('#againModels').hidden = other();
         okb.textContent = tr(pending ? (pending.retry ? 'panel.write.retry' : 'panel.write.check') : copyOnly() ? 'panel.diff.copy' : 'panel.sel.send');
-        webBtn.hidden = !!c.quote || target !== 'claude' || !ready; webBtn.disabled = again || !!pending; webBtn.setAttribute('aria-checked', String(web));
+        webBtn.hidden = !!c.quote || target !== 'claude' || !ready || other(); webBtn.disabled = again || !!pending; webBtn.setAttribute('aria-checked', String(web));
         ta.readOnly = !!pending;
         if (pending){ note.className = 'bad'; note.textContent = pending.message; }
       };
@@ -4408,12 +4237,12 @@ function selDialog(mode, target, c){
       if (diff && c.retryText != null && !instance.request && !saved?.pending && saved?.copyText == null){
         ta.value = c.retryText;
       } else if (saved){
-        ta.value = saved.text; target = saved.target; web = saved.web; pending = saved.pending; copyText = saved.copyText;
+        ta.value = saved.text; target = !saved.pending && c.who || saved.target; web = saved.web; pending = saved.pending; copyText = saved.copyText;
         Object.assign(overrides, saved.overrides);
         if (again && saved.quote){ showQuote(saved.quote); c.quoteRef = saved.quoteRef; c.reselected = saved.reselected; }
         grp.querySelectorAll('.stg').forEach(b => { const on = b.dataset.e === target; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; });
       }
-      const pick = e => { if (again || ta.readOnly) return; target = e; copyText = null; grp.querySelectorAll('.stg').forEach(b => { const on = b.dataset.e === e; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }); syncWeb(); };
+      const pick = e => { if (!ready || ta.readOnly) return; target = e; copyText = null; grp.querySelectorAll('.stg').forEach(b => { const on = b.dataset.e === e; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }); syncWeb(); };
       syncWeb();
       if (again){
         const tags = box.querySelector('#askMaterials');
@@ -4424,7 +4253,12 @@ function selDialog(mode, target, c){
             if (!instance.active()) return;
             if (p.ok !== true || typeof p.target !== 'string' || typeof p.web !== 'boolean' ||
                 ![p.files,p.dirs,p.missing].every(a => Array.isArray(a) && a.every(x => typeof x === 'string'))) throw Error();
-            materials = p; target = engId(p.target); web = p.web;
+            materials = p; web = p.web;
+            const was = engId(p.target);
+            if (was !== first){
+              members = [was, ...members.filter(e => e !== was && e !== first)]; if (target === first || !target) target = was;
+              first = was; grp.innerHTML = members.map(seat).join('');
+            }
             if (p.quote && !c.reselected){
               c.quoteRef = p.quote_ref; showQuote(p.quote);
               if (!saved && typeof p.prompt === 'string' && ta.value === c.q) ta.value = p.prompt;
@@ -4434,10 +4268,10 @@ function selDialog(mode, target, c){
               const draw = (modelChanged = false) => {
                 const model = overrides.model ?? p.model ?? 'auto', effort = overrides.effort ?? p.effort ?? 'auto';
                 // Antigravity 离线清单可能不全，只有主动换模型才按它调整原档位。
-                const keep = target === 'antigravity' && !modelChanged;
+                const keep = first === 'antigravity' && !modelChanged;
                 const valid = keep ? effort : validEffort(p.models, model, effort);
                 if (overrides.model !== undefined && valid !== effort) overrides.effort = valid;
-                fields.innerHTML = modelControls(target, p.models, model, valid, false, keep);
+                fields.innerHTML = modelControls(first, p.models, model, valid, false, keep);
               };
               draw();
               if (pending || instance.request) box.querySelectorAll('#againModels select').forEach(s => { s.disabled = true; });
@@ -4446,16 +4280,14 @@ function selDialog(mode, target, c){
                 if (key === 'model'){ draw(true); fields.querySelector('[data-key="model"]').focus(); }
               };
             }
-            const member = grp.querySelector('.stg'); member.dataset.e = target;
-            member.innerHTML = av(target, 20) + '<span>' + esc(mname(target)) + '</span>';
             const chip = (name, icon, title, missing = false) => `<span class="material-chip" title="${esc(title)}" aria-label="${esc(title)}">${icon}<${missing ? 's' : 'span'}>${esc(name)}</${missing ? 's' : 'span'}></span>`;
             const base = name => name.split(/[\\\\/]/).pop() || name;
             tags.innerHTML = [...p.files.map(f => chip(base(f), SVG.file, tr('panel.rec.file') + base(f))),
               ...p.dirs.map(d => chip(base(d), SVG.folder, tr('panel.rec.dir') + base(d))),
               ...(p.thread ? [chip(p.thread, '#', tr('panel.kind.topic') + ' · ' + p.thread)] : []),
               ...p.missing.map(f => chip(base(f), SVG.missing, tr('panel.ask.missing', {items:base(f)}), true))].join('');
-            ready = memberIds().includes(target);
-            if (!ready) note.textContent = tr('panel.ask.unavailable', {name:mname(target)});
+            ready = true;
+            if (!memberIds().includes(target)) note.textContent = tr('panel.ask.unavailable', {name:mname(target)});
             syncWeb();
           } catch(e){
             if (!instance.active()) return;
@@ -4467,7 +4299,7 @@ function selDialog(mode, target, c){
       }
       grp.addEventListener('click', ev => { const b = ev.target.closest('.stg'); if (b) pick(b.dataset.e); });
       grp.addEventListener('keydown', ev => { if (!/^Arrow(Left|Right|Up|Down)$/.test(ev.key)) return; ev.preventDefault();
-        const i = members.indexOf(target), n = members.length, j = (i + (/Right|Down/.test(ev.key) ? 1 : n - 1)) % n; pick(members[j]); grp.querySelector(`[data-e="${members[j]}"]`).focus(); });
+        const able = members.filter(e => !off(e)), i = able.indexOf(target), n = able.length, j = (i + (/Right|Down/.test(ev.key) ? 1 : n - 1)) % n; pick(able[j]); grp.querySelector(`[data-e="${able[j]}"]`).focus(); });
       okb.onclick = async () => {
         if (okb.disabled) return; const prompt = ta.value.trim();
         if (copyOnly()){
@@ -4480,7 +4312,7 @@ function selDialog(mode, target, c){
         box.querySelectorAll('#againModels select').forEach(s => { s.disabled = true; });
         okb.disabled = true; ta.readOnly = webBtn.disabled = true; okb.textContent = tr('panel.sel.sending'); note.textContent = ''; note.className = '';
         try {
-          const req = again ? {again:true, prompt, ref:c.ref, ...overrides, ...(c.reselected ? {quote:c.quote} : {})} : {target, prompt, web:web && target === 'claude', ref:c.ref, ...(diff ? {quote:c.quote} : {})};
+          const req = again ? {again:true, prompt, ref:c.ref, ...(other() ? {target} : overrides), ...(c.reselected ? {quote:c.quote} : {})} : {target, prompt, web:web && target === 'claude', ref:c.ref, ...(diff ? {quote:c.quote} : {})};
           const j = await instance.track(instance.request || (pending ? pending.check() : api('/api/ask', req)));
           if (!instance.active()) return;
           if (diff && j.copy_only){ pending = null; copyText = j.text; syncWeb(); return; }
@@ -4551,7 +4383,7 @@ $('#pane').addEventListener('click', async e => {
     PANE_SIG = ''; renderPane(true); $('#phd .pmore')?.focus(); return;
   }
   if (act === 'bubble-more') return toggleBubble(b);
-  if (act === 'copy-msg'){ const t = RAW.get(b.dataset.raw); if (!t){ toast(tr('panel.copyFail'), true); return; } (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { toast(tr('panel.chat.copied')); b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1400); }, () => toast(tr('panel.copyFail'), true)); return; }
+  if (act === 'copy-msg'){ const t = RAW.get(b.dataset.raw); if (!t){ toast(tr('panel.copyFail'), true); return; } (navigator.clipboard ? navigator.clipboard.writeText(t.replace(/^(?:[ \t]*\n)+|\s+$/g, '')) : Promise.reject()).then(() => { toast(tr('panel.chat.copied')); b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1400); }, () => toast(tr('panel.copyFail'), true)); return; }
   if (act === 'keep') return setKeep(b.dataset.kind, b.dataset.key, b.dataset.on === '1');
   if (act === 'handoff') return prepareHandoff();
   if (act === 'ask-again') return askAgain(b.dataset.id);
@@ -4666,7 +4498,7 @@ async function cleanupDialog(){
   catch(err){ toast(err.code === 'unconfirmed' ? err.message : tr('panel.err.clean', {m: err.message}), true); } }
 
 /* ---------- 每秒更新计时 ---------- */
-function tick(){ if (!M || document.hidden) return; $$('[data-el]').forEach(el => { const r = M.recs.get(el.dataset.el); if (r && r._run) el.textContent = dur(elapsed(r)); }); }
+function tick(){ Live.check(); if (M && !document.hidden) LiveUI.tick(); }
 
 /* ---------- Markdown（只覆盖会商记录里会出现的写法） ---------- */
 /* 安全：代码、链接先换成占位符（\u0001编号\u0002），其余文字整段转义后再做粗体、斜体、标签，最后把占位符换回来。
@@ -4757,7 +4589,7 @@ function showSet(on){ const d = $('#setDrawer'), was = d.classList.contains('sho
   if (on && !was){ const a = document.activeElement; SET_OPENER = a && a !== document.body && !d.contains(a) ? a : $('#btnSet'); setTimeout(() => { if (setOpen()) $('#sClose').focus({preventScroll: true}); }, 30); }
   else if (!on && was){ const o = SET_OPENER && SET_OPENER.isConnected && !SET_OPENER.hidden ? SET_OPENER : $('#btnSet'); SET_OPENER = null; try { o.focus({preventScroll: true}); } catch(e){} } }
 $('#btnSet').onclick = openSettings; $('#sClose').onclick = () => showSet(false); $('#scrim').onclick = () => showSet(false);
-let OPT = null, OPT_ST = null, OPT_ERR = '', toolsScan = null;
+let OPT = null, OPT_ST = null, OPT_ERR = '', toolsScan = null, remoteSeq = 0, remoteBusy = null;
 let settingsRequest = 0, storageFailed = false;
 const readOnlyPreview = () => document.documentElement.dataset?.councilPreview === 'readonly';
 /* 只读预览照样去请求（测试和改过路由的环境里这些接口能用），只有预览真的拒绝了，才写「只读」而不是报错加重试 */
@@ -4947,8 +4779,9 @@ function renderSettings(o){
     : OPT_ERR ? `<div class="sset"><h4>${esc(tr('panel.set.models'))}</h4><div class="errbox">${esc(tr('panel.set.loadFail', {m: OPT_ERR}))}</div></div>`
     : `<div class="waiting"><span class="dots3"><i></i><i></i><i></i></span>${esc(tr('panel.loading.short'))}</div>`;
   const restore = settingsPosition(sb);
-  sb.innerHTML = localSettingsHTML(o && !REMOTE ? widgetSettingsHTML(o.current.panel || {}) : '') + server + (REMOTE ? '' : '<div id="sStorage"></div>' + aboutHTML());
-  bindLocalSettings();
+  const old = o && OPT_ERR && !REMOTE ? `<div class="set-old" role="status" title="${esc(OPT_ERR)}"><span>${esc(tr('flow.setOld'))}</span><button class="btn" type="button" id="setRetry">${esc(tr('panel.stats.retry'))}</button></div>` : '';
+  sb.innerHTML = old + localSettingsHTML(o && !REMOTE ? widgetSettingsHTML(o.current.panel || {}) : '') + server + (REMOTE ? '' : '<div id="sStorage"></div>' + aboutHTML());
+  bindLocalSettings(); if (old) $('#setRetry').onclick = openSettings;
   renderStorage();
   restore();
   if (!o || REMOTE) return;
@@ -4989,8 +4822,9 @@ function renderSettings(o){
     for (const id of ['tbSize','tbGap']){ $('#' + id).value = 100; $('#' + id + 'V').textContent = '100%'; }
     saveTaskbar({taskbar_size:100, taskbar_gap:100}, true);
   };
-  api('/api/remote').then(renderRemote, e => { const b = $('#remoteBox');
-    if (b) b.innerHTML = `<div class="lnote">${esc(refusedByPreview(e) ? tr('panel.set.city.readOnly') : tr('panel.err.read', {m: e.message}))}</div>`; }); }
+  const remote = remoteSeq;
+  api('/api/remote').then(r => { if (remote === remoteSeq){ renderRemote(r); if (remoteBusy !== null) remoteWaiting(); } }, e => { const b = $('#remoteBox');
+    if (b && remote === remoteSeq) b.innerHTML = `<div class="lnote">${esc(refusedByPreview(e) ? tr('panel.set.city.readOnly') : tr('panel.err.read', {m: e.message}))}</div>`; }); }
 /* 语言、外观：点了马上生效（不等服务），再存一份到 config.json */
 let taskbarTimer = 0, taskbarPatch = {}, settingsWrite = Promise.resolve(), settingsRevision = 0;
 function writeSettings(patch){
@@ -5004,7 +4838,13 @@ function saveTaskbar(patch, immediate = false){
   clearTimeout(taskbarTimer); Object.assign(taskbarPatch, patch);
   const flush = () => {
     const panel = taskbarPatch; taskbarPatch = {};
-    writeSettings({panel}).catch(e => toast(e.code === 'unconfirmed' ? e.message : tr('panel.set.saveFail', {m:e.message}), true));
+    writeSettings({panel}).catch(e => {
+      const saved = OPT?.current?.panel || {};
+      if (e.code !== 'unconfirmed') for (const [id, key] of [['#tbSize','taskbar_size'], ['#tbGap','taskbar_gap']]){   // 没存上：滑块回到已保存的位置
+        const el = key in panel && !(key in taskbarPatch) && $(id); if (el){ el.value = saved[key] ?? 100; $(id + 'V').textContent = el.value + '%'; }
+      }
+      toast(e.code === 'unconfirmed' ? e.message : tr('panel.set.saveFail', {m:e.message}), true);
+    });
   };
   if (immediate) flush(); else taskbarTimer = setTimeout(flush, 220);
 }
@@ -5056,12 +4896,13 @@ let panelSaveT = 0, panelPatch = {};
 function savePanel(patch){
   if (patch.colors) patch = {...patch, colors:{...panelPatch.colors, ...patch.colors}};
   Object.assign(panelPatch, patch); clearTimeout(panelSaveT);
+  if (patch.lang && HTTP && !REMOTE){ ownLang = patch.lang; ownAt = 0; }   // 从点下去那一刻起就以它为准
   panelSaveT = setTimeout(async () => { const p = panelPatch; panelPatch = {};
     /* 存好了不用说（改动已经看得见）——只告诉读屏；只存在了这台设备上（手机、文件方式、保存失败）才写出来 */
     const note = (m, show) => { const n = $('#sLocalNote'); if (n){ n.textContent = m; n.classList.toggle('sr', !show); } };
     if (REMOTE || !HTTP){ note(tr('panel.set.savedLocal'), true); return; }
-    try { await writeSettings({panel:p}); note(tr('panel.set.savedBoth'), false); }
-    catch(e){ note(e.code === 'unconfirmed' ? e.message : tr('panel.set.savedLocalOnly', {m:e.message}), true); } }, 400); }
+    try { await writeSettings({panel:p}); if (p.lang && p.lang === ownLang) ownAt = Date.now(); note(tr('panel.set.savedBoth'), false); }
+    catch(e){ if (p.lang === ownLang) ownLang = ''; note(e.code === 'unconfirmed' ? e.message : tr('panel.set.savedLocalOnly', {m:e.message}), true); } }, 400); }
 async function loadTools(refresh = false){
   const box = $('#toolsBox'), button = $('#toolsRefresh'); if (!box || !button) return;
   button.disabled = true; box.innerHTML = `<div class="waiting" style="padding:0"><span class="dots3"><i></i><i></i><i></i></span>${esc(tr('panel.tools.scanning'))}</div>`;
@@ -5073,7 +4914,7 @@ async function loadTools(refresh = false){
     const rows = found.map(t => `<li><b>${esc(t.name)}</b><small>${esc(tr(t.can_ask ? 'panel.tools.ok' : t.supported ? 'panel.tools.noEntry' : 'panel.tools.notYet'))}</small></li>`).join('');
     box.innerHTML = (rows ? '<ul class="tool-list">' + rows + '</ul>' : `<p>${esc(tr('panel.tools.none'))}</p>`)
       + (missing.length ? `<details class="more2"><summary>${esc(tr('panel.tools.missing', {n: missing.length}))}</summary>${missing.map(t => esc(t.name)).join(tr('panel.listSep'))}</details>` : '');
-  } catch (e) { box.innerHTML = `<div class="lnote">${esc(tr('panel.tools.fail') + e.message)}</div>`; }   // 和"手机查看"读取失败同一种样子
+  } catch (e) { toolsScan = null; box.innerHTML = `<div class="lnote">${esc(tr('panel.tools.fail') + e.message)}</div>`; }   // 和"手机查看"读取失败同一种样子
   finally { button.disabled = false; }
 }
 async function saveSet(sec, patch){
@@ -5103,10 +4944,17 @@ function renderRemote(r){
   else { box.innerHTML = `${shRow(tr('panel.rm.ready'), tr('panel.rm.readyNote') + (r.dns ? '\n' + tr('panel.rm.thisPc', {dns: r.dns}) : ''))}
       <div class="btns"><button class="btn pri" type="button" id="rmOn">${esc(tr('panel.rm.enable'))}</button></div>`;
     $('#rmOn').onclick = () => setRemote(true); } }
+/* 处理中：按钮先不能点，写一行正在做什么。设置页这时重画了，也照样写 */
+function remoteWaiting(){
+  const box = $('#remoteBox'); if (!box) return;
+  box.querySelectorAll('.errbox,#rmWait').forEach(x => x.remove()); box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  box.insertAdjacentHTML('beforeend', `<div class="waiting" style="padding:8px 0 0" id="rmWait"><span class="dots3"><i></i><i></i><i></i></span>${esc(tr(remoteBusy ? 'panel.rm.enabling' : 'panel.rm.disabling'))}</div>`);
+}
 async function setRemote(on){
-  const box = $('#remoteBox'); box.insertAdjacentHTML('beforeend', `<div class="waiting" style="padding:8px 0 0" id="rmWait"><span class="dots3"><i></i><i></i><i></i></span>${esc(tr(on ? 'panel.rm.enabling' : 'panel.rm.disabling'))}</div>`);
-  try { const r = await api('/api/remote', {on}); renderRemote(r); toast(tr(on ? 'panel.rm.enabled' : 'panel.rm.disabled')); if (r.warning) toast(r.warning, true); }
-  catch(e){ const w = $('#rmWait'); if (w) w.remove();
+  if (remoteBusy !== null) return;
+  remoteBusy = on; remoteSeq++; remoteWaiting();   // 前后各加一次：处理期间读到的旧状态一律不算
+  try { const r = await api('/api/remote', {on}); remoteBusy = null; remoteSeq++; renderRemote(r); toast(tr(on ? 'panel.rm.enabled' : 'panel.rm.disabled')); if (r.warning) toast(r.warning, true); }
+  catch(e){ remoteBusy = null; remoteSeq++; const box = $('#remoteBox'); if (!setOpen()) toast(e.message, true); if (!box) return; $('#rmWait')?.remove(); box.querySelectorAll('button').forEach(b => { b.disabled = false; });
     box.insertAdjacentHTML('beforeend', `<div class="errbox" style="margin:10px 0 0">${esc(e.message).replace(/https:\/\/[^\s，。）)]+/g, u => `<a href="${u}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">${u}</a>`)}</div>`); } }
 
 /* ---------- 主题：白瓷 / 夜航 / 琉璃 / 黑曜；配色.js 跟着换（DataViews.setTheme、HALL.setTheme、Palette.setMode 用同一个编号，
@@ -5121,7 +4969,9 @@ function theme(pick){ const auto = pick === 'auto', t = auto ? autoTheme() : THE
   if (window.Palette){ Palette.setMode(t); Palette.apply(); } agentVars();
   syncThemeButtons(t);
   if (!$('#brand').firstChild) $('#brand').innerHTML = `<img src="面板素材/图标-中.svg" width="28" height="28" alt="" draggable="false">`;
-  NAV_SIG = ''; $('#phd').dataset.sig = ''; LIVE_SIG = ''; INSP_SIG = ''; PANE_SIG = ''; if (M) renderAll(); }
+  NAV_SIG = ''; $('#phd').dataset.sig = ''; LIVE_SIG = ''; INSP_SIG = ''; PANE_SIG = ''; if (M) renderAll(); else renotice(); }
+/* 「读不到数据」那一页画在主区或左栏：换语言、换主题时照新的重画一遍 */
+function renotice(){ if (!$('#notice').hidden || $('#pbd>.et[role="alert"]')) showNotice(); }
 /* 系统明暗切换：只有选了「跟随系统」才跟着换，换到的具体主题没变就不重画 */
 if (sysDark) { const onSys = () => { if (themePref() === 'auto' && autoTheme() !== curTheme()) theme('auto'); }; if (sysDark.addEventListener) sysDark.addEventListener('change', onSys); else if (sysDark.addListener) sysDark.addListener(onSys); }
 $('#themeSeg').addEventListener('click', e => { const b = e.target.closest('[data-theme-set]'); if (b){
@@ -5137,13 +4987,14 @@ $('#themeSeg').addEventListener('focusout', e => { if (!e.currentTarget.contains
    切换后：页面上写死的文字换掉、整页重画（签名里都带着语言，会全部重来）、数据图重新挂一次、通知工作室；再存进 config.json */
 function setLang(l, {save = false} = {}){
   if (!window.I18N || !I18N.LANGS[l]) return;
+  if (save){ chose = true; keepLocal('council.langFollow'); }
   if (l === I18N.lang){ if (save) savePanel({lang: l}); return; }
   I18N.set(l);   // 触发下面的 onLang
   if (save) savePanel({lang: l}); }
 function onLang(l){
   i18nStatic();
   activeDialog?.onLang?.();
-  if (!$('#notice').hidden) showNotice();
+  renotice();
   NAV_SIG = ''; LIVE_SIG = ''; INSP_SIG = ''; PANE_SIG = ''; $('#phd').dataset.sig = ''; INSP_EXTRA = '';
   $('#quota').dataset.html = '';
   /* 数据图：组件支持换语言就直接换，否则拆掉重挂（文字是画进 SVG 的） */
@@ -5159,16 +5010,28 @@ if (window.I18N) I18N.onChange(onLang);
 if (window.Palette) Palette.onChange(() => { agentVars(); refreshLocalSettings(); try { window.dispatchEvent(new CustomEvent('council-palette')); } catch(e){} });
 /* 成员变了（后端接入了新的 AI）：补颜色变量、整页重画（额度卡、检查器、设置里的成员色都会多一行） */
 if (MEM) MEM.onChange(() => { if (window.Palette) Palette.apply(); agentVars(); NAV_SIG = ''; LIVE_SIG = ''; INSP_SIG = ''; PANE_SIG = ''; if (M) renderAll(); if (setOpen()) renderSettings(OPT); });
-/* 面板数据到了：同步成员；本机还没选过语言、配色时，用 config.json 里存的（例如换了浏览器、清过缓存） */
-let ADOPTED = false;
+/* 面板数据到了：同步成员；本机还没选过语言、配色时，用 config.json 里存的（例如换了浏览器、清过缓存）。
+   设置里的语言后来变了（在小窗的右键菜单、另一个窗口里换的，面板关着时也算），这一页跟着换。手机选过的语言只归手机自己，没选过的一直跟着设置 */
+let ADOPTED = false, ownLang = '', ownAt = 0, langSeen = '';
 const hasLocal = k => { try { return localStorage.getItem(k) != null; } catch(e){ return true; } };
+const keepLocal = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} };
+try { langSeen = localStorage.getItem('council.langSeen') || ''; } catch(e){}
+let chose = hasLocal('council.lang') && !hasLocal('council.langFollow');   // 在这台设备上自己选过
+function followLang(l, made){
+  if (!l || !window.I18N?.LANGS[l]) return;
+  if (ownLang && l !== ownLang && !(ownAt && made > ownAt)) return;   // 自己刚换的（ownLang）：写进设置（ownAt）以前生成的数据不算数
+  ownLang = ''; ownAt = 0;
+  const follow = !chose || !REMOTE && langSeen && l !== langSeen;
+  if (l !== langSeen) keepLocal('council.langSeen', langSeen = l);
+  if (!follow || l === LANG()) return;
+  setLang(l); if (!chose) keepLocal('council.langFollow', 1);
+}
 function onDataExtra(d){
   activeDialog?.agStartup?.(d.antigravity?.starting);
   readSourceOffset(d.jobs);
   if (MEM && Array.isArray(d.agents) && d.agents.length) MEM.sync(d.agents);
+  const pn = d.panel || {}; followLang(d.lang || pn.lang, +T(d.generated));
   if (ADOPTED) return; ADOPTED = true;
-  const pn = d.panel || {}, l = d.lang || pn.lang;
-  if (l && window.I18N && I18N.LANGS[l] && !hasLocal('council.lang') && l !== LANG()) setLang(l);
   if (window.Palette && (pn.palette || pn.colors) && !hasLocal('council.palette')) Palette.set({scheme: pn.palette, override: pn.colors || {}}); }
 
 /* ---------- 键盘与窗口变化 ---------- */
@@ -5245,13 +5108,14 @@ pollData(); pollIndex();
 i18nStatic();
 theme(themePref());
 let hashDone = false;
-let activityTimer = 0, activityCadence = 0;
+let restActivity = null, activityCadence = 0;
 function syncActivityTimer(force = false){
-  const busy = !!M?.running.length, fast = busy || SEL.type === 'studio';
-  const cadence = document.hidden ? 0 : fast ? 1000 : HTTP ? 10000 : 0;
+  const cadence = document.hidden ? 0 : HTTP ? Live.cadence() : M?.running.length ? 1000 : 0;
   if (cadence !== activityCadence){
-    clearInterval(activityTimer); activityCadence = cadence;
-    if (cadence) activityTimer = setInterval(() => { if (M?.running.length) tick(); if (HTTP) pollActivity(); }, cadence);
+    restActivity?.(); restActivity = null; activityCadence = cadence;
+    const step = () => { tick(); if (HTTP) pollActivity(); };
+    if (cadence === 1000) restActivity = NowState.every(step);   // 和总览、轨道同一只钟
+    else if (cadence){ const id = setInterval(step, cadence); restActivity = () => clearInterval(id); }
     force = true;
   }
   if (force && HTTP && !document.hidden) pollActivity(true);

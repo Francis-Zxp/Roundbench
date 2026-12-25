@@ -48,10 +48,14 @@ class QuotaRefreshTests(unittest.TestCase):
         C._QUOTA.update(running=False, want=set(), force=set())
 
     def drain(self):
+        """刷新线程清掉 running 之后还会补发一次面板：等线程真的结束，再撤掉替身、删临时目录。"""
         self.gate.set()
         deadline = time.time() + 10
-        while C._QUOTA['running'] and time.time() < deadline:
-            time.sleep(0.02)
+        while time.time() < deadline:
+            worker = next((t for t in threading.enumerate() if t.name == 'quota-refresh'), None)
+            if not worker:
+                break
+            worker.join(0.2)
 
     def fake_hub(self):
         self.calls['hub'] += 1

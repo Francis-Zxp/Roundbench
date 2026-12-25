@@ -1,12 +1,13 @@
-/* 白宫 v4.4 · 对话线：谁和谁在说话，头顶之间就连一条会流动的虚线弧；说话的人头顶有一枚短短的状态小胶囊。
+/* 白宫 v4.4 · 对话线：谁和谁在说话，头顶之间就连一条会流动的虚线弧；每个人头顶一枚短短的状态标签，小尾巴指着主人（v4.12）。
    这一层是叠在 WebGL 画布上的一张 SVG + 几枚小 DOM 胶囊，不进 three 场景（文字和虚线要保持清晰的像素边）。
    工作室每帧只给它「谁连谁、谁说什么」和「每个人头顶在屏幕上的哪里」，这里只改坐标和属性：
    虚线、箭头、跑动的小圆点都是创建一次、之后只改 d / transform，不重建 DOM。
    用法：
      const talk = createTalkLines(wrapEl, { font });        // 放在画布之后、CSS2D 气泡之前
-     talk.sync(links, tags);   // 变化时才调：links [{from,to,both,c1,c2}]，tags [{id,text,color,prio}]
-     talk.frame(t, { at, reduced, avoid });   // 每次渲染后调：at(id) → {nx,ny,cx,cy}（节点 / 胶囊中心，屏幕像素）
+     talk.sync(links, tags);   // 变化时才调：links [{from,to,both,c1,c2}]，tags [{id,text,kind,prio}]
+     talk.frame(t, { at, reduced, avoid });   // 每次渲染后调：at(id) → {nx,ny,cx,cy,radius}（头顶、身体中心，屏幕像素）
      talk.setTheme(dark); talk.clear(); talk.dispose();
+   标签里的记号和颜色来自 状态.js（NowState.mark，--st-* 变量），和面板、节奏轨道是同一套。
    减少动态：虚线静止，不跑点、不脉动，淡入淡出直接切换。 */
 import * as THREE from 'three';
 
@@ -15,20 +16,26 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = (u) => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
 const DOT_GAP = 8.5, FLOW = 20, FADE = 0.42, LEAVE = 0.32;
 const STYLE_ID = 'hall3d-talk-style';
-const CSS = `.hall3d-talk{position:absolute;inset:0;pointer-events:none;overflow:hidden;--tk-bg:rgba(255,255,255,.86);--tk-ink:#1c1d21;--tk-line:rgba(28,29,33,.12)}
-.hall3d-talk[data-dark="1"]{--tk-bg:rgba(26,29,38,.82);--tk-ink:#eef0f6;--tk-line:rgba(255,255,255,.16)}
+const CSS = `.hall3d-talk{position:absolute;inset:0;pointer-events:none;overflow:hidden;--tk-bg:#fbfaf8;--tk-ink:#1c1d21;--tk-line:rgba(28,29,33,.14)}
+.hall3d-talk[data-dark="1"]{--tk-bg:#1f2129;--tk-ink:#eef0f6;--tk-line:rgba(255,255,255,.17)}
 .hall3d-talk>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.hall3d-say{position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;height:22px;padding:0 10px 0 8px;border-radius:11px;white-space:nowrap;
-  background:var(--tk-bg);color:var(--tk-ink);border:1px solid var(--tk-line);backdrop-filter:blur(10px) saturate(1.2);
+.hall3d-say{position:absolute;left:0;top:0;display:flex;align-items:center;gap:5px;height:22px;box-sizing:border-box;padding:0 10px 0 7px;border-radius:11px;white-space:nowrap;
+  background:var(--tk-bg);color:var(--tk-ink);border:1px solid var(--tk-line);
   box-shadow:0 6px 14px -8px rgba(10,14,30,.45);font:600 12px/1 var(--tk-font,"Segoe UI",sans-serif);letter-spacing:.01em;
   opacity:0;transition:opacity .2s ease;will-change:transform}
 .hall3d-say.on{opacity:1}
-.hall3d-say i{width:7px;height:7px;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 24%,transparent);flex:none}
-.hall3d-say.receipt i{width:auto;height:auto;color:var(--tk-ink);background:none;box-shadow:none;font:700 15px/1 sans-serif}
-.hall3d-say.live i{animation:hall3dSayPulse 1.6s ease-in-out infinite}
-@keyframes hall3dSayPulse{50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--c) 10%,transparent)}}
-@media (prefers-reduced-motion:reduce){.hall3d-say{transition:none}.hall3d-say.live i{animation:none}}
-.hall3d-talk[data-still="1"] .hall3d-say{transition:none}.hall3d-talk[data-still="1"] .hall3d-say.live i{animation:none}`;
+.hall3d-say i{flex:none;font-style:normal;color:var(--tk-ink)}
+.hall3d-say .ns-mark{width:13px!important;height:13px!important}.hall3d-say .ns-mark>svg{width:100%;height:100%}
+.hall3d-say[data-kind=run],.hall3d-say[data-kind=slow],.hall3d-say[data-kind=start]{color:var(--st-run)}
+.hall3d-say[data-kind=wait],.hall3d-say[data-kind=queue],.hall3d-say[data-kind=unknown]{color:var(--st-wait)}
+.hall3d-say[data-kind=done]{color:var(--st-done)}.hall3d-say[data-kind=fail]{color:var(--st-fail)}.hall3d-say[data-kind=stop]{color:var(--st-stop)}
+.hall3d-say.small{padding:0;width:22px;justify-content:center}.hall3d-say.small>span:not(.ns-mark){display:none}
+.hall3d-say>svg{position:absolute;left:0;top:100%;width:1px;height:1px;overflow:visible}
+.hall3d-say>svg path{fill:var(--tk-bg);stroke:none}.hall3d-say>svg path+path{fill:none;stroke:var(--tk-line);stroke-linejoin:round;stroke-linecap:round}
+.hall3d-say.receipt i{font:700 15px/1 sans-serif}
+[data-feed] .hall3d-talk[data-demo="1"] .ns-beat{animation-play-state:running}
+@media (prefers-reduced-motion:reduce){.hall3d-say{transition:none}}
+.hall3d-talk[data-still="1"] .hall3d-say{transition:none}`;
 
 function el(tag, attrs, parent) {
   const n = document.createElementNS(NS, tag);
@@ -54,6 +61,31 @@ export function labelPosition(a, width, height, blocked, W, H, last, preferred, 
     blocked.push(r); return { x, y, index };
   }
   return null;
+}
+
+/* 状态标签放哪：主人头顶正上方。灯罩、别人的头、别的标签挡住了，才一点点往旁边挪，挪到头的斜上方还不行就升一行；离别人比离主人近的位置不要。
+   a = {x, y, r}：头顶在屏幕上的位置和头的半径；others 是其他人的头顶。返回标签中心相对头顶的偏移 */
+const TAIL = 8, EDGE = 13;
+export function bubblePosition(a, width, height, blocked, W, H, others = [], last = null) {
+  const reach = width / 2 + a.r + 8, row = height + 7;
+  const test = ([dx, dy]) => {
+    const x = a.x + dx, y = a.y + dy, r = { x0: x - width / 2 - 2, x1: x + width / 2 + 2, y0: y - height / 2 - 2, y1: y + height / 2 + 2 };
+    if (r.x0 < 0 || r.x1 > W || r.y0 < 0 || r.y1 > H || blocked.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0)) return null;
+    const away = (p) => Math.hypot(Math.max(r.x0 - p.x, 0, p.x - r.x1), Math.max(r.y0 - p.y, 0, p.y - r.y1)), mine = away(a);
+    return others.some((o) => away(o) < mine) ? null : { x, y, dx, dy, rect: r };
+  };
+  if (last) { const same = test(last); if (same) return same; }
+  for (let k = 0; k < 3; k++) for (let d = 0; d <= reach; d += 6) for (const dx of d ? [d, -d] : [0]) {
+    const at = test([dx, -TAIL - height / 2 - k * row]); if (at) return at;
+  }
+  return null;
+}
+// 尾巴：从标签下沿伸向主人的头（指着头的轮廓上最近的一点）的小三角；隔得远时再接一根细线。坐标以标签左下角为原点
+function tailPath(width, dx, drop, r) {
+  const hx = width / 2 - dx, base = clamp(hx, EDGE, width - EDGE), cx = hx - base, cy = drop + r, far = Math.hypot(cx, cy) || 1;
+  const len = Math.max(1, far - r), ux = cx / far, uy = cy / far, k = Math.min(len - 1.5, 10), x = base + ux * k, y = uy * k;
+  const f = (n) => n.toFixed(1);
+  return [`M${f(base - 5)} 0H${f(base + 5)}L${f(x)} ${f(y)}Z`, `M${f(base - 5)} .5L${f(x)} ${f(y)}L${f(base + 5)} .5` + (len > 18 ? `M${f(x)} ${f(y)}L${f(base + ux * (len - 3))} ${f(uy * (len - 3))}` : '')];
 }
 
 export function createTalkLines(parent, { font = '' } = {}) {
@@ -94,7 +126,7 @@ export function createTalkLines(parent, { font = '' } = {}) {
     let s = says.get(id);
     if (!s) {
       const d = document.createElement('div'); d.className = 'hall3d-say'; d.innerHTML = '<i></i><span></span>'; root.appendChild(d);
-      s = { d, span: d.lastChild, text: '', color: '', on: false, x: NaN, y: NaN }; says.set(id, s);
+      s = { d, span: d.lastChild, text: '', kind: '', on: false, x: NaN, y: NaN, width: 0 }; says.set(id, s);
     }
     return s;
   }
@@ -112,13 +144,15 @@ export function createTalkLines(parent, { font = '' } = {}) {
       else links.get(l.key).spec = l;
     }
     const tkeep = new Set(tags.map((x) => x.id));
-    for (const [id, s] of says) if (!tkeep.has(id) && s.on) { s.on = false; s.d.classList.remove('on', 'live'); }
+    for (const [id, s] of says) if (!tkeep.has(id) && s.on) { s.on = false; s.d.classList.remove('on'); }
     for (const x of tags) {
-      const s = sayFor(x.id);
-      if (s.text !== x.text) { s.text = x.text; s.span.textContent = x.text; }
-      if (s.color !== x.color) { s.color = x.color; s.d.style.setProperty('--c', x.color); }
+      const s = sayFor(x.id), kind = x.kind || 'run';
+      if (!s.tail) { const svg = el('svg', { 'aria-hidden': 'true' }, s.d); s.tail = [el('path', {}, svg), el('path', { 'stroke-width': 1 }, svg)]; }
+      if (s.text !== x.text) { s.text = x.text; s.span.textContent = x.text; s.width = 0; }
+      if (s.kind !== kind) { s.kind = s.d.dataset.kind = kind; s.d.firstChild.outerHTML = globalThis.NowState ? globalThis.NowState.mark(kind, 13) : '<i>·</i>'; }
     }
   }
+  function measure() { for (const s of says.values()) s.width = 0; }   // 字体到了，字宽会变
   function layout(S, E, d, k, avoid, sc) {
     // 拱高约 0.22 倍两点距离（弧顶离两端连线中点的高度），全景 28–110 像素，特写按缩放等比；低而柔和
     let h = clamp(d * 0.22, 28 * sc, 110 * sc) * 2 * (0.55 + 0.45 * k);
@@ -133,15 +167,55 @@ export function createTalkLines(parent, { font = '' } = {}) {
     const dx = Math.abs(E[0] - S[0]), dy = Math.abs(E[1] - S[1]), side = Math.max(0, dy - 0.6 * dx) * 0.55;
     return [mx + side, my - h];
   }
+  // 状态标签：按优先级摆，摆好的给后来的让位。头顶位置不跟着呼吸起伏，标签稳稳停住；换位置时滑过去
+  function placeSays(t, ctx, at, inView, placed, W, H) {
+    const reduced = !!ctx.reduced, dpr = globalThis.devicePixelRatio || 1, px = (v) => Math.round(v * dpr) / dpr, ids = ctx.ids || [];
+    for (const x of wantTags.slice().sort((a, b) => (b.prio || 0) - (a.prio || 0))) {
+      const s = sayFor(x.id), a = at(x.id), height = 22;
+      if (!s.width) { s.d.classList.remove('small'); s.width = s.d.offsetWidth; s.d.classList.toggle('small', !!s.small); }
+      let pos = null;
+      if (a && inView(a)) {
+        const head = { x: a.tx ?? a.nx, y: a.ty ?? a.ny, r: a.radius || 0 }, others = ids.filter((id) => id !== x.id).map(at).filter(Boolean).map((o) => ({ x: o.tx ?? o.nx, y: o.ty ?? o.ny }));
+        // 原来的位置还能用就先不动；更好的位置空出来半秒以后再挪过去。写不下字的时候只留记号
+        const taken = placed.filter((q) => q.id !== x.id);   // 自己的身子不算挡路
+        const tryAt = (small, last) => bubblePosition(head, small ? height : s.width, height, taken, W, H, others, last);
+        const full = tryAt(false), best = full || tryAt(true), small = !full, key = best && small + ':' + best.dx + ':' + best.dy;
+        const kept = s.on && s.slot && s.key !== key ? tryAt(s.small, s.slot) : null;
+        if (!kept || !best) s.since = null; else s.since ??= t;
+        pos = kept && t - s.since < .5 ? kept : best;
+        if (pos) {
+          if (pos !== kept) { s.key = key; s.slot = [pos.dx, pos.dy]; if (small !== !!s.small) { s.small = small; s.d.classList.toggle('small', small); } }
+          const width = s.small ? height : s.width, snap = !s.on || reduced || !Number.isFinite(s.ox), k = snap ? 1 : 1 - Math.exp(-14 * Math.max(0, t - (s.t ?? t)));
+          s.ox = snap ? pos.dx : s.ox + (pos.dx - s.ox) * k; s.oy = snap ? pos.dy : s.oy + (pos.dy - s.oy) * k;
+          if (Math.abs(s.ox - pos.dx) < .3 && Math.abs(s.oy - pos.dy) < .3) { s.ox = pos.dx; s.oy = pos.dy; }
+          const left = px(head.x + s.ox - width / 2), top = px(head.y + s.oy - height / 2), tail = width + '|' + s.ox.toFixed(1) + '|' + s.oy.toFixed(1);
+          if (left !== s.x || top !== s.y) { s.x = left; s.y = top; s.d.style.transform = `translate3d(${left}px,${top}px,0)`; }
+          if (tail !== s.tailKey) { s.tailKey = tail; tailPath(width, s.ox, -s.oy - height / 2, head.r).forEach((d, i) => s.tail[i].setAttribute('d', d)); }
+          s.rect = pos.rect; s.head = head; placed.push(pos.rect);
+        }
+      }
+      s.t = t;
+      if (!!pos !== s.on) { s.on = !!pos; s.d.classList.toggle('on', s.on); }
+    }
+  }
   function frame(t, ctx) {
     lastT = t;
-    const reduced = !!ctx.reduced, at = ctx.at, avoid = ctx.avoid || [], sc = ctx.scale || 1, W = ctx.w || 1e5, H = ctx.h || 1e5;
+    const reduced = !!ctx.reduced, avoid = ctx.avoid || [], sc = ctx.scale || 1, W = ctx.w || 1e5, H = ctx.h || 1e5;
     const inView = (a) => a.nx >= 0 && a.nx <= W && a.ny >= 0 && a.ny <= H;
-    const partner = new Map();   // id → 它的连线伙伴在屏幕上偏左还是偏右（胶囊放到另一侧）
     if (reduced !== still) { still = reduced; root.dataset.still = reduced ? '1' : '0'; }
+    if (root.dataset.demo !== (ctx.demo ? '1' : '0')) root.dataset.demo = ctx.demo ? '1' : '0';
+    const placed = [...(ctx.obstacles || [])], marks = ctx.marks || [];
+    placeSays(t, ctx, ctx.at, inView, placed, W, H);
+    // 弧线从说话的人那枚标签朝着对方的一头出发，落到对方标签顶上，不从字上穿过去；没有标签的人就是头顶
+    const at = ctx.at, tagged = (id) => { const s = says.get(id); return s?.on && s.tail ? s.rect : null; };
+    const end = (id, o, leaving) => {
+      const a = at(id), q = a && tagged(id); if (!q) return a;
+      const x = (q.x0 + q.x1) / 2, side = leaving && o && Math.abs(o.nx - x) > (q.x1 - q.x0) / 2 + 8;
+      return side ? { ...a, nx: o.nx < x ? q.x0 - 1 : q.x1 + 1, ny: (q.y0 + q.y1) / 2 } : { ...a, nx: x, ny: q.y0 - 1 };
+    };
     const used = new Set();
     for (const [key, e] of links) {
-      const A = at(e.spec.from), B = at(e.spec.to);
+      const A = end(e.spec.from, at(e.spec.to), !e.spec.both), B = end(e.spec.to, at(e.spec.from), false);
       let alpha = e.out != null ? 1 - clamp((t - e.out) / LEAVE, 0, 1) : clamp((t - e.born) / FADE, 0, 1);
       if (reduced) alpha = e.out != null ? 0 : 1;
       if (e.out != null && alpha <= 0) { e.g.remove(); links.delete(key); continue; }
@@ -149,7 +223,6 @@ export function createTalkLines(parent, { font = '' } = {}) {
       if (!e.shown) { e.g.removeAttribute('display'); e.shown = true; }
       nodeFor(e.spec.from, A.color); nodeFor(e.spec.to, B.color);
       used.add(e.spec.from); used.add(e.spec.to);
-      partner.set(e.spec.from, (partner.get(e.spec.from) || 0) + B.nx - A.nx); partner.set(e.spec.to, (partner.get(e.spec.to) || 0) + A.nx - B.nx);
       const k = e.out != null ? 1 : smooth((t - e.born) / FADE), S0 = [A.nx, A.ny], E0 = [B.nx, B.ny], d = Math.hypot(E0[0] - S0[0], E0[1] - S0[1]);
       const C = layout(S0, E0, d, reduced ? 1 : k, avoid, sc);
       const ts = norm(C[0] - S0[0], C[1] - S0[1]), te = norm(E0[0] - C[0], E0[1] - C[1]);
@@ -186,29 +259,24 @@ export function createTalkLines(parent, { font = '' } = {}) {
     }
     // 节点：只给有线连着的人
     for (const [id, n] of nodes) {
-      const a = used.has(id) ? at(id) : null, color = a?.color;
+      const a = used.has(id) && !tagged(id) ? at(id) : null;   // 有标签的人，标签就是节点
       if (!a) { if (n.shown) { n.g.setAttribute('display', 'none'); n.shown = false; } continue; }
       if (!n.shown) { n.g.removeAttribute('display'); n.shown = true; }
       n.g.setAttribute('transform', `translate(${a.nx.toFixed(1)} ${a.ny.toFixed(1)})`);
-      if (!reduced) n.ring.setAttribute('r', (6.5 + 1.6 * Math.sin(t * 3 + a.nx * .05)).toFixed(2));
     }
-    // 胶囊：按优先级摆，和已摆好的相撞就让位（八位成员时不会叠成一团）
-    const placed = [...(ctx.obstacles || [])], marks = ctx.marks || [];
+    // 纸页送到时的回执：摆在收件人旁边，给状态标签让位
     for (const [key, s] of receipts) if (!marks.some(m => m.id === key)) {
       s.d.remove(); receipts.delete(key); says.delete(key);
     }
-    const order = [...marks, ...wantTags.slice().sort((a, b) => (b.prio || 0) - (a.prio || 0))];
-    for (const x of order) {
-      const s = sayFor(x.id), a = at(x.to || x.id);
-      if (x.to) {
-        receipts.set(x.id,s); s.d.classList.add('receipt'); s.d.dataset.recipient = x.to;
-        if (s.text !== x.text) { s.span.textContent = s.text = x.text; s.d.firstChild.textContent = x.icon; }
-      }
-      const anchor = x.to && a ? { ...a, cx:a.nx, cy:a.ny + (a.radius || 0)*.45 } : a;
-      const pos = a && inView(a) && labelPosition(anchor, s.d.offsetWidth || 90, s.d.offsetHeight || 24, placed, W, H, s.slot, partner.get(x.id) > 0 ? 1 : 0);
+    for (const x of marks) {
+      const s = sayFor(x.id), a = ctx.at(x.to);
+      receipts.set(x.id,s); s.d.classList.add('receipt'); s.d.dataset.recipient = x.to;
+      if (s.text !== x.text) { s.span.textContent = s.text = x.text; s.d.firstChild.textContent = x.icon; }
+      const anchor = a && { ...a, cx:a.nx, cy:a.ny + (a.radius || 0)*.45 };
+      const pos = a && inView(a) && labelPosition(anchor, s.d.offsetWidth || 90, s.d.offsetHeight || 24, placed, W, H, s.slot, 0);
       const ok = !!pos;
-      if (x.to) ctx.onBadgeLayout?.(x.id, ok);
-      if (ok !== s.on) { s.on = ok; s.d.classList.toggle('on', ok); s.d.classList.toggle('live', ok && !reduced && !x.to); }
+      ctx.onBadgeLayout?.(x.id, ok);
+      if (ok !== s.on) { s.on = ok; s.d.classList.toggle('on', ok); }
       if (pos && (pos.x !== s.x || pos.y !== s.y)) {
         s.x = pos.x; s.y = pos.y; s.slot = pos.index;
         s.d.style.transform = `translate3d(${pos.x.toFixed(1)}px,${pos.y.toFixed(1)}px,0) translate(-50%,-50%)`;
@@ -217,11 +285,14 @@ export function createTalkLines(parent, { font = '' } = {}) {
   }
   function clear() { sync([], []); }
   return {
-    el: root, sync, frame, clear,
+    el: root, sync, frame, clear, measure,
     setTheme(dark) { root.dataset.dark = dark ? '1' : '0'; },
     get active() { return links.size > 0 || wantTags.length > 0 || receipts.size > 0; },
     // 调试 / 截图：现在画着几条线、几枚胶囊
-    debug() { return { links: [...links.keys()], says: [...says].filter(([, s]) => s.on).map(([id, s]) => [id, s.text]) }; },
+    debug() {
+      const on = [...says].filter(([, s]) => s.on);
+      return { links: [...links.keys()], says: on.map(([id, s]) => [id, s.text]), tags: on.filter(([, s]) => s.tail).map(([id, s]) => ({ id, text: s.text, kind: s.kind, small: !!s.small, dx: s.ox, dy: s.oy, rect: s.rect, head: s.head })) };
+    },
     dispose() { root.remove(); links.clear(); nodes.clear(); says.clear(); },
   };
 }
@@ -347,6 +418,22 @@ export function createPaperTransfers(scene, { anchor, heading, table, color, sha
     if (!ink.has(mark)) ink.set(mark, paperInk(mark));
     return ink.get(mark);
   }
+  const sheetMaterial = mark => {
+    const mat = new THREE.MeshStandardMaterial({color:'#fffdf9', roughness:.92, side:THREE.DoubleSide, map:texture(mark), transparent:true});
+    mat.onBeforeCompile = paperRim; return mat;
+  };
+  const guideMaterial = from => new THREE.LineDashedMaterial({color:color(from), dashSize:.036, gapSize:.055, transparent:true, opacity:.34, depthWrite:false});
+  const dotMaterial = from => new THREE.MeshBasicMaterial({color:color(from), transparent:true, depthWrite:false});
+  // 每样材质留一件看不见的在场景里：着色器随开场一起编好并一直留着。不然第一张纸起飞时画面会顿一下，以后每飞一张也要重编
+  function keep() {
+    paper ||= foldedPaper(); dot ||= new THREE.SphereGeometry(.0205,8,6); shadowGeometry ||= shadowPatches();
+    const g = new THREE.Group(), t = table(), sheet = new THREE.Mesh(paper, sheetMaterial(''));
+    const guide = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0,1,0)]), guideMaterial('user'));
+    sheet.receiveShadow = true; guide.computeLineDistances();
+    for (const o of [sheet, guide, new THREE.Mesh(dot, dotMaterial('user')), t.rug && paperShadow(shadowGeometry, t)]) if (o) { o.visible = false; g.add(o); }
+    g.name = 'paper-samples'; g.visible = false; scene.add(g); return g;
+  }
+  let samples = null;
   function release(f) {
     scene.remove(f.group);
     for (const child of f.group.children) child.material.dispose();
@@ -461,19 +548,15 @@ export function createPaperTransfers(scene, { anchor, heading, table, color, sha
     }
     else {
       f.dock = heading(p.to); f.table = table();
-      paper ||= foldedPaper(); dot ||= new THREE.SphereGeometry(.0205,8,6);
+      samples ||= keep();
       const mark = p.k === 'challenge' ? '?' : ['agree','answer','summary'].includes(p.k) ? 'check' : '';
-      const mat = new THREE.MeshStandardMaterial({color:'#fffdf9', roughness:.92, side:THREE.DoubleSide, map:texture(mark), transparent:true});
-      mat.onBeforeCompile = paperRim;
-      f.mesh = new THREE.Mesh(paper,mat); f.mesh.scale.setScalar(PAPER_SCALE); f.mesh.receiveShadow = true; f.group.add(f.mesh);
-      if (f.table.rug) { shadowGeometry ||= shadowPatches(); f.shadow = paperShadow(shadowGeometry, f.table); f.group.add(f.shadow); }
+      f.mesh = new THREE.Mesh(paper,sheetMaterial(mark)); f.mesh.scale.setScalar(PAPER_SCALE); f.mesh.receiveShadow = true; f.group.add(f.mesh);
+      if (f.table.rug) { f.shadow = paperShadow(shadowGeometry, f.table); f.group.add(f.shadow); }
       const path = Array.from({length:49}, (_,i) => point(f,i / 48,new THREE.Vector3(),false));
-      f.guide = new THREE.Line(new THREE.BufferGeometry().setFromPoints(path), new THREE.LineDashedMaterial({
-        color:color(p.from), dashSize:.036, gapSize:.055, transparent:true, opacity:.34, depthWrite:false,
-      }));
+      f.guide = new THREE.Line(new THREE.BufferGeometry().setFromPoints(path), guideMaterial(p.from));
       f.guide.computeLineDistances(); f.group.add(f.guide);
       f.trail = Array.from({length:7}, (_,i) => {
-        const m = new THREE.Mesh(dot, new THREE.MeshBasicMaterial({color:color(p.from), transparent:true, depthWrite:false}));
+        const m = new THREE.Mesh(dot, dotMaterial(p.from));
         m.scale.setScalar(1 - i * .095); f.group.add(m); return m;
       });
     }
@@ -570,6 +653,7 @@ export function createPaperTransfers(scene, { anchor, heading, table, color, sha
       for (let i = active.length-1; i >= 0; i--) if (now-active[i].t > windowSecs) { release(active[i]); active.splice(i,1); }
     },
     debug() { return active.map((f) => ({ id:f.id, job:f.job, kind:f.k, from:f.from, to:f.to, phase:f.phase, progress:f.progress, at:(f.badge ? f.b : f.mesh.position)?.toArray() })); },
-    dispose() { clear(); paper?.dispose(); dot?.dispose(); shadowGeometry?.dispose(); for (const tex of ink.values()) tex.dispose(); ink.clear(); },
+    warm() { samples ||= keep(); },
+    dispose() { clear(); if (samples) { scene.remove(samples); for (const o of samples.children) { o.material.dispose(); if (o.isLine) o.geometry.dispose(); } samples = null; } paper?.dispose(); dot?.dispose(); shadowGeometry?.dispose(); for (const tex of ink.values()) tex.dispose(); ink.clear(); },
   };
 }

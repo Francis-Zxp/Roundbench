@@ -26,7 +26,7 @@ description: Roundbench（原名白宫、会商台、White House、백악관）�
 
 ## 用法 B：让两个（或三个）模型自动辩论（适合找选题、方案选择、审阅稿件）
 
-调用 `council_debate`：template 选 选题 / 审阅 / 决策 / 通用。默认甲方是 Codex，乙方是 Claude（订阅），交叉质询 2 轮，由 Claude 主持（主持人只看到"甲、乙"，不知道谁是谁）。a / b 也可以写 `antigravity`；再填 `c`（例如 c=antigravity）就是三方辩论（甲、乙、丙）。进度会出现在任务栏小窗上（是否自动打开面板按用户的设置）。
+调用 `council_debate`：template 选 选题 / 审阅 / 决策 / 通用。默认甲方是 Codex，乙方是 Claude（订阅），交叉质询 2 轮，由 Claude 主持（主持人只看到"甲、乙"，不知道谁是谁）。a / b 也可以写 `antigravity`；再填 `c`（例如 c=antigravity）就是三方辩论（甲、乙、丙）。要让某一席专门论证一边，加 `stances`，例如 `{"a": "pro", "b": "con"}`（正方、反方，中立是 `neutral`，可以只给一部分）；转述时说明立场是分配的，不是那个模型自己的判断。进度会出现在任务栏小窗上（是否自动打开面板按用户的设置）。
 
 完成后调用 启动回执中的整行 `council_result(id=…, receipt=…)`取结论，再加上你自己的评注，并标明哪些是你的意见。结论里附有 OpenAlex 文献核验表，标 ❌ 或 ⚠️ 的文献要提醒用户。
 
@@ -54,6 +54,7 @@ description: Roundbench（原名白宫、会商台、White House、백악관）�
 - 用 strong=true（默认使用 Codex 模型表首位的旗舰模型或 Claude Opus）之前，先告诉用户会更慢、更耗额度。 / Before using strong=true, explain that it takes longer and uses more quota. The default is the first model in the Codex catalog or Claude Opus. / strong=true를 사용하기 전에 시간이 더 걸리고 사용량도 늘어난다고 안내하세요. 기본값은 Codex 모델 목록의 첫 번째 모델 또는 Claude Opus입니다.
 - 被会商的模型不能再发起会商，Roundbench 会拒绝嵌套调用。
 - 取后台结果时照抄启动回执里的整行 `council_result(id=…, receipt=…)`。省略 `receipt` 可以查看结果，保留未读状态。 / Copy the entire result call from the launch receipt. Omitting `receipt` leaves the result unread. / 백그라운드 결과를 받을 때 시작 영수증의 호출 한 줄 전체를 복사하세요. `receipt`를 생략하면 읽지 않은 상태로 유지됩니다。
+- 用户要停下时调用 `council_stop(id=…)`：写完的发言会保留，之后可用 `council resume <编号>` 或在面板里接着跑。`mode=wrapup` 是写完这一轮就总结。停止不是出错，用户没有要求就不要重新提交。 / Use `council_stop(id=…)` when the user asks to stop; finished statements are kept and `council resume <id>` continues the debate. `mode=wrapup` summarizes after the current round. A stop is not an error: do not resubmit unless asked. / 사용자가 중지를 원하면 `council_stop(id=…)`을 호출하세요. 작성된 발언은 보존되며 `council resume <번호>`로 이어갈 수 있습니다. `mode=wrapup`은 이번 라운드가 끝나면 요약합니다. 중지는 오류가 아니므로 요청 없이 다시 제출하지 마세요.
 - 在项目里调用 `council_ask` 或 `council_debate` 时，将 `project_dir` 填成项目根目录的绝对路径，以提供【项目现场】。 / Set `project_dir` to the absolute project root to include project context. / 프로젝트 현황을 전달하려면 `project_dir`에 프로젝트 루트의 절대 경로를 넣으세요.
 - 引用项目改动时给 `council_ask` 传 `ref` 和 `quote`。收到 `changed` 后重新选择原文；Antigravity 的 `copy_only` 结果供复制。 / Pass `ref` and `quote` to `council_ask` for a diff excerpt. Reselect it on `changed`. Copy the excerpt when Antigravity returns `copy_only`. / 변경 사항을 인용하려면 `council_ask`에 `ref`와 `quote`를 전달하세요. `changed`이면 원문을 다시 선택하고, Antigravity가 `copy_only`를 반환하면 발췌문을 복사하세요.
 - 如果报"Roundbench 专用的 Claude 登录还没有完成"，请用户在终端运行一次 `council claude-login`（浏览器授权，任意一个自己的 Claude 订阅账号都行；只影响 Roundbench）。

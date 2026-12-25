@@ -59,21 +59,23 @@ module.exports = async function refinementCases({run, open, json}) {
   for (const mobile of [false, true]) await run((mobile ? '触屏更多' : '鼠标与键盘') + ' · 气泡底部和统计布局', async () => {
     const {page} = await open('', {mobile, gallery:true});
     if (mobile) await page.click('#goHome');
+    await page.waitForSelector('[data-ov=stats]');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#pane')).transform === 'none');
+    await page.click('[data-ov=stats]');
     await page.waitForSelector('.ov4-n');
-    await page.$eval('#homeStats', el => { el.open = true; });
     const counts = await page.$$eval('.ov4-n', els => {
       const rows = new Map();
       for (const el of els){ const y = Math.round(el.getBoundingClientRect().top); rows.set(y, (rows.get(y)||0)+1); }
       return [...rows.values()];
     });
     assert.deepEqual(counts, mobile ? [2,2,1] : [5]);
-    assert.ok(await page.$('#homeStats summary svg'));
+    assert.deepEqual(await page.$$eval('[data-ov]', els => els.map(el => [el.dataset.ov, el.getAttribute('aria-pressed')])), [['feed','false'],['stats','true']]);
     await page.waitForSelector('[data-iso] svg text');
     assert.doesNotMatch(await page.$eval('[data-iso]', el=>el.textContent), /undefined|Invalid Date/);
     const topic = await page.evaluate(() => [...M.topics.values()].find(t => t.name === '小车装配实验').key);
     await page.evaluate(key => select({type:'topic',key,pk:''},true),topic);
     await page.waitForSelector('.turn .msg-ai .ask-again');
-    const earlier = await page.$('.msg-ai .bubble-foot:has(.ask-quiet)'), last = await page.$('.turn:last-child .msg-ai .bubble-foot');
+    const earlier = await page.$('.msg-ai .bubble-foot:has(.ask-quiet)'), last = await page.$('.turn:not(:has(~ .turn)) .msg-ai .bubble-foot');
     assert.ok(earlier && last && await last.$('.ask-again:not(.ask-quiet)'));
     assert.equal(await page.$('.result-actions .ask-again'), null);
     await earlier.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
@@ -121,7 +123,7 @@ module.exports = async function refinementCases({run, open, json}) {
     const turn = '.turn[data-rid="' + row.id + '"]';
     await page.waitForSelector(turn + ' .typing-t');
     assert.equal(await page.$eval(turn+' .msg-me .bubble-body', el=>el.innerText.trim()),row.question);
-    for (const [lang,n,word] of [['zh',1,'排队中 · 前面还有 1 个'],['en',3,'Queued · 3 ahead'],['ko',0,'대기 중 · 앞에 0개']]){
+    for (const [lang,n,word] of [['zh',1,'排队 · 前面 1 个'],['en',3,'Queued · 3 ahead'],['ko',0,'대기 중']]){
       await page.evaluate(({id,lang,n}) => {D.jobs.find(r=>r.id===id).queue={ahead:n}; setLang(lang); renderAll();}, {id:row.id,lang,n});
       await page.waitForFunction((turn,word)=>document.querySelector(turn+' .typing-t')?.textContent===word,{},turn,word);
       assert.equal(await page.evaluate(id=>hallState().jobs.find(j=>j.id===id).queue.ahead,row.id),n);
@@ -137,11 +139,12 @@ module.exports = async function refinementCases({run, open, json}) {
     await page.waitForFunction(() => HALL?.debugState().some(c=>c.id==='codex' && c.goal?.startsWith('queue:') && c.prop==='note'), {timeout:30000});
     const queued = await page.evaluate(()=>M.running.find(r=>r.queue).id);
     const card = '.hall3d-board-controls button[data-job="'+queued+'"]';
-    assert.match(await page.$eval(card,b=>b.textContent), /前面还有 1 个/);
+    assert.match(await page.$eval(card,b=>b.textContent), /排队 · 前面 1 个/);
     const links=await page.$$eval('.cast[data-eng="codex"] .office-link',list=>list.map(el=>el.title));
     assert.equal(new Set(links).size,2);
+    await page.waitForFunction(()=>performance.getEntriesByName('hall:first-frame').length,{timeout:30000});   // 着色器还在编译时小屋不走帧，议题板不会换
     await page.evaluate(id=>{const r=D.jobs.find(r=>r.id===id);r.queue.ahead=0;renderAll();HALL.update();},queued);
-    await page.waitForFunction(sel=>document.querySelector(sel)?.textContent.includes('前面还有 0 个'),{},card);
+    await page.waitForFunction(sel=>/排队( · 前面 0 个)?$/.test(document.querySelector(sel)?.textContent.trim()||''),{},card);
     await page.evaluate(id=>{const r=D.jobs.find(r=>r.id===id);r.state='running';delete r.queue;renderAll();HALL.update();},queued);
     await page.waitForFunction(()=>HALL.debugState().some(c=>c.id==='codex' && c.goal==='seat' && !c.prop),{timeout:20000});
   });

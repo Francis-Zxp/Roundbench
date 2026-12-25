@@ -271,24 +271,41 @@ def guest_member(mid, taken=()):
 
 
 def read_guests(d, now):
-    """面板数据里 guests 说在干活的访客：[{id, topic, since, count}]，同一位多份交接合成一条（取最早交出的那份）。
-    旧数据没有 guests、格式不对、不认得的、时间在未来或超过一小时的都忽略。"""
+    """面板数据里 guests 说在外面的访客：[{id, state, topic, since, count, job, ...}]，同一位多份交接合成一条（writing 优先，其次最早交出的）。
+    state：out（只知道交出去了，静止的信封）、writing（回答文件在变，才流动）；late（交出超过 60 分钟）不再留位置。
+    旧版数据的 working 当作 writing（那时超过一小时就不再列）。旧数据没有 guests、格式不对、不认得的、时间在未来的都忽略。"""
     found = {}
     for g in d.get('guests') if isinstance(d.get('guests'), list) else ():
-        if not isinstance(g, dict) or g.get('id') not in GUESTS or g.get('state') != 'working':
+        if not isinstance(g, dict) or g.get('id') not in GUESTS or g.get('state') not in ('out', 'writing', 'working'):
             continue
         since = g.get('since')
-        if type(since) not in (int, float) or not math.isfinite(since) or since <= 0 or since > now + 5 or now - since > GUEST_SECONDS:
+        if type(since) not in (int, float) or not math.isfinite(since) or since <= 0 or since > now + 5:
             continue
+        legacy = g['state'] == 'working'
+        if legacy and now - since > GUEST_SECONDS:
+            continue
+        state = 'out' if g['state'] == 'out' else 'writing'
         topic = ' '.join(str(g.get('topic') or '').split())[:60]
-        item = found.get(g['id'])
-        if item is None:
-            found[g['id']] = {'id': g['id'], 'topic': topic, 'since': since, 'count': 1, 'job': g.get('job')}
-        else:
-            item['count'] += 1
-            if since < item['since']:
-                item.update(topic=topic, since=since, job=g.get('job'))
-    return list(found.values())
+        found.setdefault(g['id'], []).append({'id': g['id'], 'state': state, 'topic': topic, 'since': since, 'job': g.get('job'),
+                                              'seen': live_time(g.get('seen'), now), 'handoff': g.get('handoff'), 'from': g.get('from')})
+    # 同一位的多份交接合成一条：正在写的优先，其次最早交出的；count 是份数
+    return [dict(min(rows, key=lambda r: (r['state'] != 'writing', r['since'])), count=len(rows)) for rows in found.values()]
+
+
+def guest_state(g):
+    """访客画成什么样：回答文件在变才算在写，只是交出去了就是静止的信封。"""
+    return 'run' if g['state'] == 'writing' else 'out'
+
+
+def read_returns(d, now):
+    """面板数据里的 returns：Muse（或别的访客）带回的记录。只留格式对的、最近 30 条；失败的带 fail。"""
+    out = []
+    for r in d.get('returns') if isinstance(d.get('returns'), list) else ():
+        if (isinstance(r, dict) and isinstance(r.get('id'), str) and r['id'] and r.get('from') in GUESTS and isinstance(r.get('key'), str)
+                and r['key'] and live_time(r.get('t'), now)):
+            out.append({'id': r['id'], 'from': r['from'], 'key': r['key'], 'topic': ' '.join(str(r.get('topic') or '').split())[:60],
+                        't': r['t'], 'to': r.get('to'), 'u': bool(r.get('u')), 'fail': r['fail'] if isinstance(r.get('fail'), str) and r['fail'] else None})
+    return sorted(out, key=lambda r: -r['t'])[:30]
 
 
 def name_of(e):
@@ -414,15 +431,36 @@ TEXT = {
 }
 for lang, label in zip(('zh', 'en', 'ko'), ('待查看 {n} 项', '{n} to review', '확인할 결과 {n}건')):
     TEXT[lang]['unread.review'] = label
+# v4.12：词和 面板素材/状态.js 一致（阶段、席位、交出去的人、数量）
+for lang, row in zip(LANGS, (
+        dict(zip(('result.stopped', 'result.unknown', 'toast.stopped', 'toast.unknown', 'state.sent', 'state.fail', 'state.verify', 'state.out',
+                  'say.round', 'say.solo', 'say.summary', 'say.wait_check', 'line.round', 'line.opening', 'line.mod', 'line.review', 'state.review', 'say.review',
+                  'card.running', 'card.queued', 'card.out', 'quiet', 'pace', 'toast.returned', 'toast.return_failed', 'strip.sent', 'strip.fail'),
+                 ('已停止', '待核实', '会商已停止', '待核实', '已交稿', '没答上', '核验', '已交出',
+                  '质询 {n}', '独立作答', '总结', '等核验', '质询 {n}', '独立作答', '总结', '核验', '核验', '核验',
+                  '{n} 进行', '{n} 排队', '{n} 交出', '{t}没动静', '照这样，{t} 用完', 'Muse 带回了', 'Muse 没有收回', '已交稿', '没答上'))),
+        dict(zip(('result.stopped', 'result.unknown', 'toast.stopped', 'toast.unknown', 'state.sent', 'state.fail', 'state.verify', 'state.out',
+                  'say.round', 'say.solo', 'say.summary', 'say.wait_check', 'line.round', 'line.opening', 'line.mod', 'line.review', 'state.review', 'say.review',
+                  'card.running', 'card.queued', 'card.out', 'quiet', 'pace', 'toast.returned', 'toast.return_failed', 'strip.sent', 'strip.fail'),
+                 ('Stopped', 'Unconfirmed', 'Session stopped', 'Unconfirmed', 'Submitted', 'No answer', 'Source check', 'Handed over',
+                  'Round {n}', 'Opening', 'Summary', 'Waiting for source check', 'Round {n}', 'Opening', 'Summary', 'Source check', 'Source check', 'Source check',
+                  '{n} running', '{n} queued', '{n} handed over', 'Quiet for {t}', 'Gone by {t}', 'Muse brought it back', 'Muse: not collected', 'Sent', 'Failed'))),
+        dict(zip(('result.stopped', 'result.unknown', 'toast.stopped', 'toast.unknown', 'state.sent', 'state.fail', 'state.verify', 'state.out',
+                  'say.round', 'say.solo', 'say.summary', 'say.wait_check', 'line.round', 'line.opening', 'line.mod', 'line.review', 'state.review', 'say.review',
+                  'card.running', 'card.queued', 'card.out', 'quiet', 'pace', 'toast.returned', 'toast.return_failed', 'strip.sent', 'strip.fail'),
+                 ('중지됨', '확인 필요', '회의 중지됨', '확인 필요', '제출함', '답변 실패', '출처 확인', '인계함',
+                  '질의 {n}', '독립 답변', '요약', '출처 확인 대기', '질의 {n}', '독립 답변', '요약', '출처 확인', '출처 확인', '출처 확인',
+                  '{n} 진행', '{n} 대기', '{n} 인계', '{t}째 조용함', '이대로면 {t} 소진', 'Muse가 답을 가져왔어요', 'Muse: 가져오지 못함', '제출', '실패'))))):
+    TEXT[lang].update(row)
 CN_NUM = {2: '两', 3: '三', 4: '四', 5: '五', 6: '六', 7: '七', 8: '八'}
 
-TEXT['zh'].update({'data.failed': '任务数据不可用', 'data.last': '上次成功读取于 {t}', 'card.queued': '排队 {n} 项',
+TEXT['zh'].update({'data.failed': '任务数据不可用', 'data.last': '上次成功读取于 {t}',
                    'config.failed': '设置读取失败',
                    'save.position': '位置未保存', 'save.lang': '语言未保存', 'save.autohide': '自动隐藏设置未保存', 'open.failed': '面板未打开'})
-TEXT['en'].update({'data.failed': 'Task data unavailable', 'data.last': 'Last read at {t}', 'card.queued': '{n} queued',
+TEXT['en'].update({'data.failed': 'Task data unavailable', 'data.last': 'Last read at {t}',
                    'config.failed': 'Settings unavailable',
                    'save.position': 'Position not saved', 'save.lang': 'Language not saved', 'save.autohide': 'Auto-hide not saved', 'open.failed': 'Panel unavailable'})
-TEXT['ko'].update({'data.failed': '작업 데이터를 읽을 수 없음', 'data.last': '마지막으로 읽은 시각 {t}', 'card.queued': '대기열 {n}건',
+TEXT['ko'].update({'data.failed': '작업 데이터를 읽을 수 없음', 'data.last': '마지막으로 읽은 시각 {t}',
                    'config.failed': '설정을 읽을 수 없음',
                    'save.position': '위치 저장 실패', 'save.lang': '언어 저장 실패', 'save.autohide': '자동 숨기기 저장 실패', 'open.failed': '패널을 열 수 없음'})
 
@@ -479,6 +517,9 @@ class LiveActivity:
     def update(self, jobs, running, now):
         new_flows = []
         working = {j['id'] for j in running if j.get('state') == 'running' and debate_phase(j)[0] != 'verify'}
+        # 后端说这一席已经交稿、没答上、在等的，就不再有「正在做什么」，哪怕 60 秒内还留着它最后一条活动
+        writers = {j['id']: {s['id'] for s in now_of(j)['seats'] if isinstance(s, dict) and s.get('state') == 'write'}
+                   for j in running if now_of(j)}
         self.by_member = {}
         for jid in self.rows.keys() - jobs.keys():
             del self.rows[jid], self.previous[jid], self.flow_ids[jid]
@@ -525,7 +566,7 @@ class LiveActivity:
                     if k != 'think':
                         rows.append(row)
                 current[seat] = row
-                if jid in working and now - t <= 60 and (e not in self.by_member or t >= self.by_member[e][1]):
+                if jid in working and now - t <= 60 and (jid not in writers or e in writers[jid]) and (e not in self.by_member or t >= self.by_member[e][1]):
                     self.by_member[e] = (k, t, label)
             self.previous[jid] = current
             self.rows[jid] = sorted(rows, key=lambda row: row[0])[-5:]
@@ -1078,6 +1119,12 @@ def _read_panel_source(now, index_stamp=None):
     return data, PREVIEW
 
 
+def thread_target(job):
+    """Muse 等访客的话题：guests 里的 job 是 topic-<话题键>，不是记录编号，要用 #thread= 打开。"""
+    key = job[6:] if isinstance(job, str) and job.startswith('topic-') else ''
+    return '#thread=' + quote(key, safe='') if record_id_ok(key) else None
+
+
 def record_id_ok(jid):
     return (isinstance(jid, str) and bool(jid) and os.path.basename(jid) == jid
             and not jid.endswith(('.', ' ')) and ':' not in jid and '\0' not in jid)
@@ -1263,16 +1310,20 @@ def save_placement(slot):
 
 
 # ---------------------------------------------------------------- 现在谁在干活（和面板的 stageStates 同一个规则）
-PRI = {'idle': 0, 'sleep': 0, 'off': 0, 'done': 1, 'error': 1, 'wait': 2, 'review': 3, 'think': 4, 'mod': 4, 'run': 5}
-RESULT_WORDS = ('error', 'interrupted', 'unknown', 'done')    # 结束的几种结果，出错排在最前（文字见 result.* 词条）
-STATES = ('idle', 'sleep', 'off', 'wait', 'review', 'think', 'mod', 'run', 'done', 'error')
+PRI = {'idle': 0, 'sleep': 0, 'off': 0, 'done': 1, 'error': 1, 'out': 1.5, 'wait': 2, 'fail': 2.2, 'sent': 2.5, 'review': 3, 'verify': 3,
+       'think': 4, 'mod': 4, 'run': 5}
+# 会商结束的几种结果，出错排在最前（文字见 result.* 词条）。unknown 是小窗自己的「待核实」，其余四种和 council.ENDED 一样
+ENDED = ('done', 'error', 'interrupted', 'stopped')   # 不会再变的状态；测试保证它和 council.ENDED 一致（这里不导入 council，它很占内存）
+RESULT_WORDS = ('error', 'interrupted', 'stopped', 'unknown', 'done')
+ALERTS = ('error', 'interrupted')    # 要立刻提醒的结果；stopped 是用户自己按的停止，不提醒
+STATES = ('idle', 'sleep', 'off', 'wait', 'review', 'think', 'mod', 'run', 'done', 'error', 'sent', 'fail', 'verify', 'out')
 WORKING = ('run', 'think', 'mod', 'review')
 
 
 def state_word(st):
     if st == 'unavailable':
         return tr('data.failed')
-    if st in ('unknown', 'interrupted'):
+    if st in ('unknown', 'interrupted', 'stopped'):
         return result_word(st)
     return tr('state.' + st) if st in STATES else str(st)
 
@@ -1309,7 +1360,11 @@ def current_job(j):
         if 'verify_counts' not in merged and all(type(counts.get(k)) is int for k in ('done', 'total')):
             merged['verify_counts'] = counts
     if merged.get('state') in ('queued', 'running') and (merged.get('stale_reason') or merged.get('stale')):
-        return dict(merged, state='interrupted' if merged.get('stale_reason') == 'exited' else 'unknown')
+        merged = dict(merged, state='interrupted' if merged.get('stale_reason') == 'exited' else 'unknown')
+        merged.pop('now', None)
+        return merged
+    if merged.get('state') in ('queued', 'running') and not PREVIEW:
+        merged = attach_now(merged, st, j['id'])
     return merged
 
 
@@ -1337,7 +1392,7 @@ def awaiting_statements(job):
     return [e for e, count in pending.items() if count] if pending else job.get('engines') or []
 
 
-def stage(d, say=None, agents=None, now=None):
+def stage(d, say=None, agents=None, now=None, extra=None):
     """返回每位成员的状态、进行中的会商、按任务编号索引的其余结果；say 里写上每位此刻在做什么（和面板同样的说法，按当前语言）。
     agents：要显示的成员 id（默认按面板数据里的 agents，没有就是三位）。"""
     agents = tuple(agents) if agents else tuple(m['id'] for m in roster(d.get('agents')))
@@ -1374,13 +1429,68 @@ def stage(d, say=None, agents=None, now=None):
             job = dict(job, verify_counts={})
         if 'flow' in job:
             job = dict(job, flow=list(valid_flows(job['flow'], now)))
+        # 摘要还写着进行中，后端的 now 已经说它结束了（中断、停止）或拿不准：按 now 的说法，不再画成在跑
+        n = now_of(job)
+        if n and job['state'] in ('queued', 'running') and n.get('state') in (*ENDED, 'unknown'):
+            job = dict(job, state=n['state'])
         jobs.append(job)
     running = [j for j in jobs if j['state'] in ('queued', 'running')]
     outcomes = {j['id']: j for j in jobs if j['state'] not in ('queued', 'running')}
-    return active_states(running, agents, {} if say is None else say), running, outcomes
+    return active_states(running, agents, {} if say is None else say, extra, now), running, outcomes
+
+
+QUIET_AFTER = 90.0     # 秒：写稿的席位这么久没有任何活动就放慢、写出多久没动静（和 状态.js 的 QUIET 一致）
+PACE_EARLY = .05       # 刚重置不到 5% 的时间，用量太少，不预测（和 视图/额度.js 一致）
+
+
+def now_of(job):
+    """后端算好的「谁在做什么」（council.job_now）。没有的（旧记录）返回 None：小窗不再自己推断。"""
+    n = job.get('now') if isinstance(job, dict) else None
+    return n if isinstance(n, dict) and n.get('v') == 1 and isinstance(n.get('seats'), list) else None
+
+
+def attach_now(job, st, jid):
+    """正式版：用磁盘上的 job.json / status / live.json 现算一份 now，挂在摘要里的这一场上。试用版用服务算好的。"""
+    if PREVIEW or not record_id_ok(jid):
+        return job
+    try:
+        base = record_json(jid, 'job.json')
+        if not base:       # 没有 job.json 的老记录：后端也没法算，按记录自己写的状态画最简单的样子
+            return job
+        found = council.job_now(base, st, record_json(jid, 'live.json') or None, os.path.join(REC_DIR, jid))
+    except Exception:
+        debug_log('算 now')
+        return job
+    return dict(job, now=found) if isinstance(found, dict) else job
+
+
+def seat_quiet(seat, wall):
+    """这一席多少秒没动静（只有在写时才算）；不到 90 秒是 0。"""
+    if seat.get('state') != 'write':
+        return 0
+    stamp = max(live_time(seat.get('seen')), live_time(seat.get('since')))
+    return wall - stamp if stamp and wall - stamp > QUIET_AFTER else 0
+
+
+def span_text(sec):
+    """一段时间怎么说：5 分钟、1 小时 15 分（和 状态.js 的 span 一致）。"""
+    m = max(1, round(max(0, sec) / 60))
+    h, r = divmod(m, 60)
+    d = h // 24
+    if d >= 2:
+        return {'zh': f'{d} 天', 'en': f'{d} days', 'ko': f'{d}일'}[LANG]
+    if h:
+        return ({'zh': f'{h} 小时 {r} 分', 'en': f'{h} h {r} min', 'ko': f'{h}시간 {r}분'} if r else
+                {'zh': f'{h} 小时', 'en': f'{h} h', 'ko': f'{h}시간'})[LANG]
+    return {'zh': f'{m} 分钟', 'en': f'{m} min', 'ko': f'{m}분'}[LANG]
 
 
 def debate_phase(job):
+    n = now_of(job)
+    if n and n.get('phase') in ('open', 'cross', 'summary', 'verify'):
+        number = n.get('round')
+        return ({'open': 'round', 'cross': 'round', 'summary': 'summary', 'verify': 'verify'}[n['phase']],
+                number if n['phase'] == 'cross' and type(number) is int and number > 0 else None)
     detail = job.get('progress_detail')
     if isinstance(detail, dict) and detail.get('stage') in ('verify', 'summary', 'round', 'partial'):
         number = detail.get('round')
@@ -1410,8 +1520,54 @@ def strip_activity(kind):
     return tr('strip.search' if kind == 'search' else 'live.' + kind)
 
 
-def active_states(running, agents, say):
+def now_states(r, n, put, extra, wall):
+    """后端的 now 怎么画成每位成员：在写 → 动；已交稿、没答上、等候 → 静止。席位按 seat 对应，同一位可以占两席。"""
+    seats = [s for s in n['seats'] if isinstance(s, dict) and isinstance(s.get('id'), str)]
+    phase, number = n.get('phase'), n.get('round')
+    verify = n.get('verify') if isinstance(n.get('verify'), list) and len(n['verify']) == 2 else None
+    answer = next((s for s in seats if s.get('role') == 'answer'), None)
+    if answer:                                   # 单问：被问的在答，提问的在等
+        sst = answer.get('state')
+        put(answer['id'], {'write': 'run', 'done': 'sent', 'fail': 'fail'}.get(sst, 'wait'),
+            {'write': tr('say.answering'), 'done': state_word('sent'), 'fail': state_word('fail')}.get(sst, tr('say.starting') if sst == 'start' else ''))
+        if sst == 'start':
+            extra['starting'].add(answer['id'])
+        if sst == 'write' and (q := seat_quiet(answer, wall)):
+            extra['quiet'][answer['id']] = q
+        asker = next((s for s in seats if s.get('role') == 'ask'), None)
+        if asker and asker['id'] != answer['id']:
+            put(asker['id'], 'wait', tr('say.wait_for', name=name_of(answer['id'])))
+        return
+    for s in seats:
+        e, sst, role = s['id'], s.get('state'), s.get('role')
+        if sst == 'write':
+            put(e, 'mod' if role == 'mod' else 'think',
+                tr('say.summary') if role == 'mod' else tr('say.round', n=number if type(number) is int and number > 0 else 1) if phase == 'cross' else tr('say.solo'))
+            if q := seat_quiet(s, wall):
+                extra['quiet'][e] = q
+        elif sst == 'done':
+            put(e, 'sent', state_word('sent'))
+        elif sst == 'fail':
+            put(e, 'fail', state_word('fail'))
+        elif sst == 'start':
+            put(e, 'wait', tr('say.starting'))
+            extra['starting'].add(e)
+        elif phase == 'verify':
+            if role == 'mod':
+                text = f'{verify[0]}/{verify[1]}' if verify and all(type(v) is int and v >= 0 for v in verify) else ''
+                put(e, 'verify', ' '.join(filter(None, (tr('say.review'), text))))
+                if text:
+                    extra['verify'][e] = text
+            else:
+                put(e, 'wait', tr('say.wait_check'))
+        else:
+            put(e, 'wait', tr('say.wait_mod') if phase == 'summary' else tr('say.stand_by'))
+
+
+def active_states(running, agents, say, extra=None, wall=None):
     S, queued = dict.fromkeys(agents, 'idle'), set()
+    extra = {'starting': set(), 'quiet': {}, 'verify': {}} if extra is None else extra
+    wall = time.time() if wall is None else wall
     def put(e, st, word):
         if e in S and PRI[st] >= PRI[S[e]]:
             S[e] = st
@@ -1427,6 +1583,9 @@ def active_states(running, agents, say):
             if e in S and S[e] != 'wait' or e in queued:   # 已经在等一场正在进行的：先说那一场，排队的在卡片里数
                 queued.add(e)
                 put(e, 'wait', queue_word(r))
+            continue
+        if (n := now_of(r)) and n.get('state') != 'queued':
+            now_states(r, n, put, extra, wall)
             continue
         if r.get('kind') == 'ask':
             s, t = ask_parties(r)
@@ -1476,20 +1635,23 @@ def merge_live_roles(info, now):
     def with_flow(job):
         snapshot = live.get(job['id'])
         if snapshot:
-            return dict(job, flow=list(valid_flows(snapshot.get('flow'), now)))
+            job = dict(job, flow=list(valid_flows(snapshot.get('flow'), now)))
+            if now_of(snapshot):      # 预览服务每次现算一份，比面板数据里的那份新
+                job['now'] = snapshot['now']
         return job
     running = [with_flow(j) for j in info['running']]
     outcomes = {jid: with_flow(j) for jid, j in info['outcomes'].items()}
     info.update(running=running, outcomes=outcomes, recent=[outcomes[j['id']] for j in info.get('recent', ())])
     if running:
-        say = {}
-        states = active_states(running, info.get('agents', ENGINES), say)
+        say, extra = {}, {'starting': set(), 'quiet': {}, 'verify': {}}
+        states = active_states(running, info.get('agents', ENGINES), say, extra, now)
+        info.update(quiet=extra['quiet'], verify=extra['verify'])
         if info.get('ag_start'):
             states['antigravity'], say['antigravity'] = info['S']['antigravity'], info['ag_start']
         elif info.get('S', {}).get('antigravity') == 'off' and states.get('antigravity') == 'idle':
             states['antigravity'] = 'off'
         for gid, g in (info.get('guests') or {}).items():      # 访客的状态不来自会商任务，重算时带过去
-            states[gid], say[gid] = 'run', g['topic']
+            states[gid], say[gid] = guest_state(g), g['topic']
         info.update(S=states, say=say)
 
 
@@ -1577,7 +1739,8 @@ def published_windows(view, now):
             except (ValueError, OverflowError, OSError):
                 continue
             row = _win(name or tr(key + '.short'), name or tr(key), used, w.get('reset') if finite_number(w.get('reset')) else None)
-            rows.append(dict(row, k=kind, left=100-used, at=stamp, historical=historical))
+            rows.append(dict(row, k=kind, left=100-used, at=stamp, historical=historical, ts=w['at'],
+                         len=w['len'] if finite_number(w.get('len')) and w['len'] > 0 else None))
     return windows
 
 
@@ -1626,6 +1789,41 @@ def quota_windows(d, now=None):
         choices.append(((not valid, stale, expired, key != 'model', value if valid else 1), row))
     out['antigravity'] = [min(choices, key=lambda item: item[0])[1]]
     return out
+
+
+def time_left(w, now):
+    """这个额度窗口的时间还剩多少（0–1）；不知道窗口多长、什么时候重置就是 None。和 面板素材/视图/额度.js 的 timeLeft 一样。"""
+    length, reset = w.get('len'), w.get('reset')
+    if finite_number(length) and length > 0 and finite_number(reset) and reset > now and reset - now <= length * 1.02:
+        return min(1.0, (reset - now) / length)
+    return None
+
+
+def gone_at(w, now):
+    """按读数那一刻的平均速度，什么时候用完（秒）；重置前用不完、刚重置不到 5% 的时间、读数太旧都是 0。和 额度.js 的 gone 一样。"""
+    if w.get('historical') or time_left(w, now) is None:
+        return 0
+    used, stamp, length, reset = w.get('used'), w.get('ts'), w['len'], w['reset']
+    if not (finite_number(used) and used > 0) or used >= 100 or not finite_number(stamp):
+        return 0
+    run = length - (reset - stamp)
+    if run < length * PACE_EARLY or run > length:
+        return 0
+    at = stamp + run * (100 - used) / used
+    return at if now < at < reset else 0
+
+
+def pace_text(w, now):
+    """照这样什么时候用完；不会用完就什么都不写。"""
+    t = gone_at(w, now)
+    if not t:
+        return ''
+    try:
+        a, b = time.localtime(t), time.localtime(now)
+    except (OSError, ValueError, OverflowError):   # 坏数据：几千年以后的重置时间
+        return ''
+    clock = f'{a.tm_hour:02d}:{a.tm_min:02d}'
+    return tr('pace', t=clock if a[:3] == b[:3] else f"{tr('week')[a.tm_wday]} {clock}")
 
 
 def quota_history(row):
@@ -1738,6 +1936,10 @@ def job_line(r, now):
         counts = r.get('verify_counts') or {}
     done, total = counts.get('done'), counts.get('total')
     count = f'{done}/{total}' if type(done) is int and type(total) is int and 0 <= done <= total else ''
+    if phase == 'verify' and (n := now_of(r)) and isinstance(n.get('verify'), list) and len(n['verify']) == 2 and all(type(v) is int and v >= 0 for v in n['verify']):
+        count = f"{n['verify'][0]}/{n['verify'][1]}"
+    elif phase != 'verify' and now_of(r):
+        count = ''              # 「1/2」读成两轮里的第一轮，其实是两位里一位交稿；谁交了稿在成员那一行看（已交稿 / 在写）
     if phase == 'verify':
         if not count:
             fraction = re.search(r'\d+\s*/\s*\d+', r.get('progress') or '')
@@ -2621,12 +2823,13 @@ class Bar:
         members = roster(d.get('agents') if isinstance(d.get('agents'), list) and d.get('agents') else self.prefs_agents)
         agents = tuple(m['id'] for m in members)
         say = {}
-        S, running, outcomes = stage(d, say, agents, now)
-        # 访客在干活：排在席位后面多一个图标，和别人干活时同一套样式；收回后下一次读就没有了
+        extra = {'starting': set(), 'quiet': {}, 'verify': {}}
+        S, running, outcomes = stage(d, say, agents, now, extra)
+        # 访客：writing 才流动（和别人干活时同一套样式）；out 只是静止的信封；late 不留位置；收回后下一次读就没有了
         guests = [g for g in read_guests(d, now) if g['id'] not in agents]
         for g in guests:
             members.append(guest_member(g['id'], {m['species'] for m in members}))
-            S[g['id']], say[g['id']] = 'run', g['topic']
+            S[g['id']], say[g['id']] = guest_state(g), g['topic']
         agents = tuple(m['id'] for m in members)
         names = dict(NAMES)
         names.update((m['id'], m['name']) for m in members)
@@ -2684,8 +2887,13 @@ class Bar:
                 'generated': d.get('generated'), 'read_at': now, 'agents': agents, 'members': {m['id']: m for m in members}, 'lang': LANG}
         if guests:
             info['guests'] = {g['id']: g for g in guests}
+        info['returns'] = read_returns(d, now)
+        if extra['quiet']:
+            info['quiet'] = extra['quiet']
+        if extra['verify']:
+            info['verify'] = extra['verify']
         if 'antigravity' in S:
-            if ag.get('starting') or any(j.get('ag_starting') for j in running):
+            if ag.get('starting') or 'antigravity' in extra['starting'] or any(j.get('ag_starting') for j in running):
                 info['avail'].pop('antigravity', None)
                 S['antigravity'] = 'wait'
                 info['ag_start'] = say['antigravity'] = tr('say.starting')
@@ -3097,7 +3305,8 @@ class Bar:
             return
         if store is ...:
             store = self.seen_store()
-        current = {j['id']: j for j in self.results} if now < self.done_until or self.reading_notice() or (self.toast or {}).get('deferred') else {}
+        current = {j['id']: j for j in self.results} if (now < self.done_until or self.reading_notice() or getattr(self, 'notice_queue', ())
+                                                          or (self.toast or {}).get('deferred')) else {}
         pending = []
         for j in changes:
             jid = j['id']
@@ -3112,10 +3321,17 @@ class Bar:
             order = [j['id'] for j in sorted(self.results, key=lambda j: RESULT_WORDS.index(j['state']))]
             queue = [jid for jid in getattr(self, 'notice_queue', ()) if jid in current]
             queue.extend(jid for jid in order if jid in pending and jid not in queue)
+            if self.toast and self.toast.get('ret') and (now < self.toast['until'] or self.reading_notice() or self.toast.get('deferred')):
+                self.notice_queue = queue     # 「Muse 带回了」还没走完：会商的结果排在它后面，不顶掉它
+                self.update_badges()
+                return
             if previous in current and queue and not self.reading_notice() and RESULT_WORDS.index(current[queue[0]]['state']) < RESULT_WORDS.index(current[previous]['state']):
                 if previous not in queue:
                     queue.append(previous)
                 previous = None
+            if not pending and previous not in current:    # 没有新的没看过的结果（只是已看过的又变了）：不再弹一次提示条、不重播庆祝
+                self.update_badges()
+                return
             first = previous if previous in current else queue.pop(0) if queue else order[0]
             self.notice_queue = [jid for jid in queue if jid != first]
             self.announce(now, fresh=first != previous, jid=first)
@@ -3178,7 +3394,7 @@ class Bar:
                 recipient = (delivery or as_dict(job.get('delivery'))).get('to')
                 to_user = recipient == 'user' if recipient else previous_item.get('to_user', False)
                 to_ai = recipient != 'user' if recipient else previous_item.get('to_ai', False)
-                alert = job['state'] in ('error', 'interrupted')
+                alert = job['state'] in ALERTS
                 if alert and not (to_user or to_ai):   # 进程退出等情况没有交付事件，仍由提问方签收
                     to_ai = ask_parties(job)[0] != 'user'
                 unread.append((str(job.get('finished') or job.get('updated') or job.get('started') or ''),
@@ -3298,6 +3514,49 @@ class Bar:
                 if e in agents:
                     self.done_set.setdefault(e, mark)
 
+    def update_returns(self, info, now):
+        """Muse 带回了（或没能收回）：弹一条提示条。第一次读到的不算（只记下），之后出现的新条目才弹。"""
+        if info.get('data_error') or info.get('loading'):
+            return
+        rows = info.get('returns') or ()
+        known = getattr(self, 'returns_known', None)
+        self.returns_known = {r['id'] for r in rows} | (known or set())
+        if known is None:
+            return
+        fresh = sorted((r for r in rows if r['id'] not in known), key=lambda r: r['t'])
+        if fresh:
+            self.return_queue = [*getattr(self, 'return_queue', ()), *fresh][-5:]
+
+    def pump_returns(self, now):
+        queue = getattr(self, 'return_queue', None)
+        if not queue or getattr(self, 'notice_queue', None):
+            return
+        if self.toast and (now < self.toast['until'] or self.toast.get('deferred') or self.reading_notice()):
+            return
+        self.announce_return(queue.pop(0), now)
+
+    def announce_return(self, r, now):
+        fail = bool(r.get('fail'))
+        status = tr('toast.return_failed' if fail else 'toast.returned')
+        title = ' · '.join(filter(None, (status, r.get('topic'))))
+        self.toast = {'deferred': self.reading_details(), 'title': title, 'text': title, 'status': status, 'state': 'error' if fail else 'done', 'more': 1,
+                      'tone': 'bad' if fail else 'ok', 'engine': r['from'], 'anchor': r['to'] if r.get('to') in self.agents else None, 'id': '',
+                      'target': '#thread=' + quote(r['key'], safe=''), 'ret': r['id'], 'until': now + TOAST_HOLD}
+        self.last_sig = None
+
+    def mark_return(self, rid):
+        """点开了「Muse 带回了」：把这条带回按编号标为已读（本机、不阻塞界面）。"""
+        def run():
+            try:
+                if PREVIEW:
+                    check_preview()
+                    preview_request('/api/seen', {'ids': [rid], 'by': 'widget'})
+                else:
+                    council.mark_seen([rid], 'widget')
+            except Exception:
+                debug_log('标记带回已读')
+        threading.Thread(target=run, daemon=True).start()
+
     def announce(self, now, fresh, jid=None):
         self.update_badges()
         agents = self.agents
@@ -3308,7 +3567,7 @@ class Bar:
         until = now + TOAST_HOLD if fresh or not self.toast else self.toast['until']
         deferred = self.reading_details() or (not fresh and (self.toast or {}).get('deferred', False))
         self.toast = {'deferred': deferred, 'title': job_title(first), 'text': f'{status} · {job_title(first) or tr("toast.open")}', 'status': status, 'state': first['state'], 'more': len(self.results),
-                      'tone': 'ok' if first['state'] == 'done' else 'bad' if first['state'] in ('error', 'interrupted') else 'wait',
+                      'tone': 'ok' if first['state'] in ('done', 'stopped') else 'bad' if first['state'] in ALERTS else 'wait',   # 自己按的停止不染色，靠虚线圆和文字
                       'engine': result_author(first), 'anchor': lead_engine(first, agents), 'id': first['id'], 'until': until}
         if fresh:
             self.done_until = now + DONE_HOLD
@@ -3329,7 +3588,9 @@ class Bar:
             if busy:
                 self.idle_since = getattr(self, 'last_poll_at', now)
             self.update_results(info, now, store)
+            self.update_returns(info, now)
             self.seen_info = info
+        self.pump_returns(now)
         self.drop_seen(now, store)
         queue = getattr(self, 'notice_queue', None)
         if self.toast and self.toast.get('deferred') and not self.reading_details():
@@ -3412,6 +3673,13 @@ class Bar:
             return (tr('strip.starting'), 'ink') if st == 'wait' else (state_word('error'), 'bad')
         if e in self.activities:
             return strip_activity(self.activities[e]), 'ink'
+        if st == 'verify':          # 放大镜在头像上，这里写核对到第几个：3/9
+            return (self.info.get('verify') or {}).get(e) or tr('strip.review'), 'ink'
+        if st in ('sent', 'fail'):
+            return tr('strip.' + st), 'ink'
+        if st == 'out':             # 交出去了：已经过了多久（静止的信封，不动）
+            g = (self.info.get('guests') or {}).get(e) or {}
+            return (span_text(self.wall_time(time.time()) - g['since']) if g.get('since') else state_word('out')), 'ink'
         if st == 'wait' and is_queue_word((self.info.get('say') or {}).get(e, '')):
             return tr('say.queued'), 'ink'
         if st in (*WORKING, 'wait'):
@@ -3451,14 +3719,20 @@ class Bar:
             if st == 'wait' and detail:
                 return runs + [('word', detail, st)]
             runs.append(('word', state_word(st), st))
-            if st in WORKING and detail and detail != state_word(st):
+            if st in (*WORKING, 'verify') and detail and detail != state_word(st):
                 runs.append(('object', detail, None))
+            if st == 'out' and (g := (self.info.get('guests') or {}).get(e)):
+                runs.append(('object', span_text(self.wall_time(time.time()) - g['since']), None))
+            if q := (self.info.get('quiet') or {}).get(e):
+                runs.append(('object', tr('quiet', t=span_text(q)), None))
             return runs
         wins = self.ring_windows(e)
         if 'quota_view' in self.info:
             rows = (self.info.get('wins') or {}).get(e) or []
-            return runs + ([('note', quota_history(w) if w['historical'] else w['short'] + ' ' + tr('win.left', n=w['left']), None)
-                            for w in rows] or [('note', tr('peek.no_quota'), None)])
+            notes = [('note', quota_history(w) if w['historical'] else w['short'] + ' ' + tr('win.left', n=w['left']), None) for w in rows]
+            if text := self.pace_note(e):
+                notes.append(('note', text, None))
+            return runs + (notes or [('note', tr('peek.no_quota'), None)])
         why = (self.info.get('avail') or {}).get(e)
         if any('old_used' in w for w in wins):
             for row in wins:
@@ -3517,7 +3791,7 @@ class Bar:
             title = tr('toast.' + t['state']) + (tr('toast.more', n=total) if total > 1 else '')
         title = title or t.get('status') or t.get('text') or ''
         # 头像和结果图形固定，单行题名使用剩余宽度；只有可打开的记录留箭头。
-        fixed = (12 + (22 if t.get('engine') else 0) + 17 + (17 if t.get('id') else 0) + 8) * sc
+        fixed = (12 + (22 if t.get('engine') else 0) + 17 + (17 if t.get('id') or t.get('target') else 0) + 8) * sc
         limit = min(340 * sc, available if available is not None else 340 * sc)
         width = max(0, min(self.measure(title, PEEK_FONT * sc) + 2 * sc, limit - fixed))
         return e, title, width, math.ceil(min(limit, fixed + width))
@@ -3542,7 +3816,7 @@ class Bar:
         labels = [self.strip_label(e) for e in agents]
         # 活动与百分比占同一列，文字切换时不移动旁边正在接信的头像。
         words = ([strip_activity(k) for k in ACTIVITY_WORDS] +
-                 [tr('strip.' + st) for st in WORKING] + [tr('strip.starting'), state_word('error'), state_word('wait'),
+                 [tr('strip.' + st) for st in WORKING] + [tr('strip.starting'), state_word('error'), state_word('wait'), tr('strip.sent'), tr('strip.fail'),
                  tr('say.queued'), tr('win.old'), '≈100%'])
         reserve = math.ceil(max(self.measure(word, m['font'], self.strip_face(word, across)) for word in words)) if not compact else 0
         lgap = 0 if compact else m['lgap']
@@ -3744,10 +4018,10 @@ class Bar:
         return L
 
     def place_hint(self, L):
-        if self.zone == 'toast' and self.toast and self.toast.get('id') and self.toast_a > .5:
+        if self.zone == 'toast' and self.toast and (self.toast.get('id') or self.toast.get('target')) and self.toast_a > .5:
             anchor = L['toast'][1]
             title = L['toast_parts'][1]
-            status = result_word(self.toast['state']) if self.toast.get('state') in RESULT_WORDS else self.toast.get('status', '')
+            status = result_word(self.toast['state']) if self.toast.get('state') in RESULT_WORDS and not self.toast.get('target') else self.toast.get('status', '')
             labels = [title, status]
         elif self.zone == 'envelope' and L.get('envelope') and not getattr(self, 'card_on', False):
             anchor = L['envelope']
@@ -4048,9 +4322,13 @@ class Bar:
         elif kind == 'error':
             for direction in (-1, 1):
                 gdip.GdipDrawLine(g, self.pen, F(cx - .24*d), F(cy - direction*.24*d), F(cx + .24*d), F(cy + direction*.24*d))
-        elif kind == 'interrupted':
-            gdip.GdipSetSolidFillColor(self.brush, color)
-            gdip.GdipFillRectangle(g, self.brush, F(cx - .25*d), F(cy - .25*d), F(.50*d), F(.50*d))
+        elif kind in ('interrupted', 'stopped'):    # 虚线圆：和面板里的「停」记号同形
+            for k in range(4):
+                gdip.GdipDrawArc(g, self.pen, F(cx - .27*d), F(cy - .27*d), F(.54*d), F(.54*d), F(k * 90 + 8), F(52))
+        elif kind == 'out':                          # 信封
+            gdip.GdipDrawRectangle(g, self.pen, F(cx - .27*d), F(cy - .19*d), F(.54*d), F(.38*d))
+            gdip.GdipDrawLine(g, self.pen, F(cx - .27*d), F(cy - .19*d), F(cx), F(cy + .04*d))
+            gdip.GdipDrawLine(g, self.pen, F(cx + .27*d), F(cy - .19*d), F(cx), F(cy + .04*d))
         elif kind == 'unknown':
             gdip.GdipDrawArc(g, self.pen, F(cx-.21*d), F(cy-.31*d), F(.42*d), F(.38*d), F(190), F(280))
             gdip.GdipDrawLine(g, self.pen, F(cx), F(cy+.06*d), F(cx), F(cy+.09*d))
@@ -4094,14 +4372,16 @@ class Bar:
                 gdip.GdipDrawArc(self.gfx, self.pen, *box, F(s - 90), F((t - s) * min(100, amount) / 100))
 
     def bob(self, e, st, now, sc):
-        """干活时轻轻上下浮动；等待时隔一会儿跳一下（像素，取整：小图整像素移动才清楚）。"""
+        """在写的人轻轻上下浮动，其余静止（像素，取整：小图整像素移动才清楚）。"""
         t = now - self.t0 + phase_of(e) * 2
-        if st in WORKING:
+        if st in WORKING and e not in (self.info.get('quiet') or ()):   # 很久没动静的放慢到不动；等候的不再跳（只有在写的才动）
             return round(math.sin(t * 2 * math.pi * 0.8) * 0.9 * sc)
-        if st == 'wait':
-            p = (t % 1.7) / 0.42
-            return -round(math.sin(math.pi * p) * 2.2 * sc) if p < 1 else 0
         return 0
+
+    @staticmethod
+    def beat(now):
+        """呼吸：1.8 秒一次，亮度在 1 和 0.42 之间（和面板记号的呼吸同一个节奏）；量化成 12 格，画面签名不会每帧都变。"""
+        return 1 - .58 * round((.5 - .5 * math.cos(now * 2 * math.pi / 1.8)) * 12) / 12
 
     def blink(self, e, now):
         """眨眼：每隔 4 秒多一点，有 0.14 秒眼睛合上。"""
@@ -4228,7 +4508,7 @@ class Bar:
         self.status_mark(kind, bx, by, bd, th, sc, alpha)
 
     def status_mark(self, kind, cx, cy, d, th, sc=1., alpha=1.):
-        tone = {'wait': 'text_warn', 'done': 'text_ok', 'error': 'bad', 'interrupted': 'text_warn'}.get(kind, 'none')
+        tone = {'done': 'text_ok', 'error': 'bad', 'interrupted': 'text_warn'}.get(kind, 'none')   # 等候、已停止、信封都是灰的：颜色不单独说话
         self.dot(cx, cy, d, with_alpha(th[tone], alpha))
         self.glyph(kind, cx, cy, d, with_alpha(th['glyph'], alpha))
 
@@ -4271,8 +4551,10 @@ class Bar:
         box = d * 0.76 * size
         if st in WORKING:
             self.mascot(e, 'eyeless', cx, cy + self.bob(e, st, now, sc), box, dim, True, now, sc, origin, th)
-        elif st == 'wait':
-            self.mascot(e, 'normal', cx, cy + self.bob(e, st, now, sc), box, dim, th=th)
+        elif st in ('wait', 'sent', 'verify', 'out'):    # 静止：等候、已交稿、有人在核验、交出去的信封
+            self.mascot(e, 'normal', cx, cy, box, dim, th=th)
+        elif st == 'fail':
+            self.mascot(e, 'x', cx, cy, box, dim, th=th)
         elif st in ('done', 'error'):    # 刚结束那一下：完成的跳两下、身边冒几颗身份色的小星点；出错的左右摇一摇
             dx, dy, k = (0, 0, None) if any(e in pair for pair in active) else self.cheer_offset(e, now, sc)
             self.mascot(e, 'happy' if st == 'done' else 'x', cx + dx, cy + dy, box, dim, th=th)
@@ -4293,10 +4575,11 @@ class Bar:
                 self.image(bmp, round(cx - px / 2), round(cy - px / 2), px, dim)
             else:
                 self.mascot(e, 'normal', cx, cy, box, dim, th=th)
-        kind = st if st in ('wait', *RESULT_WORDS) else 'unknown' if st == 'unavailable' else 'off' if why else None
+        kind = ({'sent': 'done', 'fail': 'error', 'verify': 'search'}.get(st) or st if st in ('wait', 'sent', 'fail', 'verify', 'out', *RESULT_WORDS)
+                else 'unknown' if st == 'unavailable' else 'off' if why else None)
         kind = self.activities.get(e) or kind
         if kind:
-            self.badge(kind, badge_x, cy, d, th, sc)
+            self.badge(kind, badge_x, cy, d, th, sc, self.beat(now) if st == 'verify' else 1.0)
         return box
 
     def cheer_offset(self, e, now, sc):
@@ -4384,7 +4667,7 @@ class Bar:
 
     @staticmethod
     def state_tone(st):
-        return {'run': 'ok', 'think': 'ok', 'mod': 'ok', 'review': 'ok', 'wait': 'amber', 'done': 'ok', 'error': 'bad'}.get(st, 'ink2')
+        return {'run': 'accent', 'think': 'accent', 'mod': 'accent', 'review': 'accent', 'verify': 'accent', 'fail': 'bad', 'error': 'bad'}.get(st, 'ink2')
 
     def draw_peek(self, L, th, ox, oy):
         full, vis = L['peek']
@@ -4429,7 +4712,7 @@ class Bar:
         self.status_mark(t.get('state') or 'error', tx + 6 * sc, cy, 12 * sc, th, sc, ca)
         tx += 17 * sc
         self.text(title, tx, y, title_width, h, PEEK_FONT * sc, with_alpha(th['ink'], ca))
-        if t.get('id'):
+        if t.get('id') or t.get('target'):
             self.chevron(tx + title_width + 5 * sc, cy, 3 * sc, with_alpha(th['ink' if hover else 'ink2'], ca), sc)
         gdip.GdipResetClip(self.gfx)
 
@@ -4503,8 +4786,8 @@ class Bar:
         if k >= 0.999:
             sh = round(SHADOW * L['card_sc'])
             hot = self.zone if self.zone and self.zone.startswith('card:') else None
-            tick = int(now) if self.info.get('running') else int(now // 60)
-            key = (th['light'], th.get('hover'), L['card'], L.get('card_sec'), L['card_sc'], hot, id(self.info), tuple(S.get(e) for e in self.agents), tick, now - self.refreshed_at < 2.0,
+            tick = self.tick(now)
+            key = (th['light'], th.get('hover'), L['card'], L.get('card_sec'), L['card_sc'], hot, id(self.info), tuple(S.get(e) for e in self.agents), tick, bool(press and press.get('moved')), now - self.refreshed_at < 2.0,
                    bool(self.results) and now < self.done_until, self.card_feedback(now), LANG, self.palette[0], tuple(sorted(self.palette[1].items())))
             cache = self.__dict__.get('card_cache')
             if not cache or cache[0] != key:
@@ -4538,6 +4821,10 @@ class Bar:
             return
         self.drop_card_cache()
         self.card_frame(L, S, th, now, ox, oy, k)
+
+    def tick(self, now):
+        """卡片上的用时多久换一次：有会商进行、或有交出去的访客时每秒，否则每分钟。"""
+        return int(now) if self.info.get('running') or self.info.get('guests') else int(now // 60)
 
     def drop_card_cache(self):
         cache = self.__dict__.pop('card_cache', None)
@@ -4592,7 +4879,7 @@ class Bar:
                 if self.hit_rect(L, bx - 6*s, cy, bw + 12*s, 30*s, action, origin):
                     self.fill_round(bx - 6*s, cy, bw + 12*s, 30*s, 8*s, A(th['hover']))
                 state = job.get('state')
-                symbol = {'error':'!', 'interrupted':'■', 'done':'✓', 'unknown':'?'}.get(state)
+                symbol = {'error':'!', 'interrupted':'■', 'stopped':'■', 'done':'✓', 'unknown':'?'}.get(state)
                 title_w = bw - 24*s
                 if symbol:
                     label = symbol + ' ' + result_word(state)
@@ -4621,7 +4908,7 @@ class Bar:
                 self.fill_round(bx - 6*s, cy - 2*s, bw + 12*s, 26*s, 8*s, A(th['hover']))
             state = r.get('state')
             if info.get('data_error') or state in ('queued', 'running'):
-                label, color = self.card_status([r], now, th, len(guests))
+                label, color = self.card_status(run if r in run else [r], now, th, len(guests))
             else:
                 label, color = result_word(state), self.text_tone(th, self.state_tone(state))
             sw = min(bw*.42, self.measure(label, 11*s) + 3*s)
@@ -4645,7 +4932,8 @@ class Bar:
                 self.text(status, bx, cy, bw, 20*s, 12*s, A(th['ink2']))
         elif guests:                 # 只有访客在干活：话题名当标题，写「进行中 N 项」，第二行是它的名字和用时
             g = guests[0]
-            if record_id_ok(g.get('job')) and self.hit_rect(L, bx - 6*s, cy - 2*s, bw + 12*s, 26*s, ('open', '#job=' + g['job']), origin):
+            link = thread_target(g.get('job'))
+            if link and self.hit_rect(L, bx - 6*s, cy - 2*s, bw + 12*s, 26*s, ('open', link), origin):
                 self.fill_round(bx - 6*s, cy - 2*s, bw + 12*s, 26*s, 8*s, A(th['hover']))
             label, color = self.card_status([], now, th, len(guests))
             sw = min(bw*.42, self.measure(label, 11*s) + 3*s)
@@ -4653,14 +4941,14 @@ class Bar:
             self.text(g['topic'] or name_of(g['id']), bx, cy, sx - bx - 14*s, 24*s, 14*s, A(th['ink']), 'ui', True)
             self.dot(sx - 6*s, cy + 12*s, 5*s, A(color))
             self.text(label, sx, cy, sw, 24*s, 11*s, A(color), 'ui', False, 2)
-            if record_id_ok(g.get('job')):
+            if link:
                 self.chevron(bx + bw - 7*s, cy + 12*s, 5*s, A(th['ink2']), s)
             cy += 25*s
             self.text(f"{name_of(g['id'])} · {clock_text(self.wall_time(now) - g['since'])}", bx, cy, bw, 20*s, 12*s, A(th['ink2']))
         else:
             status, col = self.card_status(run, now, th)
             if run:
-                dot = 'bad' if info.get('data_error') else 'amber' if all(j.get('state') == 'queued' for j in run) else 'ok'
+                dot = 'bad' if info.get('data_error') else 'ink2' if all(j.get('state') == 'queued' for j in run) else 'accent'
                 self.dot(bx + 3*s, cy + 12*s, 6*s, A(th[dot]))
             self.text(status, bx + (12*s if run else 0), cy, bw - 12*s, 24*s, 14*s, A(col), 'ui', True)
             cy += 25*s
@@ -4739,33 +5027,50 @@ class Bar:
         self.text(tr('live.' + k) + (' · ' + label if label else ''), x, y, max(1, edge-x), 18*s, 11*s, ink)
 
     def card_status(self, tasks, now, th, extra=0):
+        """卡片右上角：真实总数「2 进行 · 1 排队 · 1 交出」。extra 是交出去还没带回的访客数。"""
         if self.info.get('data_error'):
             return tr('data.failed'), th['text_bad']
         queued = sum(j.get('state') == 'queued' for j in tasks)
-        counts = [tr(key, n=n) for key, n in (('card.running', len(tasks) - queued + extra), ('card.queued', queued)) if n]
+        counts = [tr(key, n=n) for key, n in (('card.running', len(tasks) - queued), ('card.queued', queued), ('card.out', extra)) if n]
         if counts:
-            return ' · '.join(counts), th['text_ok'] if len(tasks) > queued or extra else th['text_warn']
+            return ' · '.join(counts), th['accent'] if len(tasks) > queued else th['ink2']
         if self.ag_start_label('antigravity'):
             if self.info['S']['antigravity'] == 'wait':
-                return tr('live.handoff'), th['text_warn']
+                return tr('live.handoff'), th['ink2']
             return state_word('error'), th['text_bad']
-        return (tr('card.just'), th['text_ok']) if self.results and now < self.done_until else (tr('card.idle'), th['ink3'])
+        return (tr('card.just'), th['ink2']) if self.results and now < self.done_until else (tr('card.idle'), th['ink3'])
 
     def state_label(self, e, S, now=None):
         """这一位此刻在做什么（卡片右上角那几个字）和它的颜色档。"""
         st = S.get(e, 'idle')
         if label := self.ag_start_label(e):
             return label, self.state_tone(st)
+        wall = self.wall_time(time.time() if now is None else now)
+        if (q := (self.info.get('quiet') or {}).get(e)) and st in WORKING:    # 很久没动静：说出来，不再假装在忙
+            return tr('quiet', t=span_text(q)), 'ink2'
         if e in self.activities:
-            return tr('live.' + self.activities[e]), 'ok'
+            return tr('live.' + self.activities[e]), 'accent'
         guest = (self.info.get('guests') or {}).get(e)
+        if guest and st == 'out':          # 交出去了：静止的信封加已过时间
+            return ' · '.join((state_word('out'), span_text(wall - guest['since']))), 'ink2'
         if guest and st in WORKING:        # 访客：话题名和已用时间，没有话题名就只写时间
-            wall = self.wall_time(time.time() if now is None else now)
-            return ' · '.join(filter(None, (guest['topic'], clock_text(wall - guest['since'])))), 'ok'
+            return ' · '.join(filter(None, (guest['topic'], clock_text(wall - guest['since'])))), 'accent'
+        if st in ('idle', 'sleep', 'off') and (note := self.pace_note(e)):    # 按现在的速度会在重置前用完
+            return note, 'warn'
         word = ((self.info.get('say') or {}).get(e) if st not in (*RESULT_WORDS, 'idle', 'sleep', 'off', 'unavailable') else None) or state_word(st)
         if st == 'wait' and is_queue_word(word):
             word = tr('say.queued')
         return word, (self.state_tone(st) if st not in ('idle', 'sleep', 'off') else 'ink3')
+
+    def pace_note(self, e):
+        """这一位照现在的速度会在重置前用完的话（读不到、不会用完都是 None）；只看发布的额度窗口。"""
+        if 'quota_view' not in self.info:
+            return None
+        at = self.wall_time(time.time())       # 用此刻的时间：睡眠醒来后，不写已经过去的时刻
+        for row in (self.info.get('wins') or {}).get(e) or ():
+            if text := pace_text(row, at):
+                return text
+        return None
 
     def member_sub(self, e):
         """名字后面的灰字：默认模型 · 套餐（读得到的话）。"""
@@ -4829,11 +5134,12 @@ class Bar:
                     used = row['used']
                     value = tr('win.left', n=row['left']) if 'left' in row else '--' if used is None else f'{used}%'
                     label = row['name'] + '  ' + value
-                    reset = reset_text(row.get('reset'), self.wall_time(now))
-                    rw = min(self.measure(reset, 10.5*s) + 4*s, cw*.57) if reset else 0
+                    pace = pace_text(row, self.wall_time(now)) if 'quota_view' in self.info else ''
+                    reset = pace or reset_text(row.get('reset'), self.wall_time(now))     # 照这样什么时候用完（不会用完就是重置时间）
+                    rw = min(self.measure(reset, 10.5*s) + 4*s, cw*(.8 if pace else .57)) if reset else 0
                     self.text(label, xx, yy, cw-rw, hh, 11*s, A(self.text_tone(th, level(used))), 'ui', False, 2)
                     if reset:
-                        self.text(reset, xx+cw-rw+3*s, yy, rw-3*s, hh, 10.5*s, A(th['ink2']), 'ui', False, 2)
+                        self.text(reset, xx+cw-rw+3*s, yy, rw-3*s, hh, 10.5*s, A(th['text_warn'] if pace else th['ink2']), 'ui', False, 2)
             else:
                 word, tone = self.state_label(e, S, now)
                 why = (self.info.get('avail') or {}).get(e)
@@ -5156,7 +5462,7 @@ class Bar:
         sc0 = L['sc']
         cheering = any(self.cheer_offset(e, now, sc0)[2] is not None for e in self.cheer)
         tweening = tweening or cheering                                  # 刚结束的那一下要 60 帧才顺
-        lively = any(S.get(e) in WORKING or S.get(e) == 'wait' for e in agents)
+        lively = any(S.get(e) in WORKING or S.get(e) == 'verify' for e in agents)
         near = self.zone is not None or (self.away is not None and now - self.away < 1.0) or (self.dwell[0] is not None)
         animated = self.flights.active or self.label_fades
         if tucked_sig is None:
@@ -5167,15 +5473,16 @@ class Bar:
         glass_rect = self.glass_rect(L, now)
         self.glass_live = glass_rect is not None
         motion = tuple((self.bob(e, S.get(e), now, sc), round(self.blink(e, now), 1) if S.get(e) in WORKING else 0,
-                        self.cheer_offset(e, now, sc) if S.get(e) in ('done', 'error') and e in self.cheer else None) for e in agents)
+                        self.cheer_offset(e, now, sc) if S.get(e) in ('done', 'error') and e in self.cheer else None,
+                        self.beat(now) if S.get(e) == 'verify' else 0) for e in agents)
         eyes = self.eye_sig(L, S, agents) if (self.cursor_pt and any(S.get(e) in WORKING for e in agents)) else None
-        sig = (theme, (self.press or {}).get('zone'), choices, peek, L.get('envelope'), L.get('mail_alert'), L.get('mail_count'), L.get('only_mail'), L['win'], L['pill'], tuple(S.get(e) for e in agents), tuple(L['labels']), motion, eyes, round(self.alpha, 3), round(self.card, 3),
+        sig = (theme, (self.press or {}).get('zone'), (self.press or {}).get('moved'), choices, peek, L.get('envelope'), L.get('mail_alert'), L.get('mail_count'), L.get('only_mail'), L['win'], L['pill'], tuple(S.get(e) for e in agents), tuple(L['labels']), motion, eyes, round(self.alpha, 3), round(self.card, 3),
                round(self.peek_a, 3), round(self.toast_a, 3), round(self.hide_k, 3), self.zone, self.peek_eng, self.toast and self.toast.get('text'),
                self.card_feedback(now) if card_open else None,
                self._display_data if card_open or self.peek_eng else (info.get('wins'), info.get('avail'), info.get('members')),
                tuple(u['id'] for u in self.unread), tuple(j['id'] for j in info['running']), self.results[0]['id'] if self.results else None,
                tuple(self.activities.items()), now if animated and exposed else 0,
-               timeline, (int(now) if info['running'] else int(now // 60)) if card_open else 0,
+               timeline, self.tick(now) if card_open else 0,
                bool(self.drag_slot), self.refreshed_at, card_open and now - self.refreshed_at < 2.0, LANG, self.palette[0], glass_rect,
                tuple(sorted(self.palette[1].items())))
         if sig == self.last_sig:
@@ -5305,7 +5612,7 @@ class Bar:
             jid = where[5:]
             where = '#job=' + quote(jid, safe='')
         else:
-            jid = None
+            jid = None             # #thread= 已经转义过
         if where and clicked:
             where += '&src=click'
         if PREVIEW:
@@ -5385,7 +5692,7 @@ class Bar:
 
     def bind_targets(self, L, now):
         L['strip_target'] = self.strip_target(now)
-        L['toast_target'] = '#job=' + self.toast['id'] if self.toast and self.toast.get('id') else None
+        L['toast_target'] = (('#job=' + self.toast['id'] if self.toast.get('id') else self.toast.get('target')) if self.toast else None)
         members = {e: [] for e in self.agents}
         bound = set()
         for job in self.info.get('running', ()):
@@ -5408,7 +5715,7 @@ class Bar:
         L['member_targets'] = {e: tuple(jobs) for e, jobs in members.items()}
         outcomes = self.info.get('outcomes', {})
         unread = (outcomes[jid] for jid in self.user_unread_ids() if jid in outcomes)
-        L['envelope_targets'] = tuple(sorted(unread, key=lambda j: j.get('state') not in ('error', 'interrupted')))
+        L['envelope_targets'] = tuple(sorted(unread, key=lambda j: j.get('state') not in ALERTS))
 
     def strip_target(self, now):
         running = self.info.get('running', ())
@@ -5417,13 +5724,14 @@ class Bar:
             return '#job=' + job['id']
         if self.results and now < self.done_until:
             return '#job=' + self.results[0]['id']
-        return '#job=' + self.unread[0]['id'] if self.unread else '#studio=1'
+        mail = self.user_unread_ids()      # 只数给用户的：发给 AI、AI 还没取的回信不在这里替它签收
+        return '#job=' + mail[0] if mail else '#studio=1'
 
     def click_target(self, zone='strip'):
         if self.L and 'strip_target' in self.L:
             return self.L.get('toast_target') if zone == 'toast' else self.L['strip_target']
         if zone == 'toast':
-            return '#job=' + self.toast['id'] if self.toast and self.toast.get('id') else None
+            return (('#job=' + self.toast['id'] if self.toast.get('id') else self.toast.get('target')) if self.toast else None)
         return self.strip_target(time.monotonic())
 
     def pointer_action(self, zone):
@@ -5447,7 +5755,8 @@ class Bar:
             e = self.peek_eng if zone == 'peek' else zone[4:]
             jobs = self.L.get('member_targets', {}).get(e, ())
             if not jobs:
-                return ('open', '#studio=1')
+                guest = (self.info.get('guests') or {}).get(e)
+                return ('open', (thread_target(guest.get('job')) if guest else None) or '#studio=1')
         else:
             return None
         if len(jobs) > 1:
@@ -5470,6 +5779,8 @@ class Bar:
     def act(self, action):
         """卡片上的按钮、会商条目被点了。"""
         if action[0] == 'open':
+            if self.toast and self.toast.get('ret') and action[1] == self.toast.get('target'):
+                self.mark_return(self.toast['ret'])
             self.card_on = False
             self.choice_jobs = ()
             self.open_panel(action[1], clicked=True)
@@ -6344,7 +6655,7 @@ def snap_states(directory, scale=1.0, lang=None):
     encoder = ctypes.create_string_buffer(UUID('557cf406-1a04-11d3-9a73-0000f81ef32e').bytes_le)
     bar = Bar(offscreen=True)
     cases = ('idle', 'working', 'peek', 'card', 'done-toast', 'error-toast', 'toast-hover',
-             'envelope', 'envelope-hover', 'wait', 'error', 'interrupted', 'unknown', 'done', 'queued', 'alert-envelope', 'reply-notice',
+             'envelope', 'envelope-hover', 'wait', 'error', 'interrupted', 'stopped', 'unknown', 'done', 'queued', 'alert-envelope', 'reply-notice',
              'muse', 'muse-peek', 'muse-card')
     now = 1_780_000_000
     samples = {}
@@ -6467,7 +6778,7 @@ def snap_states(directory, scale=1.0, lang=None):
         ('悬停卡', 'Session card', '회의 카드'), ('完成提示', 'Done notice', '완료 알림'),
         ('出错提示', 'Error notice', '오류 알림'), ('完整题名', 'Full title', '전체 제목'),
         ('未读信封', 'Unread envelope', '읽지 않은 결과'), ('待查看项数', 'Review count', '확인할 결과 수'),
-        ('等待', 'Waiting', '대기 중'), ('出错', 'Failed', '오류'), ('已中断', 'Interrupted', '중단됨'),
+        ('等待', 'Waiting', '대기 중'), ('出错', 'Failed', '오류'), ('已中断', 'Interrupted', '중단됨'), ('已停止', 'Stopped', '중지됨'),
         ('未知', 'Unknown', '알 수 없음'), ('完成', 'Done', '완료'), ('排队', 'Queued', '대기열'),
         ('异常未读', 'Unread errors', '읽지 않은 오류'), ('回信与提示', 'Reply and notice', '회신과 알림'),
         ('Muse 工作中', 'Muse working', 'Muse 작업 중'), ('Muse 悬停条', 'Muse hover', 'Muse 정보'), ('Muse 卡片', 'Muse card', 'Muse 카드'))))

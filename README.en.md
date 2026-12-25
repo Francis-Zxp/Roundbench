@@ -35,6 +35,18 @@ Choose a moderator to sum up agreements, differences and next steps after two or
 </tr>
 <tr>
 <td width="50%" valign="top">
+<a href="docs/images/start.png"><img src="docs/images/thumbs/start.jpg" width="100%" alt="Choosing members, a moderator and the number of rounds in the overview"></a><br>
+<strong>Start one from the panel</strong><br>
+Type a question in the overview, choose who answers, who moderates and how many rounds, then start. You can also give each seat a side: for, against or neutral.
+</td>
+<td width="50%" valign="top">
+<a href="docs/images/live.png"><img src="docs/images/thumbs/live.jpg" width="100%" alt="A debate in progress, showing who has finished and who is writing"></a><br>
+<strong>Watch it, stop it, continue it</strong><br>
+The record shows who has finished and who is still writing. Stop at any time, or wrap up after the current round. A stopped or interrupted debate continues from where it broke off.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 <a href="docs/images/topic-handoff.png"><img src="docs/images/thumbs/topic-handoff.jpg" width="100%" alt="Topic timeline with the handoff control"></a><br>
 <strong>Hand off a topic</strong><br>
 Edit a brief from a saved discussion, hand it over and bring conclusions, changed files and open questions back to the timeline.
@@ -79,7 +91,7 @@ The characters move and pass papers in response to actual discussion progress. T
 
 ## Get started in three steps
 
-1. **Download** `Roundbench-v4.11.2-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Skip GitHub’s automatic Source code archives. Use the separate `.sha256.txt` file to verify the download.
+1. **Download** `Roundbench-v4.12.0-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Skip GitHub’s automatic Source code archives. Use the separate `.sha256.txt` file to verify the download.
 2. **Extract** everything to a permanent writable folder and double-click `安装.cmd`. Review the proposed changes before confirming. For Claude Desktop chat, choose **Y** at step **5/7** (“Enable for desktop chat”). Fully quit and reopen the listed clients.
 3. **Ask a question.** Check that Codex CLI is installed, signed in and able to answer on its own. In Claude, say “Ask Codex what this method might miss.”
 
@@ -98,7 +110,7 @@ You can also install from the extracted folder with `pwsh -File .\安装.ps1`. O
 
 - **Local storage.** Records default to `会商记录/` and `话题/` in the installation folder. Quotas, session attribution and handoffs rely on local client state or records. Your regular Claude setup stays separate.
 - **What gets shared.** Roundbench uses your existing subscriptions. The selected services receive questions and attachments. Members share earlier exchanges in a topic. Check the content before sending. To omit project context such as branch and change summaries, set `project_context` to `false` in `config.json`.
-- **Other connections.** Relay access is metered and requires explicit opt-in, a model and a reasoning effort level. Reference checks query OpenAlex. Phone access requires your own setup and activation. Keep runtime data, configuration and remote access credentials private.
+- **Other connections.** Relay access is metered and requires explicit opt-in, a model and a reasoning effort level. Reference checks query OpenAlex, then doi.org when a DOI is not found there. Phone access requires your own setup and activation. Keep runtime data, configuration and remote access credentials private.
 
 ## Notes before use
 
@@ -118,7 +130,7 @@ The Muse desktop app has no interface for other programs, so it cannot be asked 
 2. Paste and send it in Muse.
 3. Muse writes its answer to an agreed file, and Roundbench brings it back to the topic. If Muse cannot write files, paste its answer into the topic yourself.
 
-While you wait, Muse appears in the studio, the rhythm track, the timeline and the taskbar widget. This needs Meta's Muse desktop app. What you hand over is sent to Meta under Meta's terms.
+While you wait, Muse appears in the studio, the rhythm track, the timeline and the taskbar widget. After an hour without a result it is marked as not returned yet. This needs Meta's Muse desktop app. What you hand over is sent to Meta under Meta's terms.
 
 </details>
 
@@ -135,6 +147,8 @@ While you wait, Muse appears in the studio, the rhythm track, the timeline and t
 
 **When does Antigravity start?** Questions, debates, moderation and handoffs can launch it and wait up to 90 seconds by default. You can disable automatic startup. Status and quota refreshes never launch it. If it fails to start, check installation, sign-in and the startup setting.
 
+**How do I stop a session?** Choose **Stop** in the overview or the record. Finished answers are kept. **Wrap up** finishes the current round and then sums up. Antigravity has no way to stop midway, so it finishes that message in its own window and the result is not collected.
+
 **Where is the widget?** By default it appears during active discussions. Choose always visible in Settings to keep it on screen.
 
 **Can I switch languages?** The panel, studio and widget support Chinese, English and Korean. Release packages use local fonts, with Malgun Gothic as a Windows fallback for Korean.
@@ -145,7 +159,16 @@ While you wait, Muse appears in the studio, the rhythm track, the timeline and t
 
 **Can I move the folder or upgrade?** The folder can be named `Roundbench`. Run the installer again after moving it or changing computers. Before upgrading, finish active discussions, quit the widget and registered clients, and back up your data.
 
-**How do I uninstall?** Remove `ai-council` MCP registrations, the corresponding skills, and optional PATH entries and shortcuts. Remove the Claude Desktop entry from its MCP configuration if enabled. Back up your discussion data before deciding whether to delete the installation folder.
+**How do I uninstall?** Run these in the installation folder first, then delete the folder:
+
+```powershell
+claude mcp remove ai-council -s user
+codex mcp remove ai-council
+python -X utf8 council.py shortcut --remove
+python -X utf8 council.py taskbar --mode off
+```
+
+Clear the rest yourself: the skill folders `~\.claude\skills\ai-council` and `~\.codex\skills\ai-council`, the `ai-council` entry in the Claude Desktop configuration, the installation folder in your user PATH, the configuration backups in `%LOCALAPPDATA%\AI-Council-Backups`, and the separate Claude login in `~\.claude-council`. Your discussions are stored in the installation folder, so copy them first if you want to keep them.
 
 </details>
 
@@ -155,7 +178,11 @@ While you wait, Muse appears in the studio, the rhythm track, the timeline and t
 ```powershell
 council ask codex "Review a toy car assembly checklist" --thread toy-demo
 council ask gemini "What should we check after the previous answer?" --thread toy-demo
-council debate "Compare two toy car designs" --a codex --b claude --moderator codex
+council debate "Compare two toy car designs" --a codex --b claude --moderator codex --stances a=pro,b=con
+# The id is shown when a session starts and in its record
+council stop <id>
+council wrapup <id>
+council resume <id>
 council panel --file --no-open
 ```
 

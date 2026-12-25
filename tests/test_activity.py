@@ -312,7 +312,7 @@ class AntigravityTurnTests(unittest.TestCase):
     def test_new_turn_saved_before_wait_and_warning_survives_timeout(self):
         saved, warnings = [], []
 
-        def wait(conv, before, hub, timeout, idle, marker, on_line, on_warning):
+        def wait(conv, before, hub, timeout, idle, marker, on_line, on_warning, *rest):
             self.assertEqual([(c, p['delivery']) for c, p in saved], [(None, 'unknown'), (conv, 'accepted')])
             self.assertTrue(all(p['before'] == -1 and p['turn'] == marker[14:-1] for _, p in saved))
             raise council.CouncilError('timeout')

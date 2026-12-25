@@ -113,7 +113,7 @@ def refresh_active_summary(summary, *, verify_result=False):
             st = _readonly_live_status(directory)
         except (OSError, ValueError, TypeError, AttributeError, OverflowError, council.CouncilError):
             pass
-    if not isinstance(st, dict) or st.get('state') not in ('queued', 'running', 'done', 'error', 'interrupted'):
+    if not isinstance(st, dict) or st.get('state') not in ('queued', 'running', *_ended(council)):
         st = {'state': 'unknown', 'stale_reason': 'unreadable'}
     merge = getattr(council, 'merge_job_status', None)
     if merge:
@@ -200,12 +200,17 @@ _LIVE_LOCK = threading.Lock()
 _LIVE_CACHE = {'root': None, 'dir_sig': None, 'until': 0, 'body': None, 'ended': {}, 'missing': {}}
 
 
+def _ended(council):
+    """不会再变的状态。旧版的 council 没有这份名单，也没有「已停止」。"""
+    return getattr(council, 'ENDED', ('done', 'error', 'interrupted'))
+
+
 def _readonly_live_status(directory):
     import council
     reader = getattr(council, 'job_status_readonly', None)
     status_path = directory / 'status.json'
     st = reader(str(directory)) if reader else council.rjson(status_path) or {}
-    if not reader and st.get('state') not in ('done', 'error', 'interrupted'):
+    if not reader and st.get('state') not in _ended(council):
         terminal = council.rjson(directory / 'terminal.json') or {}
         if terminal.get('state') in ('error', 'interrupted'):
             return terminal
@@ -368,7 +373,7 @@ def real_live_snapshot():
                     if st.get('stale_reason') == 'unreadable':
                         continue
                     exited = state in ('queued', 'running') and st.get('stale_reason') == 'exited'
-                    terminal = exited or state in ('done', 'error', 'interrupted')
+                    terminal = exited or state in _ended(council)
                     if not terminal and state not in ('queued', 'running'):
                         continue
                     end = None if exited or not terminal else st.get('finished') or st.get('updated')
@@ -1025,9 +1030,16 @@ class PreviewServer(ThreadingHTTPServer):
         super().server_bind()
 
 
+# 浏览器不肯打开的端口（Chromium 的 restricted ports）。端口由系统随机给时可能正好碰上，换一个再绑
+BLOCKED_PORTS = frozenset((1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080))
+
+
 def create_server(port=PORT):
     seen_memory()
     server = PreviewServer(('127.0.0.1', port), Preview)
+    while not port and server.server_port in BLOCKED_PORTS:
+        server.server_close()
+        server = PreviewServer(('127.0.0.1', port), Preview)
     server.demo_starts = {}
     return server
 
