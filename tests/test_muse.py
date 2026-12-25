@@ -169,7 +169,7 @@ class MuseAumidTests(unittest.TestCase):
         with patch.object(council, 'muse_aumid', return_value=AUMID), \
                 patch.object(council, 'spawn_window', lambda args, cwd, new_console: calls.append(args)):
             real_launch()
-        self.assertEqual(calls, [['explorer.exe', 'shell:AppsFolder\\' + AUMID]])
+        self.assertEqual(calls, [[council.windows_program('explorer.exe'), 'shell:AppsFolder\\' + AUMID]])
         with patch.object(council, 'muse_aumid', return_value=''):
             with self.assertRaises(council.CouncilError):
                 real_launch()
@@ -421,7 +421,7 @@ class OpusModelTests(unittest.TestCase):
         self.assertIn('claude-opus-5-5', ids)          # 用户配置里写着旧编号照常可用
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(council.DEFAULTS['claude']['strong_model'], 'claude-opus-5-6')
-        self.assertEqual(council.VERSION, '4.11.1')
+        self.assertEqual(council.VERSION, '4.11.2')
 
 
 if __name__ == '__main__':

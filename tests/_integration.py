@@ -42,6 +42,8 @@ def allowed_command(case, argv, env, root, *, native=False):
     program = Path(exe).stem.lower()
     def private(path):
         return bool(path) and Path(path).resolve().is_relative_to(root)
+    if case == 'test_launcher_never_loads_modules_from_the_project_folder':   # 只放行 start_detached 的中间进程
+        return exe == sys.executable and args[:3] == ['-I', '-S', '-c'] and args[3].startswith('import subprocess,sys\n')
     if exe == sys.executable and '-c' in args:
         if len(args) <= args.index('-c') + 1:
             return False
@@ -58,7 +60,7 @@ def allowed_command(case, argv, env, root, *, native=False):
         return (exe == os.environ['COMSPEC'] and args[:2] == ['/d', '/c'] and len(args) == 3
                 and private(args[2]) and Path(args[2]).name == 'probe.cmd')
     if case in ('test_git_snapshot_changes_limit_and_language', 'test_git_shape_both_sides_and_read_only'):
-        if (exe != 'git' or '-C' not in args[:-1] or not private(args[args.index('-C') + 1])
+        if (program != 'git' or '-C' not in args[:-1] or not private(args[args.index('-C') + 1])
                 or env.get('GIT_OPTIONAL_LOCKS') != '0'):
             return False
         return next((a for a in args if not a.startswith('-') and '=' not in a and not os.path.isabs(a)), '') in {

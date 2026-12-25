@@ -258,7 +258,7 @@ class UpgradeTests(CouncilEnv, unittest.TestCase):
                 startup.assert_not_called()
             run = subprocess.run
             def shortcut_only(args, **kwargs):
-                if args == ['ie4uinit.exe', '-show']:
+                if args == [C.windows_program('System32', 'ie4uinit.exe'), '-show']:
                     return subprocess.CompletedProcess(args, 0)
                 return run(args, **kwargs)
             with patch.object(C.subprocess, 'run', side_effect=shortcut_only):

@@ -79,7 +79,7 @@
 
 ## 三步开始
 
-1. **下载。** 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 选择 `Roundbench-v4.11.1-windows.zip`，跳过 GitHub 自动生成的 Source code 压缩包。可用随附的 `.sha256.txt` 核对文件。
+1. **下载。** 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 选择 `Roundbench-v4.11.2-windows.zip`，跳过 GitHub 自动生成的 Source code 压缩包。可用随附的 `.sha256.txt` 核对文件。
 2. **安装。** 完整解压到长期使用的可写目录，双击 `安装.cmd`。安装器会列出修改，等你确认。用 Claude Desktop 聊天时，在第 **5/7** 步选 **Y**。安装后完全退出并重开安装器列出的客户端。
 3. **问一句。** 确认 Codex CLI 已安装、已登录且能独立回答，然后在 Claude 里说「问问 Codex，这个方法漏掉了什么？」
 

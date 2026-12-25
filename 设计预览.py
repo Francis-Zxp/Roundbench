@@ -1158,7 +1158,7 @@ def ensure_preview_widget(port):
     env = preview_environment(port)
     if env.get('COUNCIL_WIDGET_LOG') and not safe_output(HERE / env['COUNCIL_WIDGET_LOG']):
         env.pop('COUNCIL_WIDGET_LOG')
-    child = subprocess.Popen(['pythonw.exe', '-B', '-X', 'utf8', str(HERE / '任务栏小窗.py'), '--preview'],
+    child = subprocess.Popen([str(Path(sys.executable).with_name('pythonw.exe')), '-B', '-X', 'utf8', str(HERE / '任务栏小窗.py'), '--preview'],
                              cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     # Bar.run 最多等待任务栏 30 秒。同实例并发启动时，拿不到互斥的子进程正常退出，等持有者的回执。

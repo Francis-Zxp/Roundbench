@@ -127,8 +127,8 @@ def child_guard(root, council=None):
     launcher = os.environ.get('ROUNDBENCH_TEST_CASE') == 'test_runner_outlives_a_killed_launcher_tree'
 
     def popen(argv, *args, **kwargs):
-        # 启动器测试：只放行 start_detached 的中间进程（-S 的内联程序，由它去起休眠进程）。
-        if launcher and argv[:3] == [sys.executable, '-S', '-c']:
+        # 启动器测试：只放行 start_detached 的中间进程（-I -S 的内联程序，由它去起休眠进程）。
+        if launcher and argv[:4] == [sys.executable, '-I', '-S', '-c']:
             return native(argv, *args, **kwargs)
         if not tree or argv not in ([sys.executable, '-c', f'import time; time.sleep({n})'] for n in (20, 30)):
             reject('Popen')

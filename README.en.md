@@ -79,7 +79,7 @@ The characters move and pass papers in response to actual discussion progress. T
 
 ## Get started in three steps
 
-1. **Download** `Roundbench-v4.11.1-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Skip GitHub’s automatic Source code archives. Use the separate `.sha256.txt` file to verify the download.
+1. **Download** `Roundbench-v4.11.2-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Skip GitHub’s automatic Source code archives. Use the separate `.sha256.txt` file to verify the download.
 2. **Extract** everything to a permanent writable folder and double-click `安装.cmd`. Review the proposed changes before confirming. For Claude Desktop chat, choose **Y** at step **5/7** (“Enable for desktop chat”). Fully quit and reopen the listed clients.
 3. **Ask a question.** Check that Codex CLI is installed, signed in and able to answer on its own. In Claude, say “Ask Codex what this method might miss.”
 

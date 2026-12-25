@@ -79,7 +79,7 @@ Claude에서 Codex에게 묻거나 반대로 질문할 수 있고, 같은 주제
 
 ## 세 단계로 시작하기
 
-1. **다운로드** · [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.11.1-windows.zip`을 받으세요. GitHub가 자동으로 만든 Source code 압축 파일은 건너뛰세요. 별도 제공되는 `.sha256.txt`로 무결성을 확인할 수 있습니다.
+1. **다운로드** · [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.11.2-windows.zip`을 받으세요. GitHub가 자동으로 만든 Source code 압축 파일은 건너뛰세요. 별도 제공되는 `.sha256.txt`로 무결성을 확인할 수 있습니다.
 2. **설치** · 계속 사용할 쓰기 가능한 폴더에 압축을 모두 풀고 `安装.cmd`를 두 번 클릭하세요. 변경 목록을 확인하고 진행하세요. Claude 데스크톱 채팅을 사용하려면 **5/7**단계에서 **Y**를 선택하세요. 설치 후 안내에 나온 앱을 완전히 종료한 뒤 다시 여세요.
 3. **첫 질문** · Codex CLI를 설치하고 로그인한 뒤 단독으로 답할 수 있는지 확인하세요. Claude에서 “이 방법에서 놓친 점이 있는지 Codex에 물어봐 줘.”라고 요청하세요.
 

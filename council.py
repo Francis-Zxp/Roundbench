@@ -47,7 +47,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = '4.11.1'   # 版本历史见 更新日志.md
+VERSION = '4.11.2'   # 版本历史见 更新日志.md
 HOME = os.path.dirname(os.path.realpath(__file__))
 REC_DIR = os.path.join(HOME, '会商记录')
 TOPIC_DIR = os.path.join(HOME, '话题')
@@ -98,6 +98,36 @@ IS_WIN = os.name == 'nt'
 NO_WINDOW = 0x08000000 if IS_WIN else 0                 # CREATE_NO_WINDOW：子进程不弹黑窗
 DETACHED = (0x00000008 | 0x00000200) if IS_WIN else 0   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 NEW_CONSOLE = 0x00000010 if IS_WIN else 0
+
+
+def program(name):
+    """按 PATH 找程序，返回完整路径，找不到返回 None。
+    Windows 会先在当前文件夹里找（shutil.which 和只写名字的 Popen 都是），那里常常是别人的项目：放一个同名程序就会被运行。"""
+    found = shutil.which(name)
+    if not IS_WIN or not found or os.path.isabs(found):
+        return found
+    exts = [''] if os.path.splitext(name)[1] else os.environ.get('PATHEXT', '.COM;.EXE;.BAT;.CMD').split(';')
+    for folder in os.environ.get('PATH', '').split(os.pathsep):
+        folder = folder.strip('"')
+        for path in (os.path.join(folder, name + ext) for ext in exts if os.path.isabs(folder)):
+            if os.path.exists(path) and not os.path.isdir(path):
+                return path
+    return None
+
+
+def windows_program(*parts):
+    """Windows 自带的程序：一律用完整路径启动。"""
+    return os.path.join(os.environ.get('SystemRoot') or r'C:\Windows', *parts)
+
+
+POWERSHELL = windows_program('System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+
+
+def git_program():
+    path = program('git')
+    if not path:
+        raise FileNotFoundError('git')
+    return path
 DEPTH = int(os.environ.get('AI_COUNCIL_DEPTH') or 0)    # 被会商的模型再调用会商台时 ≥ 1，拒绝执行
 VERBOSE = False
 
@@ -327,7 +357,7 @@ def project_context(root, sandbox='read-only', lang='zh', write_dir=None):
         return info, ''
 
     def git(*args):
-        return subprocess.run(['git', '-C', root, '-c', 'core.fsmonitor=false', *args], stdin=subprocess.DEVNULL,
+        return subprocess.run([git_program(), '-C', root, '-c', 'core.fsmonitor=false', *args], stdin=subprocess.DEVNULL,
                               capture_output=True, encoding='utf-8', errors='replace', check=True, timeout=2,
                               creationflags=NO_WINDOW, env=dict(os.environ, GIT_OPTIONAL_LOCKS='0', LC_ALL='C')).stdout
 
@@ -1018,9 +1048,9 @@ def _npm_packages(package, shim):
 
 def codex_candidates():
     cands = []
-    exe = shutil.which('codex')
+    exe = program('codex')
     if IS_WIN:
-        node = shutil.which('node.exe')
+        node = program('node.exe')
         for package in _npm_packages('@openai/codex', exe):
             for bindir in ('bin', 'codex'):
                 vendor = os.path.join('vendor', '*-pc-windows-msvc', bindir, 'codex.exe')
@@ -1035,7 +1065,7 @@ def codex_candidates():
             for p in glob.glob(os.path.join(base, '*', 'codex.exe')) + glob.glob(os.path.join(base, 'codex-*.exe')):
                 if re.fullmatch(r'codex(-\d[\d.]*)?\.exe', os.path.basename(p), re.I):
                     cands.append([p])
-    native_exe = shutil.which('codex.exe') if IS_WIN and not (exe or '').lower().endswith('.exe') else exe
+    native_exe = program('codex.exe') if IS_WIN and not (exe or '').lower().endswith('.exe') else exe
     if native_exe and (not IS_WIN or native_exe.lower().endswith('.exe')):
         cands.append([native_exe])
     return cands
@@ -1162,12 +1192,12 @@ def claude_env(backend='sub'):
 
 
 def claude_command():
-    exe = shutil.which('claude')
-    native_exe = shutil.which('claude.exe') if IS_WIN and not (exe or '').lower().endswith('.exe') else exe
+    exe = program('claude')
+    native_exe = program('claude.exe') if IS_WIN and not (exe or '').lower().endswith('.exe') else exe
     if native_exe and (not IS_WIN or native_exe.lower().endswith('.exe')):
         return [native_exe]
     if IS_WIN:
-        node = shutil.which('node.exe')
+        node = program('node.exe')
         for package in _npm_packages('@anthropic-ai/claude-code', exe):
             native, js = os.path.join(package, 'bin', 'claude.exe'), os.path.join(package, 'cli.js')
             if os.path.isfile(native):
@@ -2843,7 +2873,7 @@ def choice_context(job, cfg):
         root = project_root(job, cfg)
         if root and os.path.exists(os.path.join(root, '.git')):
             try:
-                changed = subprocess.run(['git', '--no-optional-locks', '-C', root, '-c', 'core.fsmonitor=false',
+                changed = subprocess.run([git_program(), '--no-optional-locks', '-C', root, '-c', 'core.fsmonitor=false',
                                           'status', '--porcelain=v1'], capture_output=True, check=True, timeout=2,
                                          creationflags=NO_WINDOW)
                 project = {'dirty': bool(changed.stdout.strip())}
@@ -4724,7 +4754,8 @@ _DETACH_LAUNCHER = (
 def start_detached(argv, cwd, log_path=os.devnull, flags=DETACHED):
     """起一个不属于本进程后代的后台进程，输出写进 log_path，返回它的 pid。"""
     with open(log_path, 'ab') as log:
-        mid = subprocess.Popen([sys.executable, '-S', '-c', _DETACH_LAUNCHER, log_path, cwd, str(flags), *argv],
+        # python -c 会先从当前文件夹找模块，那里常常是用户的项目，里面的 types.py、locale.py 会被执行：-I 不看当前文件夹，cwd 也不留在那里
+        mid = subprocess.Popen([sys.executable, '-I', '-S', '-c', _DETACH_LAUNCHER, log_path, cwd, str(flags), *argv], cwd=HOME,
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, close_fds=True,
                                creationflags=NO_WINDOW if IS_WIN else 0)
     try:
@@ -4792,7 +4823,7 @@ def spawn_runner(d):
 
 
 def open_window(d):
-    ps = shutil.which('pwsh') or shutil.which('powershell')
+    ps = program('pwsh') or program('powershell')
     if not (IS_WIN and ps):
         return False
     subprocess.Popen([ps, '-NoProfile', '-File', os.path.join(HOME, 'watch.ps1'), d, '-PythonPath', sys.executable],
@@ -6413,7 +6444,7 @@ def launch_codex(path, folder, topic, wt=None):
     if ';' in path or ';' in folder:
         raise CouncilError('路径里有分号（;），终端打不开。请换一个不带分号的项目目录。')
     cmd = find_codex() + ['-C', folder, handoff_launch_message(path)]
-    wt = wt if wt is not None else shutil.which('wt')
+    wt = wt if wt is not None else program('wt')
     if wt:
         title = re.sub(r'[;"\r\n]', ' ', ui_text('Roundbench 交接', 'Roundbench handoff', '라운드벤치 인계') + ' · ' + topic)[:60]
         spawn_window([wt, '-d', folder, '--title', title] + cmd, folder, False)
@@ -6449,7 +6480,7 @@ def copy_file_to_clipboard(path):
         return False
     env = dict(os.environ, COUNCIL_CLIP_FILE=path)
     try:
-        r = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command',
+        r = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command',
                             "$t = [System.IO.File]::ReadAllText($env:COUNCIL_CLIP_FILE, [System.Text.Encoding]::UTF8); "
                             "foreach ($i in 1..6) { try { Set-Clipboard -Value $t -ErrorAction Stop; exit 0 } catch { Start-Sleep -Milliseconds 250 } }; exit 1"],   # 剪贴板偶尔被别的程序占着，重试几次
                            capture_output=True, env=env, timeout=30, creationflags=NO_WINDOW)
@@ -6662,7 +6693,7 @@ def launch_muse():
     if not aumid:
         raise CouncilError(ui_text('没有找到 Muse。请先安装 Muse 桌面版。', 'Muse was not found. Install the Muse desktop app first.',
                                    'Muse를 찾을 수 없습니다. 먼저 Muse 데스크톱 앱을 설치하세요.'))
-    spawn_window(['explorer.exe', 'shell:AppsFolder\\' + aumid], os.path.expanduser('~'), False)
+    spawn_window([windows_program('explorer.exe'), 'shell:AppsFolder\\' + aumid], os.path.expanduser('~'), False)
 
 
 def copy_to_clipboard(text):
@@ -10411,9 +10442,9 @@ def local_tools(cfg=None):
             ('opencode', 'OpenCode', 'opencode'), ('gemini', 'Gemini CLI', 'gemini'),
             ('copilot', 'GitHub Copilot CLI', 'copilot'), ('cursor', 'Cursor', 'cursor'),
             ('vscode', 'Visual Studio Code', 'code'), ('ollama', 'Ollama', 'ollama')):
-        via_path = shutil.which(cmd) if cmd else None
+        via_path = program(cmd) if cmd else None
         if tool_id == 'cursor' and not via_path:
-            via_path = shutil.which('cursor-agent')
+            via_path = program('cursor-agent')
         source = 'path' if via_path else 'not_found'
         if tool_id == 'codex':
             candidates = codex_candidates()
@@ -10741,7 +10772,7 @@ def _validated_settings(patch, catalogs):
 # ---------------------------------------------------------------- 发起会商时自动把面板显示出来
 def edge_exe():
     pf86, pf = os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)'), os.environ.get('ProgramFiles', r'C:\Program Files')
-    for p in (shutil.which('msedge'), os.path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    for p in (program('msedge'), os.path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
               os.path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe')):
         if p and os.path.isfile(p):
             return p
@@ -11001,7 +11032,7 @@ def _save_lnk(path, exe, args, desc, app_id):
                     + (f"$s.IconLocation = {q(APP_ICON + ',0')}\n" if os.path.isfile(APP_ICON) else '') + f"$s.Save()\n$r = $ws.CreateShortcut({q(path)})\n"
                     + f"if ($r.TargetPath -ine {q(exe)} -or $r.Arguments -cne {q(args)}) {{ exit 1 }}\n")
         try:
-            subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1],
+            subprocess.run([POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1],
                            check=True, capture_output=True, timeout=60, creationflags=NO_WINDOW)
             if app_id:
                 _set_lnk_app_id(path, app_id)
@@ -11022,7 +11053,7 @@ def _shortcut_target(path, *, timeout=10):
         command = ("$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
                    "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:COUNCIL_LINK); "
                    "ConvertTo-Json -Compress -InputObject @($s.TargetPath,$s.Arguments)")
-        result = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command],
+        result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command],
                                 env=dict(os.environ, COUNCIL_LINK=os.fspath(path)), capture_output=True,
                                 check=True, timeout=timeout, creationflags=NO_WINDOW)
         return json.loads(result.stdout.decode('utf-8-sig'))
@@ -11109,7 +11140,7 @@ def make_shortcuts(remove=False, *, existing_only=False):
         taskbar_startup(True)
     if not remove:
         try:
-            subprocess.run(['ie4uinit.exe', '-show'], timeout=5, creationflags=NO_WINDOW, capture_output=True)
+            subprocess.run([windows_program('System32', 'ie4uinit.exe'), '-show'], timeout=5, creationflags=NO_WINDOW, capture_output=True)
         except (OSError, subprocess.SubprocessError):
             pass
     return done
@@ -11404,7 +11435,7 @@ $rows = foreach ($p in (Get-CimInstance Win32_Process -Filter "Name LIKE 'python
 ConvertTo-Json -InputObject @($rows) -Compress
 """
     try:
-        result = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script], check=True,
+        result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command', script], check=True,
                                 capture_output=True, timeout=8, creationflags=NO_WINDOW,
                                 env=dict(os.environ, COUNCIL_CLIENT_ROOT=os.path.abspath(HOME)))
         return json.loads(result.stdout.decode('utf-8-sig'))
@@ -11523,7 +11554,7 @@ def open_in_explorer(body):
         if key != os.path.basename(key) or not os.path.isfile(f):
             raise CouncilError(ui_text('找不到这个话题。', 'Topic not found.', '해당 주제를 찾을 수 없습니다.'))
         if IS_WIN:
-            subprocess.Popen(['explorer', '/select,', f])
+            subprocess.Popen([windows_program('explorer.exe'), '/select,', f])
         return f
     os.startfile(HOME) if IS_WIN else subprocess.Popen(['xdg-open', HOME])
     return HOME
@@ -11565,7 +11596,7 @@ def remote_cfg(fresh=False):
 
 
 def tailscale_exe():
-    for p in (shutil.which('tailscale'), os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'Tailscale', 'tailscale.exe')):
+    for p in (program('tailscale'), os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'Tailscale', 'tailscale.exe')):
         if p and os.path.isfile(p):
             return p
     return None
@@ -11845,9 +11876,9 @@ class QuoteChanged(CouncilError):
 def _diff_git(root, args, limit):
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     env.update(GIT_OPTIONAL_LOCKS='0', GIT_TERMINAL_PROMPT='0', GIT_NO_LAZY_FETCH='1', LC_ALL='C')
-    command = ['git', '--no-pager', '-C', root, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
-               '-c', 'core.quotePath=true', *args]
     try:
+        command = [git_program(), '--no-pager', '-C', root, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
+                   '-c', 'core.quotePath=true', *args]
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               creationflags=NO_WINDOW, env=env) as proc:
             timer = threading.Timer(5, proc.kill)
@@ -13146,7 +13177,7 @@ def selftest(live=False):
     except CouncilError as e:
         rep.append('Codex 命令行：✗ ' + str(e))
         ok = False
-    rep.append('Claude 命令行：' + (shutil.which('claude') or '✗ 没找到'))
+    rep.append('Claude 命令行：' + (program('claude') or '✗ 没找到'))
     li = claude_logged_in()
     rep.append(ui_text('Claude 订阅登录（Roundbench 专用）：', 'Claude subscription (Roundbench): ', 'Claude 구독 로그인 (라운드벤치): ') + {True: '✓ 已登录',
                                      False: '⚠ 未登录（用 Claude 之前，在终端运行一次 council claude-login）',

@@ -433,7 +433,7 @@ class ModelChoiceTests(CouncilEnv, unittest.TestCase):
             for failure in (None, OSError('unavailable')):
                 with patch.object(C.subprocess, 'run', side_effect=failure) as refresh:
                     self.assertEqual(C.make_shortcuts(), [str(Path(folder)/C.APP_LNK)])
-                    self.assertEqual(refresh.call_args.args[0], ['ie4uinit.exe', '-show'])
+                    self.assertEqual(refresh.call_args.args[0], [C.windows_program('System32', 'ie4uinit.exe'), '-show'])
             self.assertEqual(link.call_count, 2)
         info = {'models': {'claude': 'auto · auto', 'codex': 'auto · high'}}
         for lang, word in [('zh','自动'), ('en','Auto'), ('ko','자동')]:
