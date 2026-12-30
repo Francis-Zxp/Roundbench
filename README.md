@@ -42,14 +42,14 @@
 <td width="50%" valign="top">
 <a href="docs/images/live.png"><img src="docs/images/thumbs/live.jpg" width="100%" alt="正在进行的辩论：谁写完了，谁还在写"></a><br>
 <strong>看得见，也停得下</strong><br>
-正文里直接看到谁写完了、谁还在写。随时可以停止或到此收尾，停下、中断的辩论能从断开的地方接着跑。
+正文里直接看到谁写完了、谁还在写，同一轮的回答可以左右并排着看。跑到一半能给下一轮带句话，也能停止或到此收尾；停下、中断的辩论能从断开的地方接着跑。
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <a href="docs/images/topic-handoff.png"><img src="docs/images/thumbs/topic-handoff.jpg" width="100%" alt="话题中的问答和交接入口"></a><br>
 <strong>话题时间线与交接</strong><br>
-把讨论整理成可编辑的简报交给下一位，再把结论、改动的文件和待决问题带回原话题。
+打开话题就能接着问。也可以把讨论整理成可编辑的简报交给下一位，再把结论、改动的文件和待决问题带回原话题。
 </td>
 <td width="50%" valign="top">
 <a href="docs/images/hero-studio.png"><img src="docs/images/thumbs/hero-studio.jpg" width="100%" alt="三位毛绒成员围坐在圆桌旁"></a><br>
@@ -91,7 +91,7 @@
 
 ## 三步开始
 
-1. **下载。** 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 选择 `Roundbench-v4.12.1-windows.zip`，跳过 GitHub 自动生成的 Source code 压缩包。可用随附的 `.sha256.txt` 核对文件。
+1. **下载。** 在 [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest) 选择 `Roundbench-v4.13.0-windows.zip`，跳过 GitHub 自动生成的 Source code 压缩包。可用随附的 `.sha256.txt` 核对文件。
 2. **安装。** 完整解压到长期使用的可写目录，双击 `安装.cmd`。安装器会列出修改，等你确认。用 Claude Desktop 聊天时，在第 **5/7** 步选 **Y**。安装后完全退出并重开安装器列出的客户端。
 3. **问一句。** 确认 Codex CLI 已安装、已登录且能独立回答，然后在 Claude 里说「问问 Codex，这个方法漏掉了什么？」
 
@@ -180,6 +180,7 @@ council ask codex "检查积木小车装配清单是否完整" --thread 小车�
 council ask gemini "结合前一位的回答，还需要检查什么？" --thread 小车演示
 council debate "比较两种积木小车方案" --a codex --b claude --moderator codex --stances a=pro,b=con
 # 编号在发起时会显示，也可以在记录里找到
+council note <编号> "预算只够做一辆"
 council stop <编号>
 council wrapup <编号>
 council resume <编号>

@@ -192,7 +192,7 @@ window.Overview = (() => {
   }
   function draw(){
     const main = box('ovMain'); if (!main) return;
-    const {skip, rows} = needs(), d = days(skip), list = more ? rows : rows.slice(0, NEED);
+    const {skip, rows} = needs(), d = days(skip), list = more || rows.length < NEED + 3 ? rows : rows.slice(0, NEED);   // 只多出一两件就直接列全
     const act = () => {
       drawLive();
       section(box('ovNeed'), tr('flow.need'), list, `<em>${nfmt(rows.length)}</em>`);

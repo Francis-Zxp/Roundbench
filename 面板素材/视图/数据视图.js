@@ -544,7 +544,7 @@
 /* 流向 */
 .dv-flow{display:flex;flex-direction:column}
 .dv4-flow-main{position:relative;flex:1;min-height:0;display:flex}
-.dv-flow .dv-scroll{flex:1;min-height:0;overflow:auto;padding:0 10px;scrollbar-width:thin}
+.dv-flow .dv-scroll{flex:1;min-height:0;overflow:auto;padding:0 10px}
 .dv4-flow .dv-col{font-size:11px;font-weight:600;letter-spacing:.16em;text-transform:uppercase}
 .dv4-flow .dv-col.cjk,.dv4-lab text.reg.cjk,.dv4-rh .rh-col.cjk{letter-spacing:.04em}
 .dv4-flow .dv-links path{cursor:pointer;transition:opacity .22s,fill-opacity .22s;shape-rendering:geometricPrecision}
@@ -628,8 +628,8 @@
 .dv4-time .lay{transition:opacity .3s}
 .dv4-time .lay.hide{opacity:0;pointer-events:none}
 /* 节奏轨道：芯片行和页头同宽（左右 24）、同高（32）；回放是面板的 .ibtn.lbl（面板旧的 .rh-play 深色底在这里改回 .ibtn 的样子） */
-.dv-rhythm .rh-body{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;container-type:inline-size}
-.dv-rhythm .dv-canvas{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.dv-rhythm .rh-body{flex:1;min-height:0;overflow-y:auto;container-type:inline-size}
+.dv-rhythm .dv-canvas{overflow-x:auto;overflow-y:hidden}
 @media (max-width:760px){.dv-rhythm .dv-canvas{scrollbar-width:none}.dv-rhythm .dv-canvas::-webkit-scrollbar{display:none}
   .dv-rhythm{--rh-pad:16px}}
 .dv-rhythm .dv-svg{position:relative;font-variant-numeric:tabular-nums}
@@ -657,8 +657,8 @@
 .dv4-rh .rh-role,.dv4-rh .ds,.dv4-rh .rh-sub{font:500 12px/1 var(--font);fill:var(--ink2)}
 .dv4-rh .rh-col{fill:var(--ink2);font-size:12px}
 .dv4-rh .rh-col.current{fill:var(--ink1);text-decoration:underline;text-underline-offset:5px}
-.dv4-rh :is(.rh-ribbon,.rh-check-link,.rh-note){--trace:color-mix(in srgb,var(--member) 76%,var(--ink1));--lit:color-mix(in srgb,var(--member) 86%,black)}
-.dv4-rh.night :is(.rh-ribbon,.rh-check-link,.rh-note){--trace:color-mix(in srgb,var(--member) 84%,var(--s1));--lit:var(--member)}
+.dv4-rh :is(.rh-ribbon,.rh-check-link,.rh-note,.rh-run-flow){--trace:color-mix(in srgb,var(--member) 76%,var(--ink1));--lit:color-mix(in srgb,var(--member) 86%,black)}
+.dv4-rh.night :is(.rh-ribbon,.rh-check-link,.rh-note,.rh-run-flow){--trace:color-mix(in srgb,var(--member) 84%,var(--s1));--lit:var(--member)}
 .dv4-rh .rh-bridge{stroke:var(--s1);fill:none;pointer-events:none}
 .dv4-rh :is(.rh-ribbon,.rh-check-link){stroke:var(--trace);stroke-linecap:round;fill:none}
 .dv4-rh:has(.rh-note.active) :is(.rh-ribbon,.rh-check-link):not(.active),
@@ -673,16 +673,22 @@
 .dv4-rh .rh-node{fill:var(--trace);stroke:var(--trace);stroke-width:1.5}
 .dv4-rh .rh-node.ring{fill:var(--s1)}
 .dv4-rh .rh-node.pad{fill:var(--s1);stroke:none}
-.dv4-rh .rh-note.active .rh-node{stroke:var(--lit);stroke-width:2.5}
+.dv4-rh .rh-note.active .rh-node:not(.pad){stroke:var(--lit);stroke-width:2.5}
 .dv4-rh .rh-note.active .rh-halo{fill:var(--member);fill-opacity:.18}
 .dv4-rh:has(.rh-note.active) .rh-note.rh-done:not(.active) .rh-node:not(.ring){fill:color-mix(in srgb,var(--trace) 42%,var(--s1))}
-/* 实况：写完 = 细线 + 实心圆点；在写 = 送话过来的线变粗、有光点流过去 + 带缺口、会呼吸的圈；没开始 = 虚线 + 小空心圆。静止的一张图也分得清 */
+/* 实况：写完 = 细线 + 实心圆点；在写 = 同一条细线，一小段光沿着它滑进在写的人 + 带缺口、会呼吸的圈；没开始 = 虚线 + 小空心圆。静止的一张图也分得清 */
 .dv4-rh .rh-run{pointer-events:none}
-.dv4-rh .rh-run-rail{fill:none;stroke:var(--member);stroke-width:4;stroke-linecap:round}
-.dv4-rh .rh-run-flow{fill:none;stroke:var(--s1);stroke-opacity:.95;stroke-width:2.2;stroke-linecap:round;stroke-dasharray:.1 9;animation:rhFlow .9s linear infinite}
-.dv4-rh.night .rh-run-flow{stroke:#fff;stroke-opacity:.9}
-.dv4-rh .rh-run.slow .rh-run-rail{stroke:color-mix(in srgb,var(--member) 45%,var(--s1))}
-.dv4-rh .rh-run.slow .rh-run-flow{animation-duration:4.2s}
+/* 正在送话的线还是原来那条细线，读完的退后一步；上面加一段光 */
+.dv4-rh.rh-air :is(.rh-ribbon,.rh-check-link){stroke-opacity:.36}
+.dv4-rh.rh-air :is(.rh-ribbon,.rh-check-link):has(+.rh-run-flow){stroke-opacity:.55}
+.dv4-rh.rh-air.night :is(.rh-ribbon,.rh-check-link):has(+.rh-run-flow){stroke-opacity:.85}
+/* 光是叠起来的几段：一段比一段短，头对齐，尾巴就淡下去。--a 这一段多长，--l 整条线多长，--at 头走到哪（0 到 1） */
+@property --at{syntax:'<number>';inherits:true;initial-value:0}
+.dv4-rh .rh-run-flow{--beam:var(--trace);animation:rhFlow 2.6s cubic-bezier(.45,.05,.4,1) infinite}
+.dv4-rh.night .rh-run-flow{--beam:color-mix(in srgb,var(--member) 45%,white)}
+.dv4-rh .rh-run-flow.slow{animation-duration:7.8s}
+.dv4-rh .rh-run-flow path{fill:none;stroke:var(--beam);stroke-linecap:round;stroke-dasharray:var(--a) 9999;stroke-dashoffset:calc(var(--a) - var(--at)*(var(--l) + 72px))}
+.dv4-rh:not(.night) .rh-glow{display:none}
 .dv4-rh .rh-note:is(.rh-run,[data-st="start"]) .rh-tm{fill:var(--st-run);font-weight:700}
 .dv4-rh .rh-note.rh-run .rh-lab{font-weight:600}
 .dv4-rh .rh-note[data-st="fail"] .rh-lab{fill:var(--st-fail)}
@@ -700,13 +706,13 @@
 .dv-rhythm .rh-marks{position:absolute;left:0;top:0;pointer-events:none}
 .dv-rhythm .rh-mk{position:absolute;color:var(--member);translate:-50% -50%}
 .dv-rhythm .rh-mk .ns{color:inherit}.dv-rhythm .rh-mk .ns-mark{display:block}
-@keyframes rhFlow{to{stroke-dashoffset:-9.1}}
-/* 断线、切到后台标签页：停住；断线时颜色再降一档。减少动态效果：不动，粗线、光点、带缺口的圈都还在 */
+@keyframes rhFlow{to{--at:1}}
+/* 断线、切到后台标签页：停住；断线时颜色再降一档。减少动态效果：不动，光停在线的末端，带缺口的圈还在 */
 :is([data-feed="stale"] .dv-rhythm,.dv-rhythm.rh-paused,.dv-rhythm.rh-playing) .rh-run-flow{animation-play-state:paused}
 :is(.dv-rhythm.rh-paused,.dv-rhythm.rh-playing) .rh-mk .ns-beat{animation-play-state:paused}
-.dv-rhythm.rh-playing :is(.rh-run-rail,.rh-run-flow,.rh-mk){opacity:.36}
-[data-feed="stale"] .dv-rhythm :is(.rh-run-rail,.rh-run-flow,.rh-mk){opacity:.5}
-@media (prefers-reduced-motion:reduce){.dv4-rh .rh-run-flow{animation:none}}
+.dv-rhythm.rh-playing :is(.rh-run-flow,.rh-mk){opacity:.36}
+[data-feed="stale"] .dv-rhythm :is(.rh-run-flow,.rh-mk){opacity:.5}
+@media (prefers-reduced-motion:reduce){.dv4-rh .rh-run-flow{animation:none;--at:.72}}
 .dv-big em>i{font-style:normal}
 /* 这一场停下的原因：记号 + 一句话 */
 .rh-end{display:grid;grid-template-columns:14px minmax(0,1fr);gap:8px;margin:2px 0 4px;font-size:12px;line-height:1.5;color:var(--ink2);overflow-wrap:anywhere}
@@ -1216,7 +1222,6 @@
     function stepParticles(now) {
       raf = 0;
       if (!alive || !host.isConnected || !PT) return;
-      if (now - PT.last < 13) { raf = requestAnimationFrame(stepParticles); return; }   // 高刷新率的屏幕上约 60 帧
       const { ctx, w, h, dpr, parts } = PT, dt = Math.min(0.05, (now - PT.last) / 1000); PT.last = now;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
       if (!hoverSet) return;   // 不指了：清掉、停下
@@ -2435,6 +2440,8 @@
         n.w = Math.ceil(Math.max(54, (s.tm ? textW('88:88 ', 13, 600) : 0) + (n.run && n.sid ? busyW : textW(n.label, 13, n.conclusion ? 700 : 600)), n.sub ? textW(n.sub, 12, 500) + 20 : 0, s.sub && !n.run ? textW(s.sub, 12, 500) : 0));
         minCol = Math.max(minCol, n.w + (n.conclusion ? 6 : m.debate ? 62 : 26));
       }
+      const room = (body.clientWidth - L - pad) / m.cols.length;
+      if (room < minCol && room > minCol - 20) minCol = room;   // 只差一点点就挤一挤，不为几个像素横滚
       // 手机上先让上一列和当前这一列都露全；放不下时当前列居中，上一列的标签整个收进固定姓名栏后面，不露半个字。
       const space = body.clientWidth - L, at = m.live ? m.playhead : m.end ? d3.max(m.notes, n => n.c) ?? 0 : verify && concl ? verify.c : 0;
       const wide = c => Math.max(textW(m.cols[c], 12, 600), d3.max(m.notes.filter(n => n.c === c), n => n.w) || 0);
@@ -2444,7 +2451,7 @@
       const edge = !both && space < colW * 1.65 ? Math.max(0, (space - colW) / 2) : 0;
       const cx = c => Math.round(L + edge + colW * (c + 0.5)), ly = i => top + laneH * (i + 0.5);
       SW = Math.round(L + edge + m.cols.length * colW + Math.max(pad, edge)); SH = top + laneH * m.lanes.length + (compact ? concl?.run ? 24 : 8 : 16);
-      svg.attr('width', SW).attr('height', SH).attr('aria-label', m.title).classed('night', dark());
+      svg.attr('width', SW).attr('height', SH).attr('aria-label', m.title).classed('night', dark()).classed('rh-air', !!m.live);
       boxWidth = box.clientWidth; boxHeight = body.clientHeight;
       const surface = `rgb(${tk.s1RGB.join(',')})`;
       svg.append('defs').html(`<linearGradient id="rhLaneFade"><stop stop-color="${surface}"/><stop offset="1" stop-color="${surface}" stop-opacity="0"/></linearGradient>`);
@@ -2497,21 +2504,24 @@
       else if (m.end) columns.forEach((c, i) => { if (i > d3.max(m.notes, n => n.c)) c.classList.add('rh-col-todo'); });
       const links = g.append('g'), nodes = g.append('g');
       for (const n of m.todo || []) nodes.append('circle').attr('class', 'rh-todo').attr('cx', cx(n.c)).attr('cy', ly(n.li)).attr('r', 4);
-      // 在写：光点从送话的人流向在写的人。粗细、快慢不代表进度
+      // 在写：光从送话的人滑向在写的人。快慢不代表进度
+      const BEAM = [[.1, 8, .1], [.1, 5, .2], [72, 1.5, .2], [54, 1.5, .25], [38, 1.6, .35], [22, 1.8, .5], [10, 2, .9]];   // 每段：长、粗、浓
       const flowInto = (n, parent, path, col) => {
-        const gg = parent.append('g').attr('class', 'rh-run').style('--member', col);
-        for (const cls of ['rh-run-rail', 'rh-run-flow']) gg.append('path').attr('class', cls).attr('d', path);
+        const gg = parent.append('g').attr('class', 'rh-run rh-run-flow').style('--member', col);
+        for (const [a, w, o] of BEAM) {
+          const p = gg.append('path').attr('class', a < 1 ? 'rh-glow' : null).attr('d', path).attr('stroke-width', w).attr('stroke-opacity', o).style('--a', a + 'px');
+          gg.style('--l') || gg.style('--l', p.node().getTotalLength() + 'px');
+        }
         (n.rails ||= []).push(gg.node());
       };
       // 开场那一轮没有人送话过来，流在自己的轨道上
       for (const n of m.notes) if (n.run && !paths.some(p => p.to === n)) flowInto(n, links, `M${L},${ly(n.li)}H${cx(n.c)}`, colorOf(seat(n).e));
       // 两端按对面席位的顺序分配端口。整束线只在接收列前的同一段空白里转弯。
       for (const group of d3.group(paths, p => p.to.c).values()) {
-        const gap = group.some(p => p.to.run) ? 7 : 4;   // 粗线并排也不叠
         const ports = (a, b, coord) => {
           for (const [node, bundle] of d3.group(group, p => p[a])) {
             bundle.sort((u, v) => u[b].li - v[b].li);
-            bundle.forEach((p, i) => { p[coord] = ly(node.li) + (p.from.li === p.to.li ? 0 : i - (bundle.length - 1) / 2) * gap; });
+            bundle.forEach((p, i) => { p[coord] = ly(node.li) + (p.from.li === p.to.li ? 0 : i - (bundle.length - 1) / 2) * 4; });
           }
         };
         ports('from', 'to', 'sy'); ports('to', 'from', 'ty');
@@ -2528,7 +2538,7 @@
           const width = chars >= 3000 ? 1.5 : chars >= 1000 ? 1.25 : 1;
           const layer = links.append('g');
           // 底色衬线和路线一起升层，交叉处各留 2 px，脉冲仍沿完整路径行进。
-          layer.append('path').attr('class', 'rh-bridge').attr('aria-hidden', 'true').attr('d', path).attr('stroke-width', to.run ? 9 : width + 4);
+          layer.append('path').attr('class', 'rh-bridge').attr('aria-hidden', 'true').attr('d', path).attr('stroke-width', width + 4);
           const line = layer.append('path').attr('class', to.verify ? 'rh-check-link' : 'rh-ribbon')
             .attr('data-from', key(from)).attr('data-to', key(to)).attr('data-chars', chars ?? null)
             .attr('role', 'img').attr('aria-label', aria).attr('d', path).style('--member', col)
@@ -2570,8 +2580,6 @@
             .attr('stroke', tk.ink2).attr('stroke-width', 1.5).attr('stroke-linecap', 'round').attr('fill', 'none');
           label(ds, 'rh-sub', left + 18, 0, n.sub, 'start');
         }
-        if (!n.run && !badge && paths.some(p => p.to === n)) gg.append('path').attr('d', 'M-20 -3L-17 0L-20 3')
-          .attr('stroke', tk.ink2).attr('stroke-width', 1.4).attr('stroke-linecap', 'round').attr('fill', 'none');
         if (m.rec || !m.guest) {
           const open = () => opts.open?.(cur.id);
           graphButton(gg, aria, open);
@@ -2586,9 +2594,8 @@
       }
 
       const current = onAir ? { column: columns[m.playhead] } : null;   // 同时在写的可能不止一位：只标出走到哪一列，谁在写看各自的轨道
-      // 打开实况直接定位到当前阶段。只有跨入下一阶段才播新到的线路，手动回放才从头走。
-      const advanced = same && m.live && m.playhead > lastPhase;
-      if (!reduced()) flowsP = animate ? paths : advanced ? paths.filter(p => p.to.c === m.playhead) : [];
+      // 打开实况直接定位到当前阶段；手动回放才从头走
+      if (!reduced() && animate) flowsP = paths;
       const dur = flowsP.length > 6 ? MO().dur.slow : MO().dur.deliberate;
       if (flowsP.length) {
         prepFlows();
@@ -2630,7 +2637,7 @@
         const rows = [];
         for (const [from, group] of d3.group(links, p => p.from)) {
           const readers = group.map(p => recipient(p.to)).join(t('dv.sep')), count = group[0].chars;
-          rows.push(`<div class="rh-read" style="--member:${esc(group[0].col)}"><b>${esc(recipient(from))}</b>${arrow}<span>${esc(readers)}</span><em>${count == null ? (m.guest ? '' : '—') : esc(tn('dv.rh.len', count))}</em></div>`);
+          rows.push(`<div class="rh-read" style="--member:${esc(group[0].col)}"><b>${esc(recipient(from))}</b>${arrow}<span>${esc(readers)}</span><em>${count == null ? (m.live ? '' : '—') : esc(tn('dv.rh.len', count))}</em></div>`);
           entries.push(group);
         }
         section(m.cols[col], rows.join(''));
@@ -2661,7 +2668,7 @@
       for (const f of flowsP) {
         const len = f.el.getTotalLength(), n = Math.max(2, Math.ceil(len / 5)), pts = new Float32Array((n + 1) * 2);
         for (let i = 0; i <= n; i++) { const p = f.el.getPointAtLength(len * i / n); pts[i * 2] = p.x; pts[i * 2 + 1] = p.y; }
-        f.pts = pts; f.n = n; f.dot = mix(f.col, '#ffffff', 0.55);
+        f.pts = pts; f.n = n; f.dot = dark() ? mix(f.col, '#ffffff', 0.55) : getComputedStyle(f.el).stroke;
       }
     }
     function highlight(next) {
@@ -2700,19 +2707,21 @@
         follow = false; layoutAfter = 0; flowsP = []; cv.hidden = true; cv.width = 0; return;
       }
       highlight(f);
-      const u = elapsed - PL.index, pos = d3.easeSinInOut(u) * f.n;
-      const i = Math.min(f.n - 1, Math.floor(pos)), k = i * 2, t = pos - i, pts = f.pts;
-      const x = pts[k] + (pts[k + 2] - pts[k]) * t, y = pts[k + 1] + (pts[k + 3] - pts[k + 1]) * t;
+      const u = elapsed - PL.index, pos = d3.easeSinInOut(u) * f.n, pts = f.pts;
+      const spot = p => { const i = clamp(Math.floor(p), 0, f.n - 1), k = i * 2, t = Math.max(0, p - i); return [pts[k] + (pts[k + 2] - pts[k]) * t, pts[k + 1] + (pts[k + 3] - pts[k + 1]) * t]; };
+      const [x, y] = spot(pos);
       // scroll 事件要到下一帧才到。回放自动横滚时，同帧平移姓名栏，避免每帧落后一步。
       if (follow) {
         const left = x - (box.clientWidth + PL.L) / 2;
         if (left > box.scrollLeft) { box.scrollLeft = left; onScroll(); }
       }
       if (!box.scrollLeft || x > box.scrollLeft + PL.L + 10) {
-        const dk = dark();
-        ctx.globalAlpha = Math.min(1, Math.sin(u * Math.PI) * 3);
-        ctx.drawImage(glowSprite(f.col, dk ? .95 : .9), x - 11, y - 11, 22, 22);
-        ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fillStyle = dk ? '#ffffff' : f.dot; ctx.fill();
+        // 和实况同一种光：头亮、尾巴淡下去
+        ctx.strokeStyle = f.dot; ctx.lineCap = 'round';
+        for (let j = Math.min(16, Math.ceil(pos)) - 1; j >= 0; j--) {
+          ctx.globalAlpha = Math.min(1, Math.sin(u * Math.PI) * 3) * (1 - j / 16) ** 2; ctx.lineWidth = 2.4 - j * .06;
+          ctx.beginPath(); ctx.moveTo(...spot(pos - j)); ctx.lineTo(...spot(Math.max(0, pos - j - 1))); ctx.stroke();
+        }
         ctx.globalAlpha = 1;
       }
       queueTrickle();
@@ -2792,7 +2801,7 @@
     syncRhythm();
     return {
       destroy() { alive = false; document.removeEventListener('visibilitychange', syncRhythm); cancelAnimationFrame(raf); clearTimeout(layoutTimer); ro.disconnect(); REDUCE.removeEventListener?.('change', onMotionChange); rest?.(); host.innerHTML = ''; host.classList.remove('dv-rhythm'); },
-      update(st) { ST = st; ALL = prep(ST); if (cur) pick(cur.id, false); else pick(null); },
+      update(st) { ST = st; ALL = prep(ST); if (cur) pick(cur.id, false); else pick(null); }, refresh: refreshRhythm,
       remodel() { ALL = prep(ST); },
       retheme() { renderBar(); draw(false); },
       setLang() { renderBar(); draw(false); },   // 就地换字：不拆掉重来，看着的那一场还在

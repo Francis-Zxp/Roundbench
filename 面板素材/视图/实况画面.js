@@ -208,6 +208,7 @@ window.LiveUI = (() => {
     const a = $id('hallCast'), b = $id('hallCastM');
     if (a || b){ const h = cast(); morph(a, h); morph(b, h); if (r) morph($id('liveSteps'), steps(r)); }
     tick($id('insp')); if (b) tick(b);
+    if (typeof RHYTHM !== 'undefined') RHYTHM?.refresh?.();   // 轨道的字和成员卡同一刻换，不等下一个整秒
   }
 
   /* ---------- 正文里会自己更新的小块 ---------- */
@@ -379,22 +380,23 @@ window.LiveUI = (() => {
   const KEYS = `@keyframes br72{${frames(72, i => { const e = i < 50 ? ease(i / 50, 0, .58) : 1; return [`scale(${(1 + 2 * e).toFixed(4)})`, 1 - e]; })}100%{transform:scale(3);opacity:0}}
 @keyframes typ38{${frames(38, i => { const p = i / 38 / .4, d = p < 1 ? ease(p, .42, .58) : p < 2 ? 1 - ease(p - 1, .42, .58) : 0; return [`translateY(${(-3 * d).toFixed(3)}px)`, .25 + .75 * d]; })}100%{transform:translateY(0);opacity:.25}}`;
   /* 只要有一个动画在放，浏览器就照屏幕的刷新率合成整页（240 赫兹的屏幕每秒 240 次），把它切成几格也省不下来。
-     所以一直循环的动画都停着，由一只钟每秒拨 15 下（拨 20 下在 60 赫兹的屏幕上就不省了）：看的是同一个时刻，自然同拍。样式里说停的（断线、离开、回放）就不拨 */
-  const turning = new Set(); let turner = 0;
-  const crank = () => {
-    if (document.hidden) return;
-    const t = performance.now(), go = [];
+     所以一直循环的动画都停着，由一只钟每秒拨 15 下（拨 20 下在 60 赫兹的屏幕上就不省了）：看的是同一个时刻，自然同拍。样式里说停的（断线、离开、回放）就不拨。
+     节奏轨道上的光要走一长段路，拨 15 下看得出一跳一跳，所以有光在走时每一帧都拨，跟着显示器的刷新率；页面藏起来时一下都不拨 */
+  const turning = new Set(); let turner = 0, slowAt = 0;
+  const wind = flows => { turner = turning.size && (flows ? requestAnimationFrame(crank) : setTimeout(() => requestAnimationFrame(crank), 62)); };
+  const crank = t => {
+    const go = [], all = t - slowAt > 60; if (all) slowAt = t;
     for (const a of turning){
       const e = a.effect?.target;
       if (a.playState === 'idle' || !e?.isConnected) turning.delete(a);
-      else if (getComputedStyle(e, a.effect.pseudoElement).animationPlayState !== 'paused') go.push(a);
+      else if ((all || a.animationName === 'rhFlow') && getComputedStyle(e, a.effect.pseudoElement).animationPlayState !== 'paused') go.push(a);
     }
     for (const a of go) a.currentTime = t;
-    if (!turning.size){ clearInterval(turner); turner = 0; }
+    wind(go.some(a => a.animationName === 'rhFlow'));
   };
   document.addEventListener('animationstart', ev => {
-    for (const a of ev.target.getAnimations({subtree:true})) if (a.effect?.getTiming().iterations === Infinity && !turning.has(a)){ a.pause(); turning.add(a); }
-    if (turning.size && !turner) turner = setInterval(crank, 1000 / 15);
+    for (const a of ev.target.getAnimations({subtree:true})) if (a.effect?.getTiming().iterations === Infinity && !turning.has(a)){ a.pause(); a.currentTime = document.timeline.currentTime; turning.add(a); }   // 接着大家的拍子走：重画之后光不会从头再来
+    if (!turner) wind(true);
   });
 
   const st = document.createElement('style'); st.id = 'live-css';

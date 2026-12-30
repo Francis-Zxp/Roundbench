@@ -4636,7 +4636,7 @@ export function mount(host, getState, opts = {}) {
     else if (ev.key === ' ' && !ev.target.closest('button') && host.contains(document.activeElement || document.body) && document.activeElement !== document.body) { ev.preventDefault(); api.pause(!paused); }
   };
   addEventListener('keydown', onKey);
-  /* ── 循环：有人走动、飞信、移镜头时约 60 帧；在写、有小动作、刚动过鼠标时 30 帧；只剩呼吸时 15 帧；看不见时停 ── */
+  /* ── 循环：有人走动、飞信、移镜头时跟着显示器的刷新率；在写、有小动作、刚动过鼠标时 30 帧；只剩呼吸时 15 帧；看不见时停 ── */
   let raf = 0, lastFrame = 0, visible = true, last = performance.now(), lastAct = { anyMove: false, anyBusy: false, fx: true }, moveSince = -1, stillSince = 0;
   let watchingTransfers = !document.hidden && !paused;
   function syncTransferVisibility() {
@@ -4679,7 +4679,7 @@ export function mount(host, getState, opts = {}) {
     const focused = document.hasFocus();
     const fast = lastAct.anyMove || lastAct.fx || simT + heldFor - lastInput < 0.5;
     const lively = lastAct.anyBusy || simT + heldFor - lastInput < 10 || members.some((id) => C[id]?.idleAct || C[id]?.shot);
-    const rest = 1000 / (Motion.reduced || !focused ? 15 : fast ? 66 : lively ? 30 : 15) - 2 - (now - lastFrame);   // 66：60、75 赫兹的屏幕每帧都画，更快的屏幕隔几帧画一次
+    const rest = 1000 / (Motion.reduced || !focused ? 15 : fast ? Infinity : lively ? 30 : 15) - 2 - (now - lastFrame);
     if (rest > 8) { reducedWake = setTimeout(kick, rest - 4); return; }   // 还早：睡到快到点再等下一帧，不跟着屏幕每秒空转 240 次
     if (rest > 0) { raf = requestAnimationFrame(frame); return; }
     const gap = now - last, dt = Math.min(0.1, Math.max(0.0005, gap / 1000)); last = now; lastFrame = now; lag += (Math.min(gap, 300) - lag) * .08;

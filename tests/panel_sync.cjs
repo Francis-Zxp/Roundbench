@@ -929,7 +929,7 @@ test('file snapshots load statistics through the local script path', async () =>
 });
 
 test('a pending statistics read mounts only the current view once and leaving for the studio destroys it', async () => {
-  const p = panel(), instances = [], hosts = new Map();
+  const p = panel(), instances = [], hosts = new Map([['#pane', {toggleAttribute(){}}]]);
   Object.assign(p.ctx, {
     topicReceiptObserver: null,
     $: key => hosts.get(key),
@@ -2673,26 +2673,27 @@ test('rhythm does not cancel a new replay when the motion preference event arriv
   change();assert.deepEqual(draws,[]);
   reduce=true;change();assert.deepEqual(draws,[false]);
 });
-function rhythmClock(){
-  let frame, visibility, timer, mixes=0, lookups=0, clears=0, refreshes=0;
-  const points=[],canvas={setTransform(){},clearRect(){clears++;},arc(){},beginPath(){},fill(){points.push(this.fillStyle);},drawImage(){}};
+function rhythmClock(night=false){
+  let frame, visibility, timer, mixes=0, clears=0, refreshes=0;
+  const points=[],canvas={setTransform(){},clearRect(){clears++;},beginPath(){},moveTo(){},lineTo(){},stroke(){if(this.lineWidth===2.4)points.push(this.strokeStyle);}};   // 每帧只记光的头那一段
   const ctx=vm.createContext({alive:true,host:{isConnected:true,classList:{add(){},remove(){}}},box:{scrollLeft:0},cv:{getContext:()=>canvas},DPR:()=>1,
     flowsP:[{el:{classList:{toggle(){}},parentNode:{appendChild(){}},getTotalLength:()=>210,getPointAtLength:x=>({x,y:3})},col:'#ace',row:null}],SW:400,SH:300,follow:false,
     PL:{t0:8800,dur:500,index:0},raf:0,layoutAfter:9300,performance:{now:()=>9000},d3,
-    reduced:()=>false,dark:()=>ctx.night,mix(){mixes++;return '#abc';},glowSprite(){lookups++;},
+    reduced:()=>false,dark:()=>night,mix(){mixes++;return '#abc';},clamp:(v,a,b)=>Math.min(b,Math.max(a,v)),getComputedStyle:()=>({stroke:'#def'}),
     document:{hidden:false,addEventListener:(_,fn)=>visibility=fn,removeEventListener:()=>visibility=null},
     requestAnimationFrame(fn){frame=fn;return 1;},cancelAnimationFrame(){frame=null;},
     everySecond(){timer=1000;return()=>{timer=null;};},clearTimeout(){},layoutTimer:0,
     ro:{disconnect(){}},REDUCE:{},opts:{},pick(){},cur:null,choices(){refreshes++;return {live:[],recent:[]};}});
   const api=vm.runInContext('(function(){'+section(views,'function prepFlows()','function inspectNone()')+
     'prepFlows();globalThis.trickle=trickle;globalThis.queueTrickle=queueTrickle;'+section(views,'pick(opts.initial || null);','  /** 证据标注的颜色')+')()',ctx);
-  return {ctx,api,points,clears:()=>clears,refreshes:()=>refreshes,mixes:()=>mixes,lookups:()=>lookups,timer:()=>timer,pending:()=>!!frame,
+  return {ctx,api,points,clears:()=>clears,refreshes:()=>refreshes,mixes:()=>mixes,timer:()=>timer,pending:()=>!!frame,
     visible(v){ctx.document.hidden=!v;visibility?.({type:'visibilitychange'});},frame(now=9000){frame=null;ctx.trickle(now);}};
 }
-test('rhythm particle colors are prepared once per ribbon and remain correct after theme changes',()=>{
-  const p=rhythmClock();p.frame();p.frame();p.ctx.night=true;p.frame();
-  assert.deepEqual(p.points,['#abc','#abc','#ffffff']);
-  assert.equal(p.mixes(),1);assert.ok(p.lookups()<=3);
+test('the replay light takes its colour once per ribbon: bright in dark themes, the line itself in light ones',()=>{
+  for(const [night,colour,mixes] of [[true,'#abc',1],[false,'#def',0]]){
+    const p=rhythmClock(night);p.frame();p.frame();
+    assert.deepEqual(p.points,[colour,colour]);assert.equal(p.mixes(),mixes);
+  }
 });
 test('rhythm clears the last pulse and sleeps after replay',()=>{
   const p=rhythmClock();p.frame();p.frame(9500);

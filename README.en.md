@@ -42,14 +42,14 @@ Type a question in the overview, choose who answers, who moderates and how many 
 <td width="50%" valign="top">
 <a href="docs/images/live.png"><img src="docs/images/thumbs/live.jpg" width="100%" alt="A debate in progress, showing who has finished and who is writing"></a><br>
 <strong>Watch it, stop it, continue it</strong><br>
-The record shows who has finished and who is still writing. Stop at any time, or wrap up after the current round. A stopped or interrupted debate continues from where it broke off.
+The record shows who has finished and who is still writing, and puts the answers of a round side by side. Send a note to the next round while the debate runs, stop at any time, or wrap up after the current round. A stopped or interrupted debate continues from where it broke off.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <a href="docs/images/topic-handoff.png"><img src="docs/images/thumbs/topic-handoff.jpg" width="100%" alt="Topic timeline with the handoff control"></a><br>
 <strong>Hand off a topic</strong><br>
-Edit a brief from a saved discussion, hand it over and bring conclusions, changed files and open questions back to the timeline.
+Ask a follow-up right in the topic. Or edit a brief from a saved discussion, hand it over and bring conclusions, changed files and open questions back to the timeline.
 </td>
 <td width="50%" valign="top">
 <a href="docs/images/hero-studio.png"><img src="docs/images/thumbs/hero-studio.jpg" width="100%" alt="Three plush characters at the round table"></a><br>
@@ -91,7 +91,7 @@ The characters move and pass papers in response to actual discussion progress. T
 
 ## Get started in three steps
 
-1. **Download** `Roundbench-v4.12.1-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Skip GitHub’s automatic Source code archives. Use the separate `.sha256.txt` file to verify the download.
+1. **Download** `Roundbench-v4.13.0-windows.zip` from [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest). Skip GitHub’s automatic Source code archives. Use the separate `.sha256.txt` file to verify the download.
 2. **Extract** everything to a permanent writable folder and double-click `安装.cmd`. Review the proposed changes before confirming. For Claude Desktop chat, choose **Y** at step **5/7** (“Enable for desktop chat”). Fully quit and reopen the listed clients.
 3. **Ask a question.** Check that Codex CLI is installed, signed in and able to answer on its own. In Claude, say “Ask Codex what this method might miss.”
 
@@ -180,6 +180,7 @@ council ask codex "Review a toy car assembly checklist" --thread toy-demo
 council ask gemini "What should we check after the previous answer?" --thread toy-demo
 council debate "Compare two toy car designs" --a codex --b claude --moderator codex --stances a=pro,b=con
 # The id is shown when a session starts and in its record
+council note <id> "The budget covers one car"
 council stop <id>
 council wrapup <id>
 council resume <id>

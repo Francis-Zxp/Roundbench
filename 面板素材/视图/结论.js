@@ -26,10 +26,30 @@ window.Verdict = (() => {
     const twice = es.filter(x => x === e).length > 1;   // 同一位成员坐两席：名字后面留着甲、乙
     return `<span class="vn">${av(e, size)}${esc(mname(e))}${twice ? `<small>${esc(roleName('甲乙丙'[k]))}</small>` : ''}</span>`;
   }
+  /* 只看共识里一条的末尾。加粗里的括号后面还接着正文，也算句中。 */
+  function agreement(n, es){
+    const m = n.data.match(/（(仅[甲乙丙]|[甲乙丙](?:、[甲乙丙]){1,2})）(?=[。.!！?？]?\s*$)/);
+    if (!m || !n.parentElement.closest('#sum-part-1 :is(li,p)')) return;
+    for (let el = n; !el.matches?.('li,p'); el = el.parentElement){
+      let after = el.nextSibling;
+      while (after?.nodeType === 3 && !after.data.trim()) after = after.nextSibling;
+      if (after) { if (after.nodeName !== 'BR') return; break; }
+    }
+    const who = es.filter((_, i) => m[1].includes('甲乙丙'[i]));
+    if (who.length !== m[1].match(/[甲乙丙]/g).length) return;
+    const label = tr(who.length === 1 ? 'flow.only' : 'flow.agreedBy', {names:LANG() === 'en'
+      ? new Intl.ListFormat('en').format(who.map(mname)) : who.map(mname).join(LANG() === 'zh' ? '、' : ', ')});
+    const row = document.createElement('span'); row.className = 'vn-agree'; row.title = label;
+    row.setAttribute('role', 'img'); row.setAttribute('aria-label', label);
+    row.innerHTML = who.map(e => av(e, 18)).join('');
+    n.data = n.data.slice(0, m.index) + n.data.slice(m.index + m[0].length).trimEnd(); n.after(row);   // 句号留在字后面，头像跟在最后
+  }
   function names(root, r){
     const es = seats(r), walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found = [];
     for (let n; (n = walk.nextNode());) if (/[甲乙丙]/.test(n.data) && !n.parentElement?.closest('code,pre,a,.vn')) found.push(n);
+    const distinct = es.every(isMem) && new Set(es).size === es.length;
     for (const n of found){
+      if (distinct) agreement(n, es);
       const s = n.data; let h = '', at = 0;
       for (let i = 0; i < s.length; i++){
         const len = party(s, i), k = SEATS[s[i]];
@@ -143,6 +163,8 @@ window.Verdict = (() => {
 
   const st = document.createElement('style'); st.id = 'verdict-css';
   st.textContent = `
+.vn-agree{display:inline-flex;gap:2px;margin-inline-start:4px;vertical-align:-4px;white-space:nowrap}
+.vn-agree .av{width:18px;height:18px}
 .vn{display:inline-flex;align-items:center;gap:3px;margin:0 4px 0 2px;font-weight:600;color:var(--ink1);white-space:nowrap;vertical-align:-3px;line-height:1.35}
 .vn .av{border-radius:50%}.vn small{font:500 12px/1 var(--font);color:var(--ink3);margin-left:2px}
 .vd i{font:600 12px/1 var(--font-d);color:var(--ink2)}

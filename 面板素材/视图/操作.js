@@ -86,6 +86,50 @@ window.JobActions = (() => {
     keepFocus = true; mount();
   }
 
+  /* 一场用一个输入框。重画时把它搬回「正在写」后面，回执和草稿都跟着这一场。 */
+  function noteTarget(r){
+    const n = nowOf(r);
+    if (n?.state !== 'running' || !['open', 'cross'].includes(n.phase)) return null;
+    return canWrap(r, n) ? n.round + 1 : isEng(r.moderator_engine) ? 'summary' : null;
+  }
+  function noteForm(r, v, next){
+    if (!next || !usable() || !Array.isArray(v.notes) || ['summary', 'verify'].includes(v.progress_detail?.stage)) return null;
+    const page = OPEN, id = r.id;
+    if (!page.noteForm){
+      const form = page.noteForm = document.createElement('form');
+      form.className = 'cz ja-write'; form.dataset.open = '0';
+      form.innerHTML = `<div class="cz-top"><input class="cz-q" type="text" maxlength="2000" autocomplete="off"><button class="cz-go" type="submit" disabled>${SVG.ret}</button></div>`;
+      const q = form.querySelector('input'), go = form.querySelector('button');
+      q.oninput = () => { go.disabled = q.readOnly || !q.value.trim(); };
+      q.oncompositionstart = () => { page.composing = true; };
+      q.oncompositionend = () => { page.composing = false; if (OPEN === page) scheduleRender(); };
+      form.onsubmit = async ev => {
+        ev.preventDefault();
+        if (page.composing || go.disabled || !usable()) return;
+        const text = q.value.trim();
+        q.readOnly = go.disabled = true;
+        try {
+          const j = await api('/api/note', {id, text});
+          q.value = '';
+          if (OPEN === page){
+            if (!page.notes.some(x => x.t === j.note.t)) page.notes.push(j.note);
+            const view = window.COUNCIL_VIEW[id];
+            if (view && TAB === 'tr'){
+              renderRecBody(view, M.recs.get(id));
+              const b = $('#pbd'); b.scrollTop = b.scrollHeight;
+            }
+          }
+          refreshNow();
+        } catch(e){ toast(e.message || tr('panel.err.partial'), true); }
+        finally { q.readOnly = false; q.oninput(); if (q.isConnected && document.activeElement === document.body) q.focus({preventScroll:true}); }
+      };
+    }
+    const form = page.noteForm, q = form.querySelector('input'), go = form.querySelector('button');
+    q.placeholder = tr(next === 'summary' ? 'flow.noteMod' : 'flow.noteNext'); q.setAttribute('aria-label', q.placeholder);
+    go.title = tr('flow.send'); go.setAttribute('aria-label', go.title);
+    return form;
+  }
+
   /* ---------- 停在哪、下一步按什么 ---------- */
   const point = p => NowState.phase({phase:p.phase, round:p.round}, LANG());
   const at = (key, p) => tr(key, {p}).replace(/(\d)(?=[\u4e00-\u9fff])/g, '$1 ');   // 「从质询 1 接着跑」：数字后面留一格
@@ -177,6 +221,13 @@ window.JobActions = (() => {
 
   const st = document.createElement('style'); st.id = 'job-actions-css';
   st.textContent = `
+.ja-write .cz-top{align-items:center}
+.ja-write .cz-go{justify-content:center;width:36px;padding:0}
+.ja-write .cz-go:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.ja-msg .bubble{border-radius:18px}
+.ja-msg .bubble::before{display:none}   /* 旁边没有头像，不带小尖角；手机上它还会把页面撑宽 1 px */
+.ja-msg .bubble-body{white-space:pre-wrap}
+.ja-msg .msg-extra{margin-top:5px}
 .ja{display:inline-flex;align-items:center;gap:8px}
 .ja:empty{display:none}
 .ja .btn svg{width:14px;height:14px;margin-left:-3px}
@@ -210,5 +261,5 @@ window.JobActions = (() => {
 .set-old{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;padding:10px 10px 10px 14px;border-radius:12px;background:color-mix(in srgb,var(--warn) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 26%,transparent);font-size:13px;color:var(--ink1)}`;
   document.head.append(st);
 
-  return {nowOf, stateOf, isLive, usable, why, spent, scan, canWrap, slot, mount, others, fix, barHTML, askable, otherIds, point, busy, disarm, soft, say, told, cost, get armed(){ return armed; }, get tools(){ return tools; }, set tools(v){ tools = v; }};
+  return {nowOf, stateOf, isLive, usable, why, spent, scan, canWrap, slot, mount, noteTarget, noteForm, others, fix, barHTML, askable, otherIds, point, busy, disarm, soft, say, told, cost, get armed(){ return armed; }, get tools(){ return tools; }, set tools(v){ tools = v; }};
 })();

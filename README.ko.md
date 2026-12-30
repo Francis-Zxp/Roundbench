@@ -42,14 +42,14 @@ Claude에서 Codex에게 묻거나 반대로 질문할 수 있고, 같은 주제
 <td width="50%" valign="top">
 <a href="docs/images/live.png"><img src="docs/images/thumbs/live.jpg" width="100%" alt="진행 중인 토론에서 답변을 마친 멤버와 작성 중인 멤버"></a><br>
 <strong>지켜보고, 멈추고, 이어서</strong><br>
-기록 화면에서 누가 답변을 마쳤고 누가 작성 중인지 바로 보입니다. 언제든 중지하거나 이번 차례까지만 마치고 정리할 수 있으며, 멈춘 토론은 끊긴 곳부터 이어집니다.
+기록 화면에서 누가 답변을 마쳤고 누가 작성 중인지 바로 보이고, 같은 차례의 답변을 나란히 놓고 볼 수 있습니다. 진행 중에 다음 라운드로 한마디를 전하고, 언제든 중지하거나 이번 차례까지만 마치고 정리할 수 있으며, 멈춘 토론은 끊긴 곳부터 이어집니다.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <a href="docs/images/topic-handoff.png"><img src="docs/images/thumbs/topic-handoff.jpg" width="100%" alt="주제 타임라인과 작업 인계 메뉴"></a><br>
 <strong>주제별 인계와 결과 가져오기</strong><br>
-저장한 토론을 인계 문서로 편집해 넘기고, 결론과 변경된 파일, 미결 사항을 원래 주제로 가져옵니다.
+주제에서 바로 이어서 물을 수 있습니다. 저장한 토론을 인계 문서로 편집해 넘기고, 결론과 변경된 파일, 미결 사항을 원래 주제로 가져옵니다.
 </td>
 <td width="50%" valign="top">
 <a href="docs/images/hero-studio.png"><img src="docs/images/thumbs/hero-studio.jpg" width="100%" alt="원탁에 둘러앉은 봉제 인형 세 마리"></a><br>
@@ -91,7 +91,7 @@ Claude에서 Codex에게 묻거나 반대로 질문할 수 있고, 같은 주제
 
 ## 세 단계로 시작하기
 
-1. **다운로드** · [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.12.1-windows.zip`을 받으세요. GitHub가 자동으로 만든 Source code 압축 파일은 건너뛰세요. 별도 제공되는 `.sha256.txt`로 무결성을 확인할 수 있습니다.
+1. **다운로드** · [Releases](https://github.com/Francis-Zxp/Roundbench/releases/latest)에서 `Roundbench-v4.13.0-windows.zip`을 받으세요. GitHub가 자동으로 만든 Source code 압축 파일은 건너뛰세요. 별도 제공되는 `.sha256.txt`로 무결성을 확인할 수 있습니다.
 2. **설치** · 계속 사용할 쓰기 가능한 폴더에 압축을 모두 풀고 `安装.cmd`를 두 번 클릭하세요. 변경 목록을 확인하고 진행하세요. Claude 데스크톱 채팅을 사용하려면 **5/7**단계에서 **Y**를 선택하세요. 설치 후 안내에 나온 앱을 완전히 종료한 뒤 다시 여세요.
 3. **첫 질문** · Codex CLI를 설치하고 로그인한 뒤 단독으로 답할 수 있는지 확인하세요. Claude에서 “이 방법에서 놓친 점이 있는지 Codex에 물어봐 줘.”라고 요청하세요.
 
@@ -180,6 +180,7 @@ council ask codex "장난감 자동차 조립 목록을 검토해 줘" --thread 
 council ask gemini "앞선 답변을 보고 더 확인할 점을 알려 줘" --thread toy-demo
 council debate "장난감 자동차 설계 두 가지 비교" --a codex --b claude --moderator codex --stances a=pro,b=con
 # 번호는 시작할 때와 기록 화면에 표시됩니다
+council note <번호> "예산은 한 대만 만들 수 있습니다"
 council stop <번호>
 council wrapup <번호>
 council resume <번호>

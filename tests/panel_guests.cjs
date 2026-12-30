@@ -15,6 +15,8 @@ try {
   return;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 找元素和读它要在同一步里：轨道随时会重画，page.$eval 分两步，读到的可能已经被换掉
+const one = (page, sel, fn) => page.evaluate(`(${fn})(document.querySelector(${JSON.stringify(sel)}))`);
 const root = path.resolve(__dirname, '..');
 const shotsAt = process.argv.includes('--shots') ? path.resolve(process.argv[process.argv.indexOf('--shots') + 1]) : '';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'council-guests-'));
@@ -143,7 +145,7 @@ test('质询：答完的那条立即变静止，另一条还在动；总结只�
   t = await tally(page);
   assert.equal(t.run, 1);
   assert.deepEqual(t.col.slice(0, 3), ['done', 'done', 'run']);
-  assert.equal(await page.$eval('#rhHost .rh-note.rh-run', (n) => n.dataset.key), '2:2', '在动的是主持人的总结格');
+  assert.equal(await one(page, '#rhHost .rh-note.rh-run', (n) => n.dataset.key), '2:2', '在动的是主持人的总结格');
   await shot(page, 'summary-light');
   await ctx.close();
 });
@@ -155,7 +157,7 @@ test('结束、中断后立刻停下，中断显示成中断；单问也一样',
   let t = await tally(page);
   assert.equal(t.run, 0, '中断后不能再转 ' + JSON.stringify(t)); assert.equal(t.segs, 0); assert.equal(t.moving, 0);
   assert.ok(await page.$('#rhHost .rh-fail'), '中断落成一个中断节点');
-  assert.equal(await page.$eval('#rhHost .rh-fail', (n) => n.dataset.key), '1:1', '中断落在还没答完的乙（Codex）那一格，不是已经答完的甲');
+  assert.equal(await one(page, '#rhHost .rh-fail', (n) => n.dataset.key), '1:1', '中断落在还没答完的乙（Codex）那一格，不是已经答完的甲');
   await shot(page, 'interrupted-light');
   await ctx.close();
   Object.assign(S, { kind: 'ask', stage: 'running' });
@@ -172,7 +174,7 @@ test('系统开了「减少动态效果」：不动，但仍分得清（虚圈�
   const { page, ctx } = await open(base, { reduce: true }); await settle();
   const t = await tally(page);
   assert.equal(t.run, 1); assert.equal(t.moving, 0, '一个动画都不能跑');
-  const st = await page.evaluate(() => ({ ring: getComputedStyle(document.querySelector('#rhHost .rh-mk .ns-ring')).strokeDasharray, flow: getComputedStyle(document.querySelector('#rhHost .rh-run-flow')).strokeDasharray,
+  const st = await page.evaluate(() => ({ ring: getComputedStyle(document.querySelector('#rhHost .rh-mk .ns-ring')).strokeDasharray, flow: getComputedStyle(document.querySelector('#rhHost .rh-run-flow path')).strokeDasharray,
     core: getComputedStyle(document.querySelector('#rhHost .rh-mk .ns-core')).fill }));
   assert.notEqual(st.ring, 'none'); assert.notEqual(st.flow, 'none');
   await shot(page, 'reduced-light');
@@ -183,10 +185,10 @@ test('切到后台标签页时动画暂停，回来继续', async (base) => {
   Object.assign(S, { kind: 'debate', stage: 'cross', said: ['claude'], guests: [] });
   const { page, ctx } = await open(base); await settle(3000);
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
-  assert.equal(await page.$eval('#rhHost', (h) => h.classList.contains('rh-paused')), true);
-  assert.equal(await page.$eval('#rhHost .rh-run-flow', (e) => getComputedStyle(e).animationPlayState), 'paused');
+  assert.equal(await one(page, '#rhHost', (h) => h.classList.contains('rh-paused')), true);
+  assert.equal(await one(page, '#rhHost .rh-run-flow', (e) => getComputedStyle(e).animationPlayState), 'paused');
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); });
-  assert.equal(await page.$eval('#rhHost .rh-run-flow', (e) => getComputedStyle(e).animationPlayState), 'running');
+  assert.equal(await one(page, '#rhHost .rh-run-flow', (e) => getComputedStyle(e).animationPlayState), 'running');
   await ctx.close();
 });
 
@@ -195,7 +197,7 @@ test('四个主题、中英韩：进行中的轨道都画得出来', async (base
   for (const [theme, lang] of [['light', 'zh'], ['dark', 'en'], ['glass', 'ko'], ['obsidian', 'zh']]) {
     const { page, ctx } = await open(base, { theme, lang }); await settle(3500);
     const t = await tally(page); assert.equal(t.run, 1, theme);
-    assert.match(await page.$eval('#rhHost .rh-note.rh-run .rh-lab', (e) => e.textContent), new RegExp('^\\d+:\\d\\d ' + (await page.evaluate((l) => NowState.word('seat.write', l), lang)) + '$'));
+    assert.match(await one(page, '#rhHost .rh-note.rh-run .rh-lab', (e) => e.textContent), new RegExp('^\\d+:\\d\\d ' + (await page.evaluate((l) => NowState.word('seat.write', l), lang)) + '$'));
     await shot(page, `cross-${theme}-${lang}`);
     assert.deepEqual(page.errs, [], theme);
     await ctx.close();
@@ -206,17 +208,17 @@ const guest = (o = {}) => ({ id: 'muse', state: 'out', topic: '阅览区采光�
 test('Muse 在轨道里有自己的线（梅紫色、头像），已交出时不动，正在写回时才动，带回后静止', async (base) => {
   Object.assign(S, { kind: 'debate', stage: 'gone', said: [], guests: [guest()] });
   const { page, ctx } = await open(base); await settle(3500);
-  let t = await tally(page); assert.equal(t.run, 0); assert.equal(t.moving, 0); assert.equal(await page.$eval('#rhHost .rh-note[data-key="1:1"]', (n) => n.dataset.st), 'out');
+  let t = await tally(page); assert.equal(t.run, 0); assert.equal(t.moving, 0); assert.equal(await one(page, '#rhHost .rh-note[data-key="1:1"]', (n) => n.dataset.st), 'out');
   S.guests = [guest({ state: 'writing', seen: Math.floor(Date.now() / 1000) })]; await settle(3500);
   t = await tally(page); assert.equal(t.run, 1); assert.equal(t.segs, 1);
   const lane = await page.evaluate(() => ({ img: [...document.querySelectorAll('#rhHost .rh-lanes image')].map((i) => i.getAttribute('href')), name: [...document.querySelectorAll('#rhHost .rh-lanes .rh-name')].map((n) => n.textContent) }));
   assert.ok(lane.img.some((s) => /muse\.svg$/.test(s)), '有 Muse 的头像 ' + JSON.stringify(lane));
   assert.ok(lane.name.includes('Muse'));
-  const color = await page.$eval('#rhHost .rh-note.rh-run', (g) => getComputedStyle(g).getPropertyValue('--member').trim());
+  const color = await one(page, '#rhHost .rh-note.rh-run', (g) => getComputedStyle(g).getPropertyValue('--member').trim());
   assert.match(color, /^#8f3470$/i, '亮色主题下是梅紫色');
   await shot(page, 'muse-working-light');
   S.guests = []; S.returns = [{ id: 'ret-h1', topic: '阅览区采光复测', from: 'muse', to: 'claude', t: Date.now() / 1000 }]; await settle(5500);
-  t = await tally(page); assert.equal(t.run, 0); assert.equal(t.moving, 0); assert.equal(await page.$eval('#rhHost .rh-note[data-key="2:0"]', (n) => n.classList.contains('rh-done')), true, '带回落在交出方那一行');
+  t = await tally(page); assert.equal(t.run, 0); assert.equal(t.moving, 0); assert.equal(await one(page, '#rhHost .rh-note[data-key="2:0"]', (n) => n.classList.contains('rh-done')), true, '带回落在交出方那一行');
   S.returns = [];
   await shot(page, 'muse-returned-light');
   assert.deepEqual(page.errs, []);

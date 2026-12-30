@@ -555,6 +555,38 @@ button{cursor:pointer}
 
 /* ---- 对话：微信 / KakaoTalk 式聊天 ---- */
 .chat{display:flex;flex-direction:column;gap:24px;max-width:1000px;margin:0 auto;padding:4px 0 16px}
+/* 窄时让发言直接参与 .chat 的纵向排版。只有成栏后才建立栏内的头像和正文布局。 */
+.round{display:contents;align-items:start;gap:16px}
+.seg.round-mode{display:none;position:absolute;right:0;top:50%;transform:translateY(-50%)}   /* 在第一轮标题那一行的右端，挨着它管的几份回答 */
+.round-mode button:focus-visible{outline-offset:-2px}
+.chat.side>:is(.msg-me,.modcard,.sep,.chat-md,.ja-field){width:100%;max-width:1000px;margin-inline:auto}
+@container panebody (min-width:600px){
+  .round-mode[data-n="2"]{display:flex}
+  .chat.side[data-n="2"]{max-width:1200px}
+  .side .round[data-n="2"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));container:columns/inline-size}
+}
+@container panebody (min-width:920px){
+  .round-mode[data-n="3"]{display:flex}
+  .chat.side[data-n="3"]{max-width:1440px}
+  .side .round[data-n="3"]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));container:columns/inline-size}
+}
+/* 点了「并排」的三方辩论，窗口又不够宽：右栏让位，三份才排得开。离开这条记录右栏就回来 */
+@media (min-width:1284px) and (max-width:1595px){
+  .round-mode[data-n="3"]{display:flex}
+  .app:has(>#pane[data-wide]){grid-template-columns:262px minmax(0,1fr)}
+  .app:has(>#pane[data-wide])>.insp{display:none}
+}
+@container columns (min-width:1px){
+  .round>.msg-ai{position:relative;display:block}
+  .round .msg-av{position:absolute;left:0;top:0;width:28px;height:28px}
+  .round .msg-av .av{width:28px!important;height:28px!important;font-size:13px!important}
+  .round .msg-col{max-width:100%;align-items:stretch}
+  .round .msg-meta{min-height:28px;flex-wrap:nowrap;margin-left:36px}
+  .round :is(.msg-model,.msg-name){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .round .msg-role{flex:none}
+  .round .bubble{border-radius:18px}
+  .round .bubble::before{display:none}
+}
 .chat .turn{display:flex;flex-direction:column;gap:16px;margin:0;border-radius:18px}
 /* 从别处点进来的那一问（例如"最近一次……出错了"）：停在它那里，并轻轻亮一下框 */
 .turn.hit,.rowlist .it.hit{animation:hitRing 2.6s ease-out}
@@ -626,8 +658,6 @@ button{cursor:pointer}
 .bubble .md h2,.bubble .md h3,.modcard .md h2,.modcard .md h3{font-size:14px;margin:14px 0 6px}
 .bubble .md h4,.bubble .md h5,.modcard .md h4,.modcard .md h5{font-size:14px;margin:12px 0 4px}
 .bubble .md table,.modcard .md table{display:block;max-width:100%;overflow-x:auto;font-size:13px;background:var(--s1);border:1px solid var(--hair);border-radius:10px;margin:12px 0}
-.bubble .md th,.modcard .md th{background:var(--s3);white-space:nowrap}
-.bubble .md td,.modcard .md td{min-width:96px}
 .bubble .md pre{background:color-mix(in srgb,var(--s1) 75%,transparent);max-width:100%}
 .bubble .md code{background:color-mix(in srgb,var(--ink1) 7%,transparent)}
 .bubble .md blockquote{border-left-color:color-mix(in srgb,var(--c,var(--ink3)) 45%,transparent)}
@@ -656,7 +686,7 @@ button{cursor:pointer}
 .modcard-who .av{border-radius:50%;background:var(--cs)}
 .modcard .bubble-body{font-size:14px;line-height:1.75}
 /* 轮次、日期的分隔胶囊；系统提示（双方已无实质分歧） */
-.sep{display:flex;align-items:center;gap:12px;margin:4px 0 -4px;font-size:12px;color:var(--ink3)}
+.sep{position:relative;display:flex;align-items:center;gap:12px;margin:4px 0 -4px;font-size:12px;color:var(--ink3)}
 .sep::before,.sep::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,transparent,var(--hair2))}
 .sep::after{background:linear-gradient(90deg,var(--hair2),transparent)}
 .sep>span{padding:4px 12px;border-radius:999px;background:var(--s3);box-shadow:inset 0 0 0 1px var(--hair);font-weight:600;letter-spacing:.02em;white-space:nowrap;color:var(--ink2)}
@@ -686,8 +716,9 @@ code{font-family:var(--f-mono);font-size:12px;padding:1px 6px;border-radius:6px;
 .md hr{border:0;border-top:1px solid var(--hair);margin:16px 0}
 .md a{color:var(--run);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--run) 40%,transparent);text-underline-offset:2px;word-break:break-all}
 .md table{width:100%;border-collapse:collapse;margin:12px 0;font-size:12px;display:block;overflow-x:auto}
-.md th,.md td{padding:8px 12px;border-bottom:1px solid var(--hair);text-align:left;vertical-align:top}
-.md th{color:var(--ink2);font-weight:500;background:var(--s3)}
+.md th,.md td{min-width:76px;padding:8px 12px;border-bottom:1px solid var(--hair);text-align:left;vertical-align:top}   /* 一列至少放得下四个字，手机上不挤成一个字一行 */
+.md :is(th,td):last-child{width:100%}
+.md th{color:var(--ink2);font-weight:500;background:var(--s3);white-space:nowrap}
 .md .ev{display:inline-block;padding:0 6px;margin:0 2px;border-radius:6px;font-size:12px;line-height:18px;font-weight:500;vertical-align:1px}
 .ev.f{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
 .ev.i{color:var(--run);background:color-mix(in srgb,var(--run) 13%,transparent)}
@@ -710,6 +741,8 @@ code{font-family:var(--f-mono);font-size:12px;padding:1px 6px;border-radius:6px;
 .drawer .pbd{padding:24px 24px 32px}
 .sset{display:flex;flex-direction:column;gap:8px;margin-bottom:24px}
 .sset>h4,.sset>.sh{padding:0 4px}
+details.sset:not([open]){gap:0;margin-bottom:4px}
+details.sset:not([open])+.sset:not(details){margin-top:24px}
 details.sset>summary{font:600 13px/20px var(--font);padding:6px 4px;cursor:pointer;color:var(--ink2)}
 details.sset[open]>summary{margin-bottom:8px}
 #sWidget>.sh>span{font:500 12px/16px var(--font);color:var(--ink3)}
@@ -1361,6 +1394,8 @@ const HTTP = /^https?:$/.test(location.protocol);
 const REMOTE = HTTP && !/^(127\.0\.0\.1|localhost|\[::1\])$/i.test(location.hostname);   // 手机经 Tailscale 打开：只读
 const REDUCE = matchMedia('(prefers-reduced-motion: reduce)');
 const PHONE = matchMedia('(max-width: 760px)');
+const WIDE = matchMedia('(min-width: 1596px)');   // 右栏还在，也排得开三份回答
+WIDE.addEventListener('change', () => { if (M && SEL.type === 'rec') renderPane(true); });
 /* 显示风格：白瓷 / 夜航 / 琉璃 / 黑曜。工作室的主题名另有一套（STUDIO_THEME），数据图和配色.js 用同一个编号 */
 
 const themePref = () => (document.documentElement.dataset.themeMode === 'auto' ? 'auto' : curTheme());   // 用户选的（含 auto）；curTheme 是解析后的具体主题
@@ -2298,7 +2333,11 @@ function refreshActivity(){
   activitySig = sig;
   renderLive();
   if (SEL.type === 'studio') paneStudio();
-  if (SEL.type === 'rec') updateRecordTrail(M.recs.get(SEL.key));
+  if (SEL.type === 'rec'){
+    const r = M.recs.get(SEL.key);
+    updateRecordTrail(r);
+    if (r?.kind === 'debate' && window.JobActions && OPEN?.noteForm?.isConnected && OPEN.noteAt !== JobActions.noteTarget(r)) scheduleRender();
+  }
 }
 async function pollActivity(force = false){
   if (!HTTP || document.hidden) return;
@@ -2694,6 +2733,7 @@ function pkFor(s){ if (s.pk || !M) return s.pk || '';
 function leavePane(next){
   recordReceiptObserver?.disconnect(); topicReceiptObserver?.disconnect();
   if (SEL.type === 'studio' || (SEL.type === next.type && SEL.key === next.key)) return;
+  roundResize?.disconnect(); roundResize = null;
   if (stopData){ stopData(); stopData = null; }
   $('#pbd').replaceChildren();
 }
@@ -2771,6 +2811,8 @@ function renderPane(force){
   document.body.classList.toggle('studio-view', SEL.type === 'studio');
   document.body.classList.toggle('data-view', VIEWS.includes(SEL.type));
   viewAttrs($('#pane'));
+  const rec = SEL.type === 'rec' && M.recs.get(SEL.key);
+  $('#pane').toggleAttribute('data-wide', rec?.kind === 'debate' && rec.engines?.length === 3 && ss.get('sideBySide', null) === true);
   if (SEL.type !== 'rec') tabPanel('');
   if (stopData && DATAV.kind !== SEL.type){ stopData(); stopData = null; }
   if (SEL.type === 'studio') return paneStudio();   // paneStudio 最后自己会 renderInsp()
@@ -3131,14 +3173,15 @@ function bringCard(x){
   { const fm = text.match(/(?:^|\n\n)改过的文件：\n((?:- .*(?:\n|$))+)\s*$/); if (fm){ files = fm[1].trim().split('\n').map(s => s.replace(/^- /, '')); text = text.slice(0, fm.index).trim(); } }
   return `<section class="bringcard" aria-label="${esc(tr('panel.bring') + (from ? ' · ' + from : ''))}"><header>${e ? av(e, 22) : ''}<b>${esc(nm || tr('panel.bring'))}</b><span class="bc-tag">${SVG.ret}${esc(tr('panel.bring'))}</span><time class="num"${t ? ` datetime="${esc(x.raw)}"` : ''}>${esc(t ? hm(t) : x.raw)}</time></header>
     <div class="bubble-body" data-lines="8">${md(text)}</div>${files.length ? `<ul class="bc-files" aria-label="${esc(tr('panel.bring.files'))}">${files.map(f => `<li title="${esc(f)}">${esc(f)}</li>`).join('')}</ul>` : ''}</section>`; }
-const sepPill = (t, cls = '') => `<div class="sep${cls ? ' ' + cls : ''}"><span>${esc(t)}</span></div>`;
+const sepPill = (t, cls = '', tool = '') => `<div class="sep${cls ? ' ' + cls : ''}"><span>${esc(t)}</span>${tool}</div>`;
 /* 折叠长消息：超过约 12 行的先收起来，下面放"展开全文" */
 const CLAMP_LINES = 12;
 let expandAll = ss.get('expandAll', null);
 function clampBubbles(root = $('#pbd'), preference = expandAll, choices = OPEN?.bubbles){
   /* 先把所有气泡一次量完，再统一收起：边量边改会让浏览器每个气泡重排一次整页，59 轮的长话题要卡 15 秒 */
-  const bodies = [...root.querySelectorAll('.bubble-body:not([data-c])')], todo = [];
+  const bodies = [...root.querySelectorAll('.bubble-body')], todo = [];
   for (const [i, el] of bodies.entries()){
+    if (el.dataset.c) continue;
     const lines = +el.dataset.lines || CLAMP_LINES, lh = parseFloat(getComputedStyle(el).lineHeight) || 24;
     const max = el.closest('.bringcard') ? 168 : Math.round(lh * lines);
     if (el.scrollHeight <= max + lh * (lines > 8 ? 3 : 2)) continue;
@@ -3220,14 +3263,16 @@ function paneTopic(force){
   const draw = (v, error, checking = false) => {
     const cached = OPEN.renderedTurns, lang = LANG(), focus = SEL.focus, day = new Date().toDateString();
     const details = recs.map(r => window.COUNCIL_VIEW?.[r.id]);
-    const reusable = v && cached?.rsig === rsig && cached.day === day && cached.lang === lang && cached.focus === focus && cached.offset === sourceOffset
+    const writable = window.JobActions?.usable();
+    const reusable = v && cached?.writable === writable && cached?.rsig === rsig && cached.day === day && cached.lang === lang && cached.focus === focus && cached.offset === sourceOffset
       && details.every((d,i) => d === cached.details[i]) && cached.md === v.md
       && (cached.rounds === v.turns || JSON.stringify(cached.rounds) === JSON.stringify(v.turns));
     const turns = reusable ? cached.turns : v && topicTurns(v.md, recs, !runs.length, focus, v.turns);
-    if (v) OPEN.renderedTurns = {md:v.md, rounds:v.turns, rsig, details, lang, focus, day, offset:sourceOffset, turns};
+    if (v) OPEN.renderedTurns = {md:v.md, rounds:v.turns, writable, rsig, details, lang, focus, day, offset:sourceOffset, turns};
     const missingUnread = !!turns && (checking || !!error) && recs.some(r => isUnread(r) && !turns.ids.has(r.id));
     const waiting = missingUnread ? `<div class="lnote" role="status">${esc(tr(error ? 'panel.topic.readErr' : 'panel.topic.loadingNew'))}</div>` : '';
-    const sig = 'topic|' + tk + '|' + LANG() + '|' + (turns ? (turns.hash ??= hashStr(turns.html)) : '-') + '|' + !!error + '|' + missingUnread + '|' + rsig;
+    const follow = !!(writable && t.name?.trim() && v?.md?.trim() && !/^(HTTP 404|missing)$/.test(error?.message || ''));
+    const sig = 'topic|' + tk + '|' + follow + '|' + LANG() + '|' + (turns ? (turns.hash ??= hashStr(turns.html)) : '-') + '|' + !!error + '|' + missingUnread + '|' + rsig;
     if (!recs.length){
       const canHandoff = !!v && parseTopicSections(v.md).some(x => x.text || x.q || x.a);
       $$('#phd [data-act="handoff"]').forEach(b => {
@@ -3242,7 +3287,14 @@ function paneTopic(force){
     const visible = PANE_SIG !== sig && !first && !atBottom && [...b.querySelectorAll('.turn[data-rid]')].find(el => el.getBoundingClientRect().bottom > paneTop);
     const offset = visible && visible.getBoundingClientRect().top - paneTop;
     const menus = PANE_SIG === sig ? [] : [...b.querySelectorAll('.turn-more[open]')].map(el => el.closest('.turn')?.dataset.rid).filter(Boolean);
-    const changed = setBody(`<div class="chat">${body}${pend}${away}</div>` + (turns && (recs.length || v.md?.trim()) ? resultActions() : ''), sig);
+    if (sig !== PANE_SIG && b.querySelector('.cz-follow') && Composer.wait(() => {
+      if (SEL.type === 'topic' && SEL.key === tk) renderPane(true);
+    })) return;
+    const back = Composer.hold();
+    const changed = setBody(`<div class="chat">${body}${pend}${away}</div>` + (turns && (recs.length || v.md?.trim()) ? resultActions() : '')
+      + (follow ? '<div class="cz-follow"></div>' : ''), sig);
+    if (follow) Composer.mount(b.querySelector('.cz-follow'), {thread:t.name, key:tk, target:turns.target || engId(eng)});
+    back?.();
     if (first && v && SEL.focus && recs.some(r => r.id === SEL.focus) && !b.querySelector(`.turn[data-rid="${CSS.escape(SEL.focus)}"]`)){
       if (!checking) openRecord(SEL.focus, false);
       return;
@@ -3343,7 +3395,7 @@ function topicTurns(src, recs, openLast, focus, turns){
     out += `<div class="turn"${x.rec ? ` data-rid="${esc(x.rec.id)}"` : ''}>${meMsg({app: x.rec?.asker ? askingApp(x.rec) : x.from, text: x.q, time: qt, record:x.rec})}`
       + (x.a !== undefined ? aiMsg({eng: e, label: x.to, text: x.a, time: at && !isNaN(at) ? hm(at) : x.ans ? hm(x.ans) : '', meta: took, action:againButton(x.rec, openLast && x.rec?.id === recs.at(-1)?.id), open: focus ? x.rec?.id === focus : openLast && i === lastAns}) : '') + '</div>';
   });
-  return {ids, html: out}; }
+  return {ids, html: out, target:lastAns >= 0 && engOf(items[lastAns].to)}; }
 
 /* 单条记录：辩论（结论 / 讨论过程 / 题目）或没有话题的单问 */
 function recordProject(r, v){
@@ -3443,7 +3495,31 @@ function conclusionHTML(summary){
     + sections.map(({index, lines}) => index == null ? (lines.join('').trim() ? md(lines.join('\n')) : '')
       : `<section id="sum-part-${index}" tabindex="-1">${md(lines.join('\n'))}</section>`).join('');
 }
-let recordReceiptObserver;
+function roundMode(count, side){
+  if (count !== 2 && count !== 3) return '';
+  const btn = (key, on, line) => {
+    const label = esc(tr('flow.' + key));
+    return `<button type="button" data-act="round-mode" data-mode="${key}" aria-pressed="${on}" title="${label}" aria-label="${label}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="${line}"/></svg></button>`;
+  };
+  return `<div class="seg ico round-mode" data-n="${count}" role="group" aria-label="${esc(tr('panel.tab.tr'))}">${btn('stack', !side, 'M2 8h12')}${btn('side', side, 'M8 2v12')}</div>`;
+}
+let recordReceiptObserver, roundResize;
+function watchColumns(b){
+  roundResize?.disconnect();
+  const chat = b.querySelector('.chat.side:has(.round)');
+  if (!chat) return;
+  let width = chat.clientWidth;
+  roundResize = new ResizeObserver(() => {
+    if (!chat.isConnected || width === chat.clientWidth) return;
+    width = chat.clientWidth;
+    for (const el of chat.querySelectorAll('.round .bubble-body')){
+      delete el.dataset.c; el.classList.remove('clamp');
+      el.parentElement.querySelector('.bubble-more')?.remove();
+    }
+    clampBubbles(chat);
+  });
+  roundResize.observe(chat);
+}
 function renderRecBody(v, r){
   const stale = isStale(r), running = isRun(r) && (v.state === 'running' || v.state === 'queued');
   const reason = startupErrorText(v) || r.error || v.error, err = reason ? `<div class="errbox">${esc(tr('panel.rec.errPrefix', {why: reason}))}</div>` : '';
@@ -3453,7 +3529,7 @@ function renderRecBody(v, r){
   const bar = v.kind === 'debate' && window.JobActions?.barHTML(r, progress) || '';   // 停在哪、留下多少、从哪接着跑
   const stalePill = stale && !bar ? sepPill(staleMessage(r) + (progress ? tr('panel.rec.stoppedAt', {p: progress}) : ''), 'sep-warn') : '';
   const files = (v.files || []).length || (v.dirs || []).length ? `<div class="qbox"><div class="lbl">${esc(tr('panel.rec.materials'))}</div>${md([...(v.files || []).map(f => '- ' + tr('panel.rec.file') + f), ...(v.dirs || []).map(d => '- ' + tr('panel.rec.dir') + d)].join('\n'))}</div>` : '';
-  let h, tabs = null;
+  let h, tabs = null, form = null;
   if (v.kind === 'debate'){
     tabs = v.summary ? [['sum', tr('panel.tab.sum')], ['tr', tr('panel.tab.tr')], ['q', tr('panel.tab.q')]] : [['tr', tr('panel.tab.tr')], ['q', tr('panel.tab.q')]];
     if (!TAB || !tabs.find(x => x[0] === TAB)) TAB = tabs[0][0];
@@ -3462,8 +3538,15 @@ function renderRecBody(v, r){
     const jr = sr && !late && window.DataViews ? DataViews.journeyHTML(sr, STATS, (r.labels || []).map(l => parseLabel(l).name || '')) : '';
     if (TAB === 'tr' && (!STATS || late)) loadStats().then(st => { if (st && st !== had && !document.hidden && SEL.type === 'rec' && SEL.key === r.id && (window.COUNCIL_VIEW || {})[r.id] === v) { PANE_SIG = ''; renderRecBody(v, M.recs.get(r.id) || r); } });
     const wait = running ? typingSys({who: whoOf(r), text: r.state === 'queued' ? queueText(r) : progress || tr('panel.p.running'), rid: r.id}) : stalePill;
+    const count = r.engines?.length, side = ss.get('sideBySide', null) ?? (count < 3 || WIDE.matches);   // 没点过开关：放得下就并排
+    const next = OPEN.noteAt = JobActions.noteTarget(r), round = v.progress_detail?.round;
+    const pending = !running && !v.wrapup && round < r.rounds ? round + 1 : next;  // 暂停时也写明接着跑要带到哪一轮
+    if (!OPEN.notes || v.notes?.length >= OPEN.notes.length) OPEN.notes = (v.notes || []).slice();
+    if (running && TAB === 'tr') form = JobActions.noteForm(r, v, next);
+    if (form && OPEN.composing) return;
     h = TAB === 'sum' ? '<div class="record-conclusion">' + (window.Verdict ? Verdict.dress(conclusionHTML(v.summary), v.summary, r, v.question) : conclusionHTML(v.summary)) + '</div>' + err
-      : TAB === 'tr' ? (running ? LiveUI.slot('journey', r.id) : jr) + err + `<div class="chat">${meMsg({app: askingApp(r), text: v.question, time: qTime, verb: 'start'})}${renderTranscript(v.transcript, v.seat_errors || r.seat_errors) || ''}${wait}</div>`
+      : TAB === 'tr' ? (running ? LiveUI.slot('journey', r.id) : jr) + err
+        + `<div class="chat${side ? ' side' : ''}" data-n="${count}">${meMsg({app: askingApp(r), text: v.question, time: qTime, verb: 'start'})}${renderTranscript(v.transcript, v.seat_errors || r.seat_errors, OPEN.notes, pending, roundMode(count, side))}${wait}${form ? '<div class="ja-field"></div>' : ''}</div>`
       : `<div class="qbox"><div class="lbl">${esc(tr('panel.rec.question'))}</div>${md(v.question)}</div>${files}`;
   } else {
     const e = (r.engines || [])[0];
@@ -3483,9 +3566,15 @@ function renderRecBody(v, r){
   h += bar;
   /* 先把流水、操作条放回原处，再定位置：本来在最底下的跟着往下，否则停在原来看的地方 */
   const b = $('#pbd'), top = b.scrollTop, end = running && TAB === 'tr' && top > 0 && b.scrollHeight - top - b.clientHeight < 120, oldTrail = $('#recordTrail');
+  const active = document.activeElement, restoreNote = form?.contains(active);
+  const caret = restoreNote && active.tagName === 'INPUT' && [active.selectionStart, active.selectionEnd, active.selectionDirection];
   const changed = setBody(h, ['rec', v.id, LANG(), running ? '' : v.updated, hashStr(h), running ? '' : v.state || '', running || r.state, stale ? r.stale_reason || 'stale' : '', TAB, kids.map(k => k.id + k.state).join(',')].join('|'));
+  if (changed && form){
+    b.querySelector('.ja-field').append(form);
+    if (restoreNote){ active.focus({preventScroll:true}); if (caret) active.setSelectionRange(...caret); }
+  }
   if (oldTrail?.dataset.rid === r.id && !oldTrail.isConnected){ if (r.kind === 'debate') b.append(oldTrail); else b.prepend(oldTrail); }
-  if (changed) clampBubbles(b, TAB === 'tr' ? expandAll : null); else LiveUI.paint();
+  if (changed){ clampBubbles(b, TAB === 'tr' ? expandAll : null); watchColumns(b); } else LiveUI.paint();
   updateRecordTrail(r);
   { const jb = b.querySelector(':scope > .ja-bar'); if (jb?.nextElementSibling) b.append(jb); }   // 操作条总在最后，贴着底边
   if (changed) b.scrollTop = end ? b.scrollHeight : top;
@@ -4153,8 +4242,8 @@ function showSel(info){
   SELCTX = {text: info.text, author, q, ctx: selContext(info.body, info.rg), ref: (turn && turn.dataset.rid) || (SEL.type === 'rec' ? SEL.key : '')};
   const others = memberIds().filter(e => e !== author);
   const btn = (act, label, inner, e) => `<button type="button" class="sb" data-sel="${act}"${e ? ` data-e="${esc(e)}"` : ''} title="${esc(label)}" aria-label="${esc(label)}">${inner}</button>`;
-  SELBAR.innerHTML = others.map(e => btn('ask', tr('panel.sel.askBy', {name: mname(e)}), av(e, 22), e)).join('') + '<span class="sb-sep" aria-hidden="true"></span>'
-    + btn('verify', tr('panel.sel.verify'), SVG.check) + btn('copy', tr('panel.sel.copy'), SVG.copy);
+  SELBAR.innerHTML = (!REMOTE && HTTP ? others.map(e => btn('ask', tr('panel.sel.askBy', {name: mname(e)}), av(e, 22), e)).join('') + '<span class="sb-sep" aria-hidden="true"></span>'
+    + btn('verify', tr('panel.sel.verify'), SVG.check) : '') + btn('copy', tr('panel.sel.copy'), SVG.copy);
   const wasHidden = SELBAR.hidden; SELBAR.hidden = false;
   const pr = $('#pane').getBoundingClientRect(), pb = $('#pbd').getBoundingClientRect(), rc = info.rg.getBoundingClientRect(), w = SELBAR.offsetWidth, h = SELBAR.offsetHeight;
   let x = rc.left + rc.width / 2 - w / 2; x = Math.max(pr.left + 8, Math.min(x, pr.right - w - 8));
@@ -4382,6 +4471,11 @@ $('#pane').addEventListener('click', async e => {
     if (OPEN){ OPEN.bubbles?.clear(); delete OPEN.rsig; }
     PANE_SIG = ''; renderPane(true); $('#phd .pmore')?.focus(); return;
   }
+  if (act === 'round-mode'){
+    const mode = b.dataset.mode;
+    ss.set('sideBySide', mode === 'side'); renderPane(true);
+    $('#pbd .round-mode [data-mode="' + mode + '"]')?.focus({preventScroll:true}); return;
+  }
   if (act === 'bubble-more') return toggleBubble(b);
   if (act === 'copy-msg'){ const t = RAW.get(b.dataset.raw); if (!t){ toast(tr('panel.copyFail'), true); return; } (navigator.clipboard ? navigator.clipboard.writeText(t.replace(/^(?:[ \t]*\n)+|\s+$/g, '')) : Promise.reject()).then(() => { toast(tr('panel.chat.copied')); b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1400); }, () => toast(tr('panel.copyFail'), true)); return; }
   if (act === 'keep') return setKeep(b.dataset.kind, b.dataset.key, b.dataset.on === '1');
@@ -4551,11 +4645,21 @@ function md(src){
   }
   return `<div class="md"${langAttr(src)}>${out}</div>`; }
 /* 讨论过程：按"轮次 / 甲 / 乙 / 丙 / 主持人"分块，画成聊天——每一轮之间一个分隔胶囊，每位发言是左边的气泡，主持人总结是金边卡片 */
-function renderTranscript(text, errors){
-  let round;
-  const parts = []; let lines = [], fence = '', out = '';
+function renderTranscript(text, errors, notes = [], next = null, tool = ''){
+  let round, shown = 0;
+  const noteMsg = (text, r) => {
+    const label = r === 'summary' ? tr('flow.noteInSummary') : r != null ? tr('flow.noteSent', {n:r})
+      : typeof next === 'number' ? tr('flow.notePending', {n:next}) : tr('flow.noteSummary');
+    return `<div class="msg msg-me ja-msg"><div class="msg-col"><div class="msg-meta"><b class="msg-name">${esc(tr('flow.me'))}</b></div>`
+      + `<div class="bubble"><div class="bubble-body">${esc(text)}</div>${msgFoot('', text)}</div><span class="msg-extra">${esc(label)}</span></div></div>`;
+  };
+  const parts = [], messages = []; let lines = [], fence = '', out = '';
+  const flush = () => {
+    out += messages.length === 2 || messages.length === 3 ? `<div class="round" data-n="${messages.length}">${messages.join('')}</div>` : messages.join('');
+    messages.length = 0;
+  };
   for (const line of String(text || '').replace(/\r/g,'').split('\n')){
-    if (!fence && /^(?:## 第 \d+ 轮|### [甲乙丙丁戊]（|## 主持人总结)/.test(line) && lines.length){ parts.push(lines.join('\n')); lines = []; }
+    if (!fence && /^(?:## 第 \d+ 轮|### [甲乙丙丁戊]（|## 主持人总结|## 用户中途补充（)/.test(line) && lines.length){ parts.push(lines.join('\n')); lines = []; }
     lines.push(line);
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (marker && !fence) fence = marker[1];
@@ -4564,19 +4668,29 @@ function renderTranscript(text, errors){
   parts.push(lines.join('\n'));
   for (const part of parts){
     const head = part.split('\n')[0], body = part.slice(head.length); let m;
+    if (!/^### [甲乙丙丁戊]（/.test(head)) flush();
     if (/^# 会商记录/.test(head)) continue;
-    if ((m = head.match(/^## (第 \d+ 轮.*)$/))){ round = Number(m[1].split(' ')[1]); out += sepPill(trRound(m[1]), 'sep-round'); if (body.trim()) out += `<div class="chat-md">${md(body)}</div>`; continue; }
+    if ((m = head.match(/^## 用户中途补充（(?:第 (\d+) 轮|主持人总结)）$/))){
+      const text = body.split('\n').filter(l => l.startsWith('> ')).map(l => l.slice(2)).join('\n');
+      const r = m[1] ? Number(m[1]) : 'summary';
+      if (text && (!notes.length || (notes[shown]?.text === text && notes[shown].round === r))){
+        shown++; out += noteMsg(text, r); continue;
+      }
+    }
+    if ((m = head.match(/^## (第 \d+ 轮.*)$/))){ round = Number(m[1].split(' ')[1]); out += sepPill(trRound(m[1]), 'sep-round', tool); tool = ''; if (body.trim()) out += `<div class="chat-md">${md(body)}</div>`; continue; }
     if ((m = head.match(/^## 主持人总结（(.*)）\s*$/))){ out += modCard({label: m[1], text: body}); continue; }
     if ((m = head.match(/^### ([甲乙丙丁戊])（(.*)）\s*$/))){
       const note = body.match(/\n> ((?:双方|三方|多方)都表示.*)\n?/); const b2 = note ? body.replace(note[0], '\n') : body, e = engOf(m[2]);
       const failed = errors?.find(x => x.round === round && x.seat === m[1] && b2.trim() === '⚠ ' + x.error);
       const message = failed && startupErrorText(failed);
-      out += aiMsg({eng: e, label: m[2], text: message ? '⚠ ' + message : b2, role: m[1]});
-      if (note){ const w = note[1].match(/^(双方|三方|多方)都表示已无实质分歧/);
+      messages.push(aiMsg({eng: e, label: m[2], text: message ? '⚠ ' + message : b2, role: m[1]}));
+      if (note){ flush(); const w = note[1].match(/^(双方|三方|多方)都表示已无实质分歧/);
         out += `<div class="sysnote"><i>✓</i>${esc(w ? tr('panel.chat.agree', {who: tr(w[1] === '双方' ? 'panel.chat.both' : 'panel.chat.all')}) : note[1])}</div>`; }
       continue; }
     if (part.trim()) out += `<div class="chat-md">${md(part)}</div>`;
   }
+  flush();
+  for (const note of notes.slice(shown)) out += noteMsg(note.text, note.round);
   return out; }
 
 /* ---------- 设置 ----------

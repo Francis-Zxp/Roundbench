@@ -707,6 +707,10 @@ async function preview(name) {
     await page.waitForSelector('#pbd .msg-ai .bubble-body', { timeout: 20000 });
     await sleep(600);
     const sel = () => page.evaluate(() => { const b = document.querySelector('#pbd .msg-ai .bubble-body'); const tn = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); const r = document.createRange(); r.setStart(tn, 0); r.setEnd(tn, Math.min(tn.length, 20)); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
+    await page.evaluate(async () => {   // 打开话题会滚到底，入场的 3 px 走完还会再滚一下：等滚动事件都发完再选，不然忙的时候工具条刚出来就被它收掉
+      await Promise.all(document.querySelector('#pbd').getAnimations({ subtree: true }).filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {})));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
     await sel();
     await page.waitForSelector('#selbar:not([hidden])', { timeout: 5000 });
     const bar = await page.evaluate(() => ({ role: selbar.getAttribute('role'), n: selbar.querySelectorAll('button').length, aria: [...selbar.querySelectorAll('button')].every((b) => b.title && b.getAttribute('aria-label')), r: selbar.offsetHeight }));

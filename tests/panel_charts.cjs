@@ -103,15 +103,15 @@ test('轨道 · 在写的一段在动、写完的一段完全静止，动画只�
   assert.deepEqual([...new Set(a.map((x) => x.on))].sort(), ['beat', 'flow'], '只有光点和呼吸的圈在动 ' + JSON.stringify(a));
   assert.equal(a.filter((x) => x.on === 'flow').length, 4); assert.equal(a.filter((x) => x.on === 'beat').length, 2);
   // 流在别人送话过来的弧上，不在自己的横轨上：两个在写的人，各有两条弧送进来
-  const d = await page.evaluate(() => [...document.querySelectorAll('#host .rh-run-flow')].map((e) => e.getAttribute('d')));
+  const d = await page.evaluate(() => [...document.querySelectorAll('#host .rh-run-flow')].map((e) => e.lastChild.getAttribute('d')));
   assert.equal(new Set(d).size, 4); assert.deepEqual(d.filter((x) => !/C/.test(x)), [], '横轨上不能再有流动的线');
   for (const x of a) if (x.on !== 'flow') { assert.deepEqual(x.props.sort(), ['opacity', 'transform']); assert.equal(x.svg, false, '不能加在图里面的图形上'); }
 });
-test('轨道 · 关掉动画、截成静态图也分得清：在写的是粗线加带缺口的圈，写完的是细线加实心圆点', async (page) => {
+test('轨道 · 关掉动画、截成静态图也分得清：线一样细，在写的有光停在线上、圈带缺口，写完的是实心圆点', async (page) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await rail(page, [job('cross1')]); const r = await page.evaluate(() => { const css = (e, k) => getComputedStyle(e)[k], run = C.$('.rh-note.rh-run'), done = C.$('.rh-note.rh-done');
-    return { n: C.moving().length, rail: css(C.$('.rh-run-rail'), 'strokeWidth'), ring: C.$('.rh-mk .ns-ring')?.getAttribute('stroke-dasharray'), core: !!C.$('.rh-mk .ns-core'), dot: css(done.querySelector('.rh-node'), 'fill'), doneMarks: done.querySelectorAll('.ns').length, runKey: run.dataset.key }; });
-  assert.equal(r.n, 0, '一个动画都不能跑'); assert.equal(parseFloat(r.rail), 4); assert.ok(r.ring, '圈上有缺口'); assert.ok(r.core); assert.notEqual(r.dot, 'none'); assert.equal(r.doneMarks, 0);
+    return { n: C.moving().length, thick: Math.max(...C.all('.rh-ribbon,.rh-run-flow path:not(.rh-glow)').map((e) => parseFloat(css(e, 'strokeWidth')))), at: +getComputedStyle(C.$('.rh-run-flow')).getPropertyValue('--at'), ring: C.$('.rh-mk .ns-ring')?.getAttribute('stroke-dasharray'), core: !!C.$('.rh-mk .ns-core'), dot: css(done.querySelector('.rh-node'), 'fill'), doneMarks: done.querySelectorAll('.ns').length, runKey: run.dataset.key }; });
+  assert.equal(r.n, 0, '一个动画都不能跑'); assert.ok(r.thick <= 2, '线不能变粗 ' + r.thick); assert.ok(r.at > .5 && r.at < 1, '光停在线上 ' + r.at); assert.ok(r.ring, '圈上有缺口'); assert.ok(r.core); assert.notEqual(r.dot, 'none'); assert.equal(r.doneMarks, 0);
 });
 test('轨道 · 写了多久、在做什么写在节点上，每秒在走，和 now 里的时刻对得上', async (page) => {
   const j = job('cross1'), s = j.now.seats.find((x) => x.state === 'write'), a = await rail(page, [j]), key = writing(j)[0]; await sleep(2100);

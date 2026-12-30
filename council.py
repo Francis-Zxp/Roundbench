@@ -49,7 +49,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = '4.12.1'   # 版本历史见 更新日志.md
+VERSION = '4.13.0'   # 版本历史见 更新日志.md
 HOME = os.path.dirname(os.path.realpath(__file__))
 REC_DIR = os.path.join(HOME, '会商记录')
 TOPIC_DIR = os.path.join(HOME, '话题')
@@ -4468,6 +4468,7 @@ def three_way_mod(text):
         text = text.replace('两位参与者（甲、乙）', '三位参与者（甲、乙、丙）')
     else:
         text = '（本场共有三位参与者：甲、乙、丙。）\n' + text
+    text = text.replace('例如（甲、乙）', '例如（甲、乙、丙）或（甲、乙）')
     return text.replace('甲的最强论点 / 乙的最强论点', '甲、乙、丙各自的最强论点').replace('双方', '各方')
 
 
@@ -4482,6 +4483,13 @@ def _statement_md(n, label, entry):
     """一份发言在 transcript.md 里的样子；没交成的写原因。"""
     return (f'\n### {n}（{label}）\n\n' + (entry.get('text') if 'text' in entry else '⚠ ' + entry['error']) + '\n'
             + ''.join(f'\n{ui_text(*WARNING_PREFIXES)}{w}\n' for w in entry.get('warnings', [])))
+
+
+def _notes_md(notes, number):
+    """逐行引用，补充里贴的轮次标题、代码围栏等不能改变记录结构。"""
+    title = '主持人总结' if number == 'summary' else f'第 {number} 轮'
+    return ''.join(f'\n## 用户中途补充（{title}）\n\n> ' + x['text'].replace('\n', '\n> ') + '\n'
+                   for x in notes if x['round'] == number)
 
 
 def _run_debate(d, job, run):
@@ -4531,6 +4539,21 @@ def _run_debate(d, job, run):
     w0 = codex_weekly_used() if uses_codex else None
     t0 = time.time()
     round_starts = {}
+    # 停在一轮中间且无人交稿时，断点仍是上一轮。新补充等到未开过的下一轮。
+    begun = max(retry or 0, (previous.get('progress_detail') or {}).get('round') or 0)
+
+    def advance(number, **status):
+        # 和 note_job 在同一把锁里划分轮次：要么赶上这一轮，要么留给下一轮。
+        with file_lock(record_file(d, 'flow.lock')):
+            notes = rjson_strict(record_file(d, 'status.json'), 'status.json ').get('notes', [])
+            if number == 'summary' or number > begun:
+                for x in notes:
+                    if x['round'] is None:
+                        x['round'] = number
+            run.status(publish=False, notes=notes, **status)
+        refresh(d)
+        return notes
+
     def ask_all(prompts, number, title):
         stage = ui_text(f'第 {number} 轮（{title}）', f'Round {number} ({DEBATE_STAGES.get(title, (0, title))[1]})',
                         f'{number}라운드 ({DEBATE_STAGES.get(title, (0, 0, title))[2]})')
@@ -4583,7 +4606,11 @@ def _run_debate(d, job, run):
         for i in missing:
             run.live.flow('assign', moderator, P[i].engine, seat='abc'[i])
         detail = {'stage': 'round', 'round': number, 'done': len(results), 'total': len(P)}
-        run.status(state='running', progress=f'{stage} · {"、".join(N[i] for i in missing)}', progress_detail=detail)
+        notes = advance(number, state='running', progress=f'{stage} · {"、".join(N[i] for i in missing)}', progress_detail=detail)
+        extra = ''.join('\n\n【用户中途补充】\n' + x['text'] + '\n请在这一轮里照此调整；和原问题冲突时，以这条补充为准。'
+                        for x in notes if x['round'] == number)
+        for i in missing:
+            prompts[i] += extra
         offset = previous['partial_offset'] if number == retry else os.path.getsize(T)
         round_starts[number] = offset
         import concurrent.futures as cf
@@ -4615,7 +4642,7 @@ def _run_debate(d, job, run):
         errors = [f'{n}（{X.label()}） · {results[n]["error"]}' for n, X in zip(N, P) if 'error' in results[n]]
         partial = 0 < len(errors) < len(P)
         heading = title + (' · ' + partial_label() if partial else '')
-        chunks = [f'\n## 第 {number} 轮 · {heading}\n']
+        chunks = [_notes_md(notes, number), f'\n## 第 {number} 轮 · {heading}\n']
         for i, (n, X) in enumerate(zip(N, P)):
             entry = results[n]
             label = entry.get('label') or (original_labels[i] if n in saved and 'text' in saved[n] else X.label())
@@ -4661,7 +4688,15 @@ def _run_debate(d, job, run):
         outs = ask_all(prompts, r, '交叉质询')
         hist.append((r, outs))
         if all(converged(o) for o in outs):
-            early = r < job['rounds']
+            if r < job['rounds']:
+                with file_lock(record_file(d, 'flow.lock')):
+                    notes = rjson_strict(record_file(d, 'status.json'), 'status.json ').get('notes', [])
+                    if r < begun or any(x['round'] is None for x in notes):
+                        continue
+                    # 关上收件口再放锁，避免刚判定一致又收进一句要给下一轮的话。
+                    early = True
+                    if not saved_summary:
+                        set_status(d, publish=False, rounds_used=r)
             if not saved_summary:
                 append(T, f'\n> {"三方" if three else "双方"}都表示已无实质分歧，质询结束。\n')
             break
@@ -4683,10 +4718,17 @@ def _run_debate(d, job, run):
         # 总结阶段被中断时可以从最后一轮续跑：已保存的发言不会重复，只补主持人总结。
         last_round = max(round_starts)
         used = dict(job['moderator'], label=mlabel)
-        run.status(moderator_used=used, progress=ui_text('主持人总结中', 'Moderator summarizing', '진행자 요약 중'), progress_detail={'stage': 'summary'},
-                   partial_round=last_round, partial_offset=round_starts[last_round])
+        notes = advance('summary', moderator_used=used, progress=ui_text('主持人总结中', 'Moderator summarizing', '진행자 요약 중'),
+                        progress_detail={'stage': 'summary'}, partial_round=last_round, partial_offset=round_starts[last_round])
+        if tail := _notes_md(notes, 'summary'):
+            append(T, tail)
         M.title = f'会商台·主持·{slug(job["question"], 20)}'
-        record_md = '\n\n'.join('\n\n'.join(f'### 第 {r} 轮 · {n}\n\n{o}' for n, o in zip(N, outs)) for r, outs in hist)
+        record = []
+        for r, outs in hist:
+            record.extend('【用户中途补充】\n' + x['text'] for x in notes if x['round'] == r)
+            record.extend(f'### 第 {r} 轮 · {n}\n\n{o}' for n, o in zip(N, outs))
+        record.extend('【用户中途补充】\n' + x['text'] for x in notes if x['round'] == 'summary')
+        record_md = '\n\n'.join(record)
         m_tpl = tpl('主持')
         extra = tpl('主持_选题附加') if job['template'] == '选题' else ''
         if three:
@@ -5354,7 +5396,7 @@ def run_job(d):
         raise CouncilError(msg) from e
 
 
-# ---------------------------------------------------------------- 用户的三个操作：停止、到此收尾、接着跑
+# ---------------------------------------------------------------- 用户操作：停止、到此收尾、带句话、接着跑
 def _end_process(pid, birth, timeout=5):
     """结束一个执行进程，返回它是否已经不在了。核对创建时间和结束用同一个句柄：进程号被别的程序重用时绝不误伤。"""
     if not (IS_WIN and birth) or int(pid) == os.getpid():
@@ -5436,6 +5478,7 @@ def _close_round(d, job, st, now_seats):
         chunks.append(_statement_md(n, label, entry))
     title = ('交叉质询' if number else '独立作答') + (' · ' + partial_label() if errors else '')
     prefix = raw[:offset].decode('utf-8').replace('\r\n', '\n')
+    prefix += _notes_md(st.get('notes', []), number)
     if not write_atomic(path, f'{prefix}\n## 第 {number} 轮 · {title}\n' + ''.join(chunks)):
         raise CouncilError(ui_text('无法保存', 'Could not save', '저장할 수 없음') + f' · {path}')
     return dict(partial_round=number, partial_offset=offset, seat_errors=[e for e in errors if e] or None)
@@ -5506,6 +5549,9 @@ def wrapup_job(d):
         why = _not_running(st)
         if not why and (st.get('progress_detail') or {}).get('stage') != 'round':
             why = ui_text('现在没有正在进行的一轮', 'No round is in progress', '진행 중인 라운드가 없습니다')
+        if not why and not job.get('moderator') and any(x['round'] is None for x in st.get('notes', [])):
+            why = ui_text('没有主持人，补充要等下一轮带上', 'Without a moderator, pending notes need the next round',
+                          '사회자가 없어 남긴 말을 다음 라운드에 전달해야 합니다')
         if not why and 'phase_at' not in st:   # 旧版执行进程不认这个要求
             why = ui_text('这一场是旧版本启动的，不能提前收尾', 'This session was started by an older version and cannot be wrapped up early',
                           '이전 버전에서 시작한 회의라 일찍 마무리할 수 없습니다')
@@ -5517,8 +5563,40 @@ def wrapup_job(d):
     return {'id': os.path.basename(d), 'state': st['state'], 'wrapping': True}
 
 
+def note_job(d, text):
+    """下一轮开场前收下补充。最后一轮或提前收尾时交给主持人。"""
+    if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+        raise CouncilError(ui_text('补充要 1–2000 字', 'Notes must be 1–2000 characters', '추가 내용은 1–2000자여야 합니다'))
+
+    def refuse(st, job):
+        if job.get('kind') != 'debate':
+            return ui_text('只有辩论能带话', 'Notes are only available in debates', '토론에만 말을 남길 수 있습니다')
+        if why := _not_running(st):
+            return why
+        detail = st.get('progress_detail') or {}
+        if detail.get('stage') in ('summary', 'verify') or st.get('rounds_used') is not None:
+            return ui_text('已经开始总结了', 'The summary has already started', '이미 요약을 시작했습니다')
+        if st['state'] != 'running' or st.get('stale_reason') or detail.get('stage') != 'round':
+            return ui_text('现在没有正在进行的一轮', 'No round is in progress', '진행 중인 라운드가 없습니다')
+        if 'phase_at' not in st or not isinstance(st.get('notes'), list):
+            return ui_text('这一场是旧版本启动的，不能带话', 'This debate was started by an older version without notes',
+                           '이전 버전에서 시작한 토론이라 말을 남길 수 없습니다')
+        if not job.get('moderator') and (st.get('wrapup') or detail['round'] >= job['rounds']):
+            return ui_text('没有下一轮，也没有主持人', 'No rounds left and no moderator', '다음 라운드도 사회자도 없습니다')
+        if len(st['notes']) >= 10:
+            return ui_text('一场最多带 10 句', 'Up to 10 notes per debate', '토론당 최대 10개까지 남길 수 있습니다')
+
+    with _decide(d, refuse) as (d, st, _):
+        note = {'t': time.time(), 'text': text.replace('\r\n', '\n').replace('\r', '\n'), 'round': None}
+        set_status(d, publish=False, notes=[*st['notes'], note])
+    refresh(d)
+    return {'id': os.path.basename(d), 'state': st['state'], 'note': note}
+
+
 def control_text(r):
-    """停止、到此收尾之后的一两行说明，命令行和 MCP 共用。"""
+    """停止、到此收尾或带句话之后的一两行说明。"""
+    if r.get('note'):
+        return ui_text('已收到补充', 'Note received', '추가 내용을 받았습니다') + f' · {r["id"]}'
     if r.get('wrapping'):
         return ui_text('这一轮结束就收尾，不再开新一轮', 'The debate will wrap up after the current round', '이번 라운드가 끝나면 마무리합니다') + f' · {r["id"]}'
     lines = [ui_text(*STATE_LABELS['stopped']) + f' · {r["id"]}']
@@ -9535,7 +9613,7 @@ def record_view_js(d, st=None):
     if type(st.get('omitted')) is int and st['omitted'] > 0:
         v['omitted'] = st['omitted']
     for field in ('project', 'project_after', 'flow', 'progress_detail', 'queue', 'export_error', 'start_error_code', 'start_error_value', 'seat_errors',
-                  'cost'):
+                  'cost', 'notes', 'wrapup'):
         if field in st:
             v[field] = st[field]
     if job.get('stances'):
@@ -10491,6 +10569,8 @@ def stats_transcript(text, question=None, parties=2, last=None):
     question（job.json 里的题目）用来跳过开头的题目：题目里贴进来的旧记录不会被当成这一场的轮次。
     last 是没写完的那一轮（见 stats_unfinished），用它代替记录里的：那里写的可能是出错的说明，也可能还没写进去。"""
     out = {}
+    # 轮次前的用户补充不计入上一位的发言、依据和分歧状态。
+    text = re.sub(r'(?m)^## 用户中途补充（(?:第 \d+ 轮|主持人总结)）\n\n(?:> [^\n]*\n)+', '', text)
     # 题目里的 Windows 换行（\r\n）读回来可能已经变成 \n：两种写法都认
     heads = ['# 会商记录\n\n- 问题：' + q + '\n' for q in dict.fromkeys(
         (question, question.replace('\r\n', '\n'), question.replace('\r\n', '\n').replace('\r', '\n')))] if question else []
@@ -14071,12 +14151,15 @@ def _panel_start(body, request_id, before_effect=None):
     return {'ok': True, 'id': os.path.basename(d)}
 
 
-def _panel_control(path, rid):
-    """停止、到此收尾、接着跑。只认完整编号，不认 latest。"""
+def _panel_control(path, rid, text=None):
+    """停止、到此收尾、带句话、接着跑。只认完整编号，不认 latest。"""
     d = resolve(rid, record_only=True)
     if os.path.basename(d) != rid:
         raise CouncilError(ui_text('请提供完整的记录编号', 'Provide the full record ID', '전체 기록 ID를 입력하세요'))
-    result = {'/api/stop': stop_job, '/api/wrapup': wrapup_job, '/api/resume': resume_job}[path](d)
+    if path == '/api/note':
+        result = note_job(d, text)
+    else:
+        result = {'/api/stop': stop_job, '/api/wrapup': wrapup_job, '/api/resume': resume_job}[path](d)
     write_index()
     return dict(result, ok=True)
 
@@ -14085,8 +14168,8 @@ def _panel_action(path, body, flag, before_effect=None):
     rid = body.get('request_id')
     if path == '/api/start':
         return _panel_start(body, rid, before_effect)
-    if path in ('/api/stop', '/api/wrapup', '/api/resume'):
-        return _panel_control(path, body.get('id'))
+    if path in ('/api/stop', '/api/wrapup', '/api/note', '/api/resume'):
+        return _panel_control(path, body.get('id'), body.get('text'))
     if path == '/api/ask':
         prompt, ref = body.get('prompt'), body.get('ref')
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 20000:
@@ -14812,7 +14895,7 @@ def serve_panel(port=8765, idle_hours=8, *, on_ready=None):
                     write_panel()
                     write_index()
                     return self._json(200, {'ok': True, 'unread': unread_count(), 'confirmed': confirmed})
-                if path in ('/api/ask', '/api/handoff', '/api/bring', '/api/start', '/api/stop', '/api/wrapup', '/api/resume'):
+                if path in ('/api/ask', '/api/handoff', '/api/bring', '/api/start', '/api/stop', '/api/wrapup', '/api/note', '/api/resume'):
                     response = _panel_submit(path, body, flag)
                     return self._json(*response)
                 if path == '/api/keep':
@@ -15414,9 +15497,12 @@ def main(argv=None):
     x.add_argument('id', help=ui_text('辩论编号', 'Debate ID', '토론 ID'))
     for name, hlp in (('stop', ui_text('停下排队中或进行中的会商，已有的发言保留', 'Stop a queued or running session and keep its statements',
                                        '대기 중이거나 진행 중인 회의를 중지 (작성된 발언은 유지)')),
+                      ('note', ui_text('给下一轮或主持人带句话', 'Send a note to the next round or moderator', '다음 라운드나 사회자에게 말 남기기')),
                       ('wrapup', ui_text('让辩论在这一轮结束后收尾', 'Wrap up a debate after the current round', '이번 라운드가 끝나면 토론 마무리'))):
         x = sub.add_parser(name, help=hlp)
         x.add_argument('id', help=ui_text('会商编号', 'Session ID', '회의 ID'))
+        if name == 'note':
+            x.add_argument('text', help=ui_text('补充内容', 'Note', '추가 내용'))
     x = sub.add_parser('run', help=argparse.SUPPRESS)
     x.add_argument('dir')
 
@@ -15571,6 +15657,9 @@ def main(argv=None):
             VERBOSE = True
             print(result_text(d) if run_job(d) is not None else '')
             _cli_receipt(d)
+            return 0
+        if a.cmd == 'note':
+            print(control_text(_panel_control('/api/note', os.path.basename(resolve(a.id, record_only=True)), a.text)))
             return 0
         if a.cmd in ('stop', 'wrapup'):
             d = resolve(a.id, record_only=True)

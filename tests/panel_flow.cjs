@@ -104,7 +104,7 @@ async function open(base, o = {}) {
 }
 const OPTIONS = { options: Object.fromEntries(['codex', 'claude', 'antigravity'].map((e) => [e, [{ id: 'auto', label: '自动', efforts: ['auto', 'high'] }]])),
   current: { ...Object.fromEntries(['codex', 'claude', 'antigravity'].map((e) => [e, { model: 'auto', effort: 'auto', strong_model: 'auto', strong_effort: 'auto', auto_start: true }])),
-    debate: { moderator: 'antigravity', rounds: 2, a: 'claude', b: 'codex' }, panel: { taskbar: 'auto', widget_position: 'taskbar', taskbar_size: 120, taskbar_gap: 90 } }, version: 'v4.12.1', agents: ['claude', 'codex', 'antigravity'] };
+    debate: { moderator: 'antigravity', rounds: 2, a: 'claude', b: 'codex' }, panel: { taskbar: 'auto', widget_position: 'taskbar', taskbar_size: 120, taskbar_gap: 90 } }, version: 'v4.13.0', agents: ['claude', 'codex', 'antigravity'] };
 /* 页面元素不能直接拿去比：没过时 Node 会把整个浏览器对象展开成两百多万行，吃掉十几到二十几 GB 内存。先换成一句话 */
 const plain = (v) => (typeof v?.boundingBox === 'function' ? '（页面上有这个元素）' : v);
 const cases = [], test = (name, fn) => cases.push([name, fn]), eq = (a, b, m) => assert.deepEqual(plain(a), plain(b), m);
@@ -442,6 +442,132 @@ test('设置：手机查看处理中不能再点，重画也一样；失败写�
 test('设置：AI 工具没扫到，重画设置时会再扫一次', async (b) => {
   let bad = true, n = 0; const x = await open(b, { reply: { tools: (r) => { n++; return bad ? json(r, { ok: false, error: '断了' }, 500) : json(r, { ok: true, tools: [{ id: 'codex', name: 'Codex', supported: true, installed: true, can_ask: true }] }); } } }), p = x.page;
   await settings(p); await p.waitForFunction(() => document.querySelector('#toolsBox .lnote')); const before = n; bad = false; await p.evaluate(() => { renderSettings(OPT); }); await p.waitForSelector('#toolsBox .tool-list'); assert.ok(n > before); return x;
+});
+
+/* ---------- v4.13 接着问、并排看、谁同意、带句话 ---------- */
+const followTopic = async (p, i = 0) => {
+  const topic = await p.evaluate((i) => {
+    const t = [...M.topics.values()].sort((a, b) => b.turns - a.turns)[i];
+    select({ type: 'topic', key: t.key }, true); return { key: t.key, name: t.name };
+  }, i);
+  await p.waitForSelector('#pbd .chat .turn .msg-ai'); return topic;
+};
+test('接着问：共用输入框，草稿分开，带上话题，发完留在最后一问', async (b) => {
+  const x = await open(b, { state: 'askRun', calm: true, reply: { start: (r, body) => {
+    const id = x.jobs[0].id + '-follow';
+    x.jobs.unshift({ ...x.jobs[0], id, thread: body.thread, title: body.prompt, engines: [body.target] });
+    return json(r, { ok: true, id });
+  } } }), p = x.page;
+  await x.home(); await compose(x); await p.click('[data-target=claude]'); await p.click('.cz-kind [data-kind=debate]');
+  await p.evaluate(() => { window.beforeFollow = Composer.el; });
+  const a = await followTopic(p);
+  eq(await p.evaluate(() => [Composer.el === beforeFollow, Composer.state.kind, document.querySelector('.cz-q').placeholder,
+    document.querySelectorAll('.cz-peek .av').length, document.querySelector('.cz-peek .av').dataset.e === [...document.querySelectorAll('.turn .msg-ai')].at(-1).dataset.eng]),
+    [true, 'ask', '接着问…', 1, true]);
+  await p.fill('.cz-q', '再测一次'); eq(await p.isVisible('.cz-kind'), false);
+  await followTopic(p, 1); eq(await p.inputValue('.cz-q'), ''); await p.fill('.cz-q', '另一份');
+  await followTopic(p); eq(await p.inputValue('.cz-q'), '再测一次');
+  await p.click('[data-target=codex]'); await p.keyboard.press('Enter');
+  await p.waitForFunction(() => document.querySelector('.cz')?.dataset.open === '0' && document.querySelector('.turn[data-rid$="-follow"]'));
+  eq(x.sent('start'), [{ kind: 'ask', prompt: '再测一次', target: 'codex', thread: a.name }]);
+  eq(await p.evaluate(() => { const b = document.querySelector('#pbd'); return [SEL.type, SEL.key, document.querySelector('.cz-q').value, b.scrollHeight - b.clientHeight - b.scrollTop < 3]; }), ['topic', a.key, '', true]);
+  await x.home(); eq(await p.evaluate(() => [Composer.state.kind, Composer.state.target, sessionStorage.getItem('council.startDraft')]), ['debate', 'claude', Q]);
+  await followTopic(p, 1); eq(await p.inputValue('.cz-q'), '另一份'); return x;
+});
+test('接着问：重画保留光标，拼字完成前不换节点', async (b) => {
+  const x = await open(b, { theme: 'glass' }), p = x.page, ime = await x.ctx.newCDPSession(p);
+  await followTopic(p); await compose(x);
+  const draw = () => p.evaluate(() => { PANE_SIG = ''; delete OPEN.rsig; renderPane(true); });
+  await p.evaluate(() => document.querySelector('.cz-q').setSelectionRange(2, 5)); await draw();
+  eq(await caret(p), [true, Q, 2, 5, '1']);
+  await p.evaluate(() => { window.wasHost = document.querySelector('.cz-follow'); document.querySelector('.cz-q').setSelectionRange(0, 0); });
+  await ime.send('Input.imeSetComposition', { text: 'nan', selectionStart: 3, selectionEnd: 3 }); await draw();
+  eq(await p.evaluate(() => wasHost.isConnected), true);
+  await ime.send('Input.insertText', { text: '南' }); await p.waitForFunction(() => !wasHost.isConnected);
+  eq((await caret(p)).slice(0, 2), [true, '南' + Q]); return x;
+});
+test('接着问和带句话：手机只读，没有话题文件也不能追问', async (b) => {
+  const x = await open(b, { state: 'topicRun' });
+  await x.page.evaluate((key) => select({ type: 'topic', key }, true), x.jobs[0].thread_key);
+  await x.page.waitForSelector('#pbd .turn'); eq(await x.page.$('.cz-follow'), null); await x.ctx.close();
+  const y = await open(b, { state: 'cross1', w: 390, h: 844, phone: true }); y.jobs[0].notes = [];
+  await followTopic(y.page); eq(await y.page.$('.cz-follow'), null);
+  await y.rec(); eq(await y.page.$('.ja-write'), null); return y;
+});
+for (const [state, count] of [['cross1', 2], ['cross3', 3]]) test(`并排看：${count} 位，宽时等宽，窄时竖排，记住开关`, async (b) => {
+  const x = await open(b, { state, w: 2200, theme: 'light', calm: true }), p = x.page; await x.rec();
+  const layout = () => p.$eval('.round', (el) => {
+    const cols = [...el.children].map(c => c.getBoundingClientRect());
+    return [cols.length, cols.every(c => c.top === cols[0].top), Math.abs(cols[0].width - cols[1].width) < 1, !!document.querySelector('.round-mode').offsetWidth];
+  });
+  eq(await layout(), [count, true, true, true]);
+  await p.setViewportSize({ width: 1325, height: 863 }); await sleep(200);   // 常用的窗口：两份排得下；三份没点过就竖着，点了右栏让位
+  eq(await layout(), [count, count === 2, true, true]);
+  if (count === 3) {
+    eq(await p.isVisible('#insp'), true); await p.click('.round-mode [data-mode=side]'); eq(await layout(), [3, true, true, true]); eq(await p.isVisible('#insp'), false);
+    await x.home(); eq(await p.isVisible('#insp'), true); await x.rec(); eq(await p.isVisible('#insp'), false);
+  }
+  await p.setViewportSize({ width: 900, height: 900 }); await sleep(200); eq(await layout(), [count, false, true, false]);
+  await p.setViewportSize({ width: 2200, height: 900 }); await sleep(200); await p.click('.round-mode [data-mode=stack]');
+  eq(await layout(), [count, false, true, true]);
+  await x.home(); await x.rec(); eq(await layout(), [count, false, true, true]);
+  eq(await p.evaluate(() => localStorage.getItem('council.sideBySide')), 'false');
+  await p.click('.round-mode [data-mode=side]'); eq(await layout(), [count, true, true, true]);
+  await p.evaluate(async () => {
+    await Promise.all(entryRequests.values());
+    const v = COUNCIL_VIEW[SEL.key]; v.transcript = v.transcript.replace(/我主张方案\d+。/g, '长回答。'.repeat(500));
+    renderRecBody(v, M.recs.get(SEL.key));
+  });
+  await p.click('.round .msg-ai:first-child .bubble-more');
+  eq(await p.$$eval('.round .bubble-body', l => l.map(e => e.classList.contains('clamp'))), Array.from({ length: count }, (_, i) => i !== 0)); return x;
+});
+test('谁同意：三种句尾，按席位排序，句中和其他节不加标记，重席和陌生成员保留原样', async (b) => {
+  const x = await open(b, { state: 'debDone' }); await x.rec();
+  const result = await x.page.evaluate(() => {
+    const s = '一、结论摘要\n- 不在这里。（甲、乙）\n\n二、双方共识\n- 三位。（丙、甲、乙）\n- 两位。（甲、乙）\n- 一位。（仅乙）\n- 句中（甲、乙）还有字。\n- 旧记录。';
+    const badges = engines => {
+      const div = document.createElement('div'); div.innerHTML = Verdict.dress(conclusionHTML(s), s, { engines }, '');
+      return [...div.querySelectorAll('.vn-agree')].map(el => [el.title, el.getAttribute('aria-label') === el.title, [...el.querySelectorAll('.av')].map(a => a.dataset.e)]);
+    };
+    const tail = document.createElement('div'); tail.innerHTML = Verdict.dress(conclusionHTML(s.replace('三位。（丙、甲、乙）', '三位（丙、甲、乙）。')), s, { engines: ['claude', 'codex', 'antigravity'] }, '');
+    const li = tail.querySelector('.vn-agree').closest('li'); return [[li.textContent.trim(), li.lastElementChild.className], badges(['claude', 'codex', 'antigravity']), badges(['claude', 'claude']), badges(['claude', 'unlisted'])];
+  });
+  eq(result, [['三位。', 'vn-agree'], [['Claude、Codex、Antigravity 都同意', true, ['claude', 'codex', 'antigravity']], ['Claude、Codex 都同意', true, ['claude', 'codex']], ['只有 Codex 提到', true, ['codex']]], [], []]); return x;
+});
+test('带句话：空白不能发，重画光标不丢，发出和重开各一条，送达后回到轮次前', async (b) => {
+  const x = await open(b, { state: 'cross1', theme: 'dark' }), p = x.page, j = x.jobs[0], msg = '先谈成本 <b>原文</b>'; j.notes = [];
+  await p.route('**/api/note', (r) => {
+    const body = r.request().postDataJSON(), note = { t: Date.now() / 1000, text: body.text, round: null };
+    x.log.push(['note', body]); j.notes.push(note); return json(r, { ok: true, note });
+  });
+  await x.rec(); eq(await p.getAttribute('.ja-write input', 'placeholder'), '给下一轮带句话…');
+  await p.fill('.ja-write input', '   '); eq(await p.isDisabled('.ja-write button'), true);
+  await p.fill('.ja-write input', msg); await p.evaluate(() => { document.querySelector('.ja-write input').setSelectionRange(1, 3); PANE_SIG = ''; renderPane(true); });
+  eq(await p.$eval('.ja-write input', q => [q === document.activeElement, q.value, q.selectionStart, q.selectionEnd]), [true, msg, 1, 3]);
+  await p.keyboard.press('Enter'); await p.waitForSelector('.msg-me.ja-msg'); eq(x.sent('note'), [{ id: j.id, text: msg }]);
+  eq(await x.text('.ja-msg .msg-extra'), '第 2 轮带上'); eq(await x.text('.ja-msg .bubble-body'), msg);
+  await x.home(); await x.rec(); eq(await p.locator('.ja-msg').count(), 1);
+  eq(await p.evaluate(() => {
+    const v = COUNCIL_VIEW[SEL.key]; v.notes[0].round = 2;
+    v.transcript += '\n## 用户中途补充（第 2 轮）\n\n> ' + v.notes[0].text + '\n\n## 第 2 轮 · 交叉质询\n';
+    renderRecBody(v, M.recs.get(SEL.key));
+    const all = document.querySelectorAll('.ja-msg'); return [all.length, all[0].querySelector('.msg-extra').textContent, all[0].nextElementSibling.matches('.sep-round')];
+  }), [1, '第 2 轮已带上', true]); return x;
+});
+test('带句话：末轮和提前收尾交给主持人，总结、单问、结束及旧版不出现', async (b) => {
+  for (const state of ['cross1', 'wrapping', 'sum', 'askRun', 'debDone', 'cross3']){
+    const x = await open(b, { state }), p = x.page;
+    if (state !== 'cross3') x.jobs[0].notes = [];
+    if (state === 'cross1'){
+      const j = x.jobs[0]; j.now.round = j.now.rounds; j.progress_detail.round = j.now.round;
+      await p.route('**/api/live', r => json(r, { t: Date.now() / 1000, jobs: {} }));
+      await p.waitForFunction(() => !activityRequest); await p.evaluate(() => Promise.all([pollActivity(true), refreshNow()]));
+      await p.waitForFunction(id => Live.now(M.recs.get(id))?.round === 2, j.id);
+    }
+    await x.rec(); if (state === 'debDone') await p.click('[data-tab=tr]');
+    eq([state, await p.$$eval('.ja-write input', l => l.map(q => q.placeholder))], [state, ['cross1', 'wrapping'].includes(state) ? ['给主持人带句话…'] : []]);
+    if (state === 'cross3') return x; await x.ctx.close();
+  }
 });
 
 (async () => {

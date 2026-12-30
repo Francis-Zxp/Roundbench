@@ -4,6 +4,7 @@
   'use strict';
   const R = [
     [`start.ph`, `想讨论什么？`, `What’s on your mind?`, `무엇을 논의할까요?`],
+    [`start.follow`, `接着问…`, `Ask a follow-up…`, `이어서 묻기…`],
     [`start.aria`, `开一场会商`, `Start a session`, `회의 시작`],
     [`start.kind`, `方式`, `Format`, `방식`],
     [`start.ask`, `单问`, `Ask one`, `질문`],

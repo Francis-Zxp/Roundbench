@@ -10,8 +10,10 @@ window.Composer = (() => {
   const HEAD = {claude:.207, codex:.043, antigravity:.09, whale:.09, meerkat:.055, owl:.109, fox:.168, cat:.137, mouse:.172, octopus:.066, elephant:.055, hamster:.109, snail:.285, penguin:.055, bear:.062, alpaca:.094, beaver:.117};
   const SIDES = ['', 'pro', 'con', 'neutral'], MAX_ROUNDS = 4;
   const ENTER = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3.5v3.6a2 2 0 0 1-2 2H3.4"/><path d="M6 6.4 3.2 9.1 6 11.8"/></svg>';
-  const S = {open:false, busy:false, kind:'ask', target:'', a:'', b:'', c:'', mod:'', rounds:2, side:{a:'', b:'', c:''}, touched:new Set()};
-  let root = null, q, peek, more, stage, go, note, opts = null, optsAt = 0, pending = null, picking = '', byKey = false;
+  const home = {open:false, busy:false, kind:'ask', target:'', a:'', b:'', c:'', mod:'', rounds:2, side:{a:'', b:'', c:''}, touched:new Set()};
+  const topics = new Map();
+  let S = home;
+  let root = null, q, peek, more, stage, go, note, opts = null, optsAt = 0, picking = '', byKey = false;
   let shut = false, ime = false, later = null;   // 按 Esc 收起、焦点还在输入框；正在用输入法拼字；拼完再做的事
   const sideWord = s => tr('start.' + (s || 'any'));
   const usable = () => HTTP && !REMOTE && !PHONE.matches;
@@ -27,6 +29,8 @@ window.Composer = (() => {
 [data-theme="dark"] .cz{background:var(--bg);box-shadow:inset 0 0 0 1px var(--hair2)}
 [data-theme="dark"] .cz:hover,[data-theme="dark"] .cz[data-open="1"]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink1) 24%,transparent)}
 [data-theme="glass"] .cz{background:linear-gradient(180deg,rgba(255,255,255,.9),rgba(251,250,253,.8))}
+.cz-follow{position:sticky;bottom:0;z-index:4;max-width:1000px;margin:0 auto}
+.cz-follow::before{content:"";position:absolute;inset:-18px -4px -32px;pointer-events:none;background:linear-gradient(transparent,var(--s1) 18px)}
 .cz[data-open="0"]:has(.cz-q:focus){outline:3px solid color-mix(in srgb,var(--focus) 35%,transparent)}   /* 按 Esc 收起后焦点还在这里：和搜索框同样的一圈 */
 .cz-top{display:flex;align-items:flex-start;gap:12px;padding:0 10px 0 24px}
 .cz-q{appearance:none;flex:1;min-width:0;height:52px;padding:13px 0;border:0;outline:0;resize:none;background:none;color:var(--ink1);font:400 16px/26px var(--font);overflow:hidden;cursor:text}
@@ -36,7 +40,7 @@ window.Composer = (() => {
 .cz-peek{flex:none;display:flex;gap:4px;height:52px;padding-right:6px;align-items:center;pointer-events:none}
 .cz-peek>span{position:relative;display:block;width:28px;height:28px}
 .cz-peek img,.cz-peek .av-mono{position:absolute;inset:0;width:28px!important;height:28px!important;top:calc(var(--f)*28px);transition:translate var(--dur-base) var(--spring-snappy)}
-.cz[data-open="0"]:hover .cz-peek img{translate:0 -3px}
+@media (prefers-reduced-motion:no-preference){.cz[data-open="0"]:hover .cz-peek img{translate:0 -3px}}
 .cz-peek>span:nth-child(2) img{transition-delay:40ms}.cz-peek>span:nth-child(3) img{transition-delay:80ms}
 .cz[data-open="1"] .cz-peek,.cz[data-open="0"] .cz-kind,.cz[data-open="0"] .cz-more{display:none}
 .cz-kind{margin-top:10px}
@@ -61,7 +65,7 @@ window.Composer = (() => {
 .cz-ask .cz-fig .av{transform:scale(.8);opacity:.6}
 .cz-ask .cz-fig::after{opacity:.5}
 .cz-ask .cz-who:not([aria-disabled="true"]):hover{color:var(--ink1)}
-.cz-ask .cz-who:not([aria-disabled="true"]):hover .av{opacity:.95;transform:scale(.88)}
+@media (prefers-reduced-motion:no-preference){.cz-ask .cz-who:not([aria-disabled="true"]):hover .av{opacity:.95;transform:scale(.88)}}
 .cz-ask .cz-who[aria-checked="true"]{color:var(--ink1)}
 .cz-ask .cz-who[aria-checked="true"] .cz-name{font-weight:600}
 .cz-ask .cz-who[aria-checked="true"] .av{transform:none;opacity:1}
@@ -108,7 +112,7 @@ window.Composer = (() => {
 .cz-pick .cz-no svg{width:16px;height:16px}
 .cz-go{appearance:none;flex:none;position:relative;display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 13px 0 16px;border:0;border-radius:10px;background:var(--accent);color:var(--on-accent);font:600 13px/1 var(--font);white-space:nowrap;cursor:pointer;transition:opacity var(--dur-base),scale var(--dur-fast) var(--ease-standard),background var(--dur-fast)}
 .cz-go:not(:disabled):hover{background:color-mix(in srgb,var(--accent) 88%,var(--bg))}
-.cz-go:not(:disabled):active{scale:var(--scale-press)}
+@media (prefers-reduced-motion:no-preference){.cz-go:not(:disabled):active{scale:var(--scale-press)}}
 .cz-go:disabled{opacity:.34;cursor:default}
 .cz[data-busy="1"] .cz-go:disabled{opacity:1}
 .cz[data-busy="1"] :is(.cz-stage,.cz-kind){opacity:.6;pointer-events:none}
@@ -129,9 +133,9 @@ window.Composer = (() => {
 }
 @media (pointer:coarse){.cz-st{height:28px}}`;
 
+  const st = document.createElement('style'); st.id = 'composer-css'; st.textContent = STYLE; document.head.append(st);
   function build(){
     if (root) return root;
-    const st = document.createElement('style'); st.id = 'composer-css'; st.textContent = STYLE; document.head.append(st);
     root = document.createElement('section');
     root.className = 'cz'; root.dataset.open = '0';
     root.innerHTML = `<div class="cz-top"><textarea class="cz-q" rows="1" maxlength="20000" autocomplete="off" spellcheck="false"></textarea><span class="cz-peek" aria-hidden="true"></span>`
@@ -142,15 +146,15 @@ window.Composer = (() => {
     const saved = ss.get('start', {});
     if (saved?.kind === 'debate') S.kind = 'debate';
     if (typeof saved?.target === 'string') S.last = saved.target;
-    try { q.value = sessionStorage.getItem('council.startDraft') || ''; } catch(e){}
-    bind(); words(); drawPeek();
+    bind();
     window.I18N?.onChange?.(() => { words(); drawPeek(); if (S.open) draw(); });
     window.Members?.onChange?.(() => { drawPeek(); if (S.open){ settle(); draw(); } });
     return root;
   }
   function words(){
-    root.setAttribute('aria-label', tr('start.aria'));
-    q.placeholder = tr('start.ph'); q.setAttribute('aria-label', tr('start.ph'));
+    q.placeholder = tr(S.ctx ? 'start.follow' : 'start.ph'); q.setAttribute('aria-label', q.placeholder);
+    root.setAttribute('aria-label', S.ctx ? q.placeholder : tr('start.aria'));
+    root.querySelector('.cz-kind').hidden = !!S.ctx;
     root.querySelector('.cz-kind').setAttribute('aria-label', tr('start.kind'));
     root.querySelectorAll('[data-kind]').forEach(b => { b.textContent = tr('start.' + b.dataset.kind); });
   }
@@ -160,7 +164,7 @@ window.Composer = (() => {
   const vars = e => { const {f, h} = lift(e); return `--f:${f.toFixed(3)};--h:${(h + f).toFixed(3)}`; };
   const fig = (e, face, key, crown) => `<span class="cz-fig" data-fk="${esc(key)}" style="${vars(e)}">${crown ? CROWN : ''}${av(e, 64, '', face)}</span>`;
   function drawPeek(){
-    const h = memberIds().map(e => `<span data-fk="s:${esc(e)}" style="${vars(e)}">${av(e, 28, '', why(e) ? 'closed' : 'normal')}</span>`).join('');
+    const h = (S.ctx ? [S.target] : memberIds()).map(e => `<span data-fk="s:${esc(e)}" style="${vars(e)}">${av(e, 28, '', why(e) ? 'closed' : 'normal')}</span>`).join('');
     if (peek.dataset.h !== h){ peek.innerHTML = h; peek.dataset.h = h; }
   }
 
@@ -170,7 +174,9 @@ window.Composer = (() => {
   function settle(){
     const ids = memberIds(), free = ids.filter(e => !why(e)), d = prefs();
     const has = e => ids.includes(e) ? e : '';
-    if (!S.touched.has('target')) S.target = [S.last, ...ids].find(e => has(e) && !why(e)) || has(S.last) || ids[0] || '';
+    const last = S.ctx ? S.ctx.target : S.last;
+    if (!S.touched.has('target')) S.target = [last, ...ids].find(e => has(e) && !why(e)) || has(last) || ids[0] || '';
+    if (S.ctx) return;
     const want = {a:has(engId(d.a || 'codex')) || ids[0] || '', b:has(engId(d.b || 'claude')) || ids[1] || ''};
     if (want.a === want.b) want.b = ids.find(e => e !== want.a) || '';
     /* 设置里的那位现在用不了，就换成还空着的一位；都用不了时保留原样，置灰写原因 */
@@ -255,7 +261,9 @@ window.Composer = (() => {
 
   /* ---------- 展开、收起 ---------- */
   function morph(change, visible){
+    const pane = S.ctx && $('#pbd'), bottom = pane && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 2;
     const h0 = root.offsetHeight; change(); const h1 = root.offsetHeight;
+    if (bottom){ pane.scrollTop = pane.scrollHeight; return; }
     if (calm() || h0 === h1) return;
     const o = visible ? 'visible' : 'clip';
     root.animate([{height:h0 + 'px', overflow:o}, {height:h1 + 'px', overflow:o}], {duration:Motion.dur.base, easing:Motion.ease.standard.css});
@@ -275,7 +283,7 @@ window.Composer = (() => {
     const act = () => { S.open = false; root.dataset.open = '0'; drawPeek(); grow(); };
     morph(() => { if (window.Motion && !calm()) Motion.flip(peek, act, {selector:'[data-fk]', key:el => el.dataset.fk, sources:[stage]}); else act(); }, true);
   }
-  const idle = () => S.open && !q.value.trim() && !S.busy && !pending;
+  const idle = () => S.open && !q.value.trim() && !S.busy && !S.err?.check;
   async function load(){
     window.JobActions?.scan().then(() => { if (S.open){ settle(); draw(); } });
     if (D?.debate || (opts && performance.now() - optsAt < 60000)) return;
@@ -327,7 +335,7 @@ window.Composer = (() => {
   }
 
   /* ---------- 开始 ---------- */
-  const request = () => S.kind === 'ask' ? {kind:'ask', prompt:q.value.trim(), target:S.target}
+  const request = () => S.kind === 'ask' ? {kind:'ask', prompt:q.value.trim(), target:S.target, ...(S.ctx ? {thread:S.ctx.thread} : {})}
     : {kind:'debate', prompt:q.value.trim(), a:S.a, b:S.b, ...(S.c ? {c:S.c} : {}), moderator:S.mod, rounds:S.rounds,
       ...(['a', 'b', 'c'].some(s => S[s] && S.side[s]) ? {stances:Object.fromEntries(['a', 'b', 'c'].filter(s => S[s] && S.side[s]).map(s => [s, S.side[s]]))} : {})};
   function say(err){
@@ -339,25 +347,34 @@ window.Composer = (() => {
     if (err.check){ const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = tr(err.retry ? 'panel.write.retry' : 'panel.write.check'); b.onclick = () => submit(err.check); note.append(b); }
   }
   async function submit(again){
-    if (S.busy || (!again && (!ready() || !canWrite()))) return;
-    unpick(); say(null); S.busy = true; sync();
-    const here = SEL;
+    if (!usable() || S.busy || (!again && (!ready() || !canWrite()))) return;
+    const here = SEL, current = S;
+    unpick(); S.err = null; say(null); S.busy = true; sync();
     try {
       const j = await (again ? again() : api('/api/start', request(), 30000));
-      pending = null; ss.set('start', {kind:S.kind, target:S.target}); S.last = S.target;
+      if (!current.ctx){ ss.set('start', {kind:current.kind, target:current.target}); current.last = current.target; }
       await waitRec(j.id);
-      S.busy = false; clear();
-      if (SEL === here && !activeDialog) openRecord(j.id, true);
+      clear(current);
+      if (SEL !== here || activeDialog) return;
+      if (!current.ctx) return openRecord(j.id, true);
+      const b = $('#pbd'); b.scrollTop = b.scrollHeight;
     } catch(err){
-      S.busy = false; pending = err.check ? err : null; say(err); sync();
-      if (!pending) q.focus({preventScroll:true});
+      current.busy = false; current.err = err;
+      if (current !== S) return;
+      say(err); sync();
+      if (!err.check && root.isConnected) q.focus({preventScroll:true});
     }
   }
-  function clear(){
-    q.value = ''; S.touched.clear(); S.side = {a:'', b:'', c:''}; S.c = ''; say(null); keep();
-    S.open = false; root.dataset.open = '0'; drawPeek(); grow(); sync();
+  function clear(s){
+    s.busy = s.open = false; s.touched.clear(); s.side = {a:'', b:'', c:''}; s.c = ''; keep(s, '');
+    if (s !== S) return;
+    q.value = ''; say(null); root.dataset.open = '0'; drawPeek(); grow(); sync();
   }
-  const keep = () => { try { q.value ? sessionStorage.setItem('council.startDraft', q.value) : sessionStorage.removeItem('council.startDraft'); } catch(e){} };
+  const draftKey = s => 'council.startDraft' + (s.ctx ? '.' + s.ctx.key : '');
+  function keep(s, text){
+    s.draft = text;
+    try { text ? sessionStorage.setItem(draftKey(s), text) : sessionStorage.removeItem(draftKey(s)); } catch(e){}
+  }
 
   /* ---------- 事件 ---------- */
   function bind(){
@@ -367,12 +384,12 @@ window.Composer = (() => {
     q.addEventListener('compositionstart', () => { ime = true; });
     q.addEventListener('compositionend', spelt);
     q.addEventListener('blur', () => { spelt(); if (document.hasFocus()) shut = false; });   // 切到别的窗口再回来，收着的还是收着
-    q.addEventListener('input', () => { open(); if (pending || !note.hidden){ pending = null; say(null); } grow(); keep(); sync(); });
+    q.addEventListener('input', () => { open(); if (S.err){ S.err = null; say(null); } grow(); keep(S, q.value); sync(); });
     root.addEventListener('click', ev => {
       if (!S.open) return open();
       const el = ev.target.closest('[data-kind],[data-target],[data-st],[data-seat],[data-pick],[data-round],.cz-go'); if (!el || S.busy) return;
       if (el === go) return submit();
-      if (el.dataset.kind){ if (el.dataset.kind !== S.kind){ unpick(); move(() => { S.kind = el.dataset.kind; }); } return q.focus({preventScroll:true}); }
+      if (el.dataset.kind && !S.ctx){ if (el.dataset.kind !== S.kind){ unpick(); move(() => { S.kind = el.dataset.kind; }); } return q.focus({preventScroll:true}); }
       if (el.dataset.target) choose(el.dataset.target);
       else if (el.dataset.st){ const s = el.dataset.st; S.side[s] = SIDES[(SIDES.indexOf(S.side[s]) + 1) % SIDES.length]; draw(); }
       else if (el.dataset.pick){ if (el.getAttribute('aria-disabled') !== 'true') seat(picking, el.dataset.pick); }
@@ -413,11 +430,20 @@ window.Composer = (() => {
     stage.querySelector(`[data-target="${CSS.escape(e)}"]`)?.focus({preventScroll:true});
   }
 
-  /* ---------- 给总览用 ---------- */
-  /* 总览重画时把同一个节点搬回来：写到一半的字、展开的样子都不丢 */
-  function mount(host){
-    if (!host || !usable()) return;
+  /* 总览和各话题共用输入框。请求可能在切页后才回来，草稿和忙闲状态归发出它的地方。 */
+  function mount(host, ctx){
+    if (!host) return;
+    if (!usable()){ root?.remove(); return; }
     build();
+    if (ctx && !topics.has(ctx.key)) topics.set(ctx.key, {open:false, busy:false, kind:'ask', touched:new Set()});
+    const next = ctx ? topics.get(ctx.key) : home;
+    next.ctx = ctx;
+    if (next !== S || S.draft === undefined){
+      unpick(); shut = false; S = next;
+      try { S.draft ??= sessionStorage.getItem(draftKey(S)) || ''; } catch(e){ S.draft ??= ''; }
+      q.value = S.draft; root.dataset.open = S.open ? '1' : '0'; words(); say(S.err); sync();
+    }
+    if (ctx && !S.busy) settle();
     if (root.parentNode === host) return refresh();
     host.replaceChildren(root); drawPeek(); grow();
     if (S.open){ settle(); draw(); }
@@ -425,9 +451,9 @@ window.Composer = (() => {
   /* 整块换掉的那一刻输入框会离开页面，焦点和光标就没了：换之前叫一次，搬回来以后再叫它返回的那个 */
   function hold(){
     const a = document.activeElement; if (!root?.contains(a)) return null;
-    const at = place(), sel = a === q && [q.selectionStart, q.selectionEnd, q.selectionDirection], y = q.scrollTop;
+    const current = S, at = place(), sel = a === q && [q.selectionStart, q.selectionEnd, q.selectionDirection], y = q.scrollTop;
     return () => {
-      if (!root.isConnected || root.contains(document.activeElement)) return;
+      if (current !== S || !root.isConnected || root.contains(document.activeElement)) return;
       shut = !S.open; (a.isConnected ? a : again(at) || q).focus({preventScroll:true});
       if (sel){ q.setSelectionRange(...sel); q.scrollTop = y; }
     };
