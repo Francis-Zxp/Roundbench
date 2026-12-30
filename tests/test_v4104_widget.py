@@ -147,7 +147,7 @@ class WidgetTests(unittest.TestCase):
                 info = self.bar.read_data(partial, 1000)
                 self.assertEqual(info['_index_retry'], delay)
                 self.assertEqual(widget.poll_interval(info), min(8, delay))
-                self.assertEqual(widget.poll_interval(dict(info, running=[{}])), 1)
+                self.assertEqual(widget.poll_interval(dict(info, running=[{}])), 2)
                 for _ in range(delay - 1):
                     clock.return_value += 1
                     widget.read_panel_source()

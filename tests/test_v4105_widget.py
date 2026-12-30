@@ -72,7 +72,7 @@ class AntigravityWidgetTests(unittest.TestCase):
         b = self.bar
         self.feed(dict(starting=True, running=False))
         self.assertTrue(b.wanted(1000)[0])
-        self.assertEqual(widget.poll_interval(b.info), 1)
+        self.assertEqual(widget.poll_interval(b.info), 2)
         self.assertFalse(b.mail_state(1000, ['unread'])[1])
         b.mode = 'off'
         self.assertFalse(b.wanted(1000)[0])

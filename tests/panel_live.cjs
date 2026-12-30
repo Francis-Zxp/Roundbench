@@ -99,7 +99,8 @@ async function open(base, o = {}) {
   x.rec = async (id = x.s.jobs[0].id) => { await page.evaluate((k) => { openRecord(k, true); }, id); await page.waitForFunction((k) => OPEN?.key === k && document.querySelector('#pbd').textContent.length > 20, id); await sleep(400); };
   x.member = (e) => x.t(`#hallCast .cast[data-eng="${e}"]`);
   /* 一直在动的动画：名字和动了哪些属性 */
-  x.loops = () => page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && a.effect.getTiming().iterations === Infinity && a.effect.target.getClientRects().length).map((a) => ({ name: a.animationName, at: a.startTime, on: a.effect.target.className + (a.effect.pseudoElement || ''), props: [...new Set(a.effect.getKeyframes().flatMap((k) => Object.keys(k)))].filter((k) => !/^(offset|computedOffset|easing|composite)$/.test(k)) })));
+  // 一直循环的动画由 实况画面.js 的一只钟拨：看时刻走没走，不看 playState
+  x.loops = () => page.evaluate(async () => { const all = document.getAnimations().filter((a) => a.effect.getTiming().iterations === Infinity && a.effect.target.getClientRects().length), t0 = all.map((a) => a.currentTime); await new Promise((r) => setTimeout(r, 160)); return all.filter((a, i) => a.currentTime !== t0[i]).map((a) => ({ name: a.animationName, at: a.currentTime, free: a.playState === 'running', on: a.effect.target.className + (a.effect.pseudoElement || ''), props: [...new Set(a.effect.getKeyframes().flatMap((k) => Object.keys(k)))].filter((k) => !/^(offset|computedOffset|easing|composite)$/.test(k)) })); });
   await page.goto(url || base + '/面板.html' + (o.hash || '')); if (wait && !down) await page.waitForFunction(() => typeof M !== 'undefined' && M && D && X, null, { timeout: 20000 });
   await sleep(400); return x;
 }
@@ -379,9 +380,13 @@ test('刚结束的那一场在左栏打个勾停一会儿再收起，列表滑�
   await until(() => p.$('#now .ns-done')); eq(await top(), a); const at = []; const t = Date.now(); while (Date.now() - t < 6000) { at.push(await top()); await sleep(16); if (at.at(-1) < a - 10 && at.length > 6 && at.slice(-6).every((v) => v === at.at(-1))) break; }
   const steps = [...new Set(at)]; assert.ok(steps.length >= 4 && at.at(-1) < a - 10, '分几步滑上去：' + steps.map(Math.round)); return x;
 });
-test('一直在动的只有 transform 和 opacity，每秒 30 格，踩在同一个拍子上', async (b) => {
-  const x = await open(b, { state: 'cross1' }); await x.rec(); await sleep(400); const l = await x.loops(); assert.ok(l.length >= 4, '有东西在动'); eq(l.filter((a) => a.props.some((k) => k !== 'transform' && k !== 'opacity')), []); eq([...new Set(l.map((a) => a.at))], [0]);
+test('一直在动的只有 transform 和 opacity，由一只钟拨，踩在同一个拍子上', async (b) => {
+  const x = await open(b, { state: 'cross1' }); await x.rec(); await sleep(400); const l = await x.loops(); assert.ok(l.length >= 4, '有东西在动'); eq(l.filter((a) => a.props.some((k) => k !== 'transform' && k !== 'opacity')), []); eq(new Set(l.map((a) => a.at)).size, 1); eq(l.filter((a) => a.free).length, 0);
   eq(l.filter((a) => /ns-beat/.test(a.on)).length <= 3, true); return x;
+});
+test('左下角的绿点不一直动：对上数据荡开一圈，半分钟内不再动', async (b) => {
+  const x = await open(b, {}), p = x.page; await until(() => p.$('#live.ok i')); const n = () => p.evaluate(() => document.querySelector('#live i').getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length);
+  await until(async () => (await n()) === 0, 6000); let again = 0; for (let k = 0; k < 40; k++) { again += await n(); await sleep(100); } eq(again, 0); return x;
 });
 test('系统开了「减少动态」：一个一直在动的都没有（C4）', async (b) => { const x = await open(b, { state: 'many', reduce: true }); await x.rec(); eq(await x.loops(), []); await x.home(); eq(await x.loops(), []); return x; });
 test('琉璃主题：「没有读到数据」的叹号看得清（C5）', async (b) => {

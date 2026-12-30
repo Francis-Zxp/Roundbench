@@ -409,7 +409,7 @@ button{cursor:pointer}
 .live.ok{color:var(--ok)}.live.warn{color:var(--warn-t,var(--warn))}
 /* 光圈画在圆点身后，只放大、淡出，每秒 30 格（关键帧 br72 在 实况画面.js）。overflow:clip 不能省：不裁的话旁边的字会换一层去画，边缘就变了 */
 .live.ok i{position:relative;isolation:isolate;overflow:clip;overflow-clip-margin:8px}
-.live.ok i::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:50%;background:color-mix(in srgb,var(--ok) 45%,transparent);animation:br72 2.4s linear infinite}
+.live.ok i::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:50%;background:color-mix(in srgb,var(--ok) 45%,transparent);animation:br72 2.4s linear both}
 .theme-picker:not([open]) .pmenu{animation:none}   /* 收起时跳过渲染，里面的淡入永远结束不了，会拖着整页每帧重算 */
 
 /* ---- 主区 ---- */

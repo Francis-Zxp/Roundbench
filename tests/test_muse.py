@@ -432,7 +432,7 @@ class OpusModelTests(unittest.TestCase):
         self.assertIn('claude-opus-5-5', ids)          # 用户配置里写着旧编号照常可用
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(council.DEFAULTS['claude']['strong_model'], 'claude-opus-5-6')
-        self.assertEqual(council.VERSION, '4.12.0')
+        self.assertEqual(council.VERSION, '4.12.1')
 
 
 if __name__ == '__main__':

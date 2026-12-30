@@ -188,9 +188,9 @@ class TaskbarStatusTests(unittest.TestCase):
                             widget.read_live(info, start + elapsed, cache)
                     self.assertEqual(scan.call_count, 8)
                     ids = [Path(c.args[0]).parent.name for c in opened.call_args_list]
-                    self.assertEqual(ids.count('running'), 60 if active else 0)
-                    self.assertEqual(ids.count('recent'), 21 if active else 0)
-                    self.assertEqual(len(ids), 81 if active else 0)
+                    self.assertEqual(ids.count('running'), 30 if active else 0)
+                    self.assertEqual(ids.count('recent'), 11 if active else 0)
+                    self.assertEqual(len(ids), 41 if active else 0)
 
     def test_idle_discovers_new_topic_then_drops_it_after_twenty_seconds(self):
         info, cache = {}, {}

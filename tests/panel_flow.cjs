@@ -104,7 +104,7 @@ async function open(base, o = {}) {
 }
 const OPTIONS = { options: Object.fromEntries(['codex', 'claude', 'antigravity'].map((e) => [e, [{ id: 'auto', label: '自动', efforts: ['auto', 'high'] }]])),
   current: { ...Object.fromEntries(['codex', 'claude', 'antigravity'].map((e) => [e, { model: 'auto', effort: 'auto', strong_model: 'auto', strong_effort: 'auto', auto_start: true }])),
-    debate: { moderator: 'antigravity', rounds: 2, a: 'claude', b: 'codex' }, panel: { taskbar: 'auto', widget_position: 'taskbar', taskbar_size: 120, taskbar_gap: 90 } }, version: 'v4.12.0', agents: ['claude', 'codex', 'antigravity'] };
+    debate: { moderator: 'antigravity', rounds: 2, a: 'claude', b: 'codex' }, panel: { taskbar: 'auto', widget_position: 'taskbar', taskbar_size: 120, taskbar_gap: 90 } }, version: 'v4.12.1', agents: ['claude', 'codex', 'antigravity'] };
 /* 页面元素不能直接拿去比：没过时 Node 会把整个浏览器对象展开成两百多万行，吃掉十几到二十几 GB 内存。先换成一句话 */
 const plain = (v) => (typeof v?.boundingBox === 'function' ? '（页面上有这个元素）' : v);
 const cases = [], test = (name, fn) => cases.push([name, fn]), eq = (a, b, m) => assert.deepEqual(plain(a), plain(b), m);

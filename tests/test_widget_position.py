@@ -312,7 +312,7 @@ class WidgetPositionTests(unittest.TestCase):
 
     def test_idle_worker_polls_data_and_scans_changed_assets_on_independent_deadlines(self):
         b = self.bar
-        for busy, poll_count in ((False, 8), (True, 62)):
+        for busy, poll_count in ((False, 8), (True, 31)):
             t, sleeps = [0], []
             b.exiting = b.refresh_req = b.assets_dirty = False
             b.info = {'running': [1] if busy else []}

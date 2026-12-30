@@ -273,7 +273,7 @@ class BackendTests(CouncilEnv, unittest.TestCase):
         for stage in ('partial', 'done', 'round', 'summary', 'verify'):
             st = dict(exited, progress_detail={'stage': stage})
             with self.subTest(stage=stage):
-                self.assertEqual('council resume' in C.resume_hint(d, st), stage in ('round', 'summary', 'verify'))
+                self.assertEqual('council resume' in C.resume_hint(d, st), stage in ('round', 'partial', 'summary', 'verify'))
         for state in ('error', 'interrupted'):
             for offset in (None, -1, True, 0):
                 st = dict(state=state, partial_round=0, partial_offset=offset)

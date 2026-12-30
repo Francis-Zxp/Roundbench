@@ -676,11 +676,10 @@
 .dv4-rh .rh-note.active .rh-node{stroke:var(--lit);stroke-width:2.5}
 .dv4-rh .rh-note.active .rh-halo{fill:var(--member);fill-opacity:.18}
 .dv4-rh:has(.rh-note.active) .rh-note.rh-done:not(.active) .rh-node:not(.ring){fill:color-mix(in srgb,var(--trace) 42%,var(--s1))}
-/* 实况：写完 = 细线 + 实心圆点；在写 = 粗线 + 流动的光点 + 带缺口、会呼吸的圈；没开始 = 虚线 + 小空心圆。静止的一张图也分得清 */
+/* 实况：写完 = 细线 + 实心圆点；在写 = 送话过来的线变粗、有光点流过去 + 带缺口、会呼吸的圈；没开始 = 虚线 + 小空心圆。静止的一张图也分得清 */
 .dv4-rh .rh-run{pointer-events:none}
-.dv4-rh .rh-run-case{stroke:var(--s1);stroke-width:9;stroke-linecap:round}
-.dv4-rh .rh-run-rail{stroke:var(--member);stroke-width:4;stroke-linecap:round}
-.dv4-rh .rh-run-flow{stroke:var(--s1);stroke-opacity:.95;stroke-width:2.2;stroke-linecap:round;stroke-dasharray:.1 9;animation:rhFlow .9s linear infinite}
+.dv4-rh .rh-run-rail{fill:none;stroke:var(--member);stroke-width:4;stroke-linecap:round}
+.dv4-rh .rh-run-flow{fill:none;stroke:var(--s1);stroke-opacity:.95;stroke-width:2.2;stroke-linecap:round;stroke-dasharray:.1 9;animation:rhFlow .9s linear infinite}
 .dv4-rh.night .rh-run-flow{stroke:#fff;stroke-opacity:.9}
 .dv4-rh .rh-run.slow .rh-run-rail{stroke:color-mix(in srgb,var(--member) 45%,var(--s1))}
 .dv4-rh .rh-run.slow .rh-run-flow{animation-duration:4.2s}
@@ -1217,6 +1216,7 @@
     function stepParticles(now) {
       raf = 0;
       if (!alive || !host.isConnected || !PT) return;
+      if (now - PT.last < 13) { raf = requestAnimationFrame(stepParticles); return; }   // 高刷新率的屏幕上约 60 帧
       const { ctx, w, h, dpr, parts } = PT, dt = Math.min(0.05, (now - PT.last) / 1000); PT.last = now;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
       if (!hoverSet) return;   // 不指了：清掉、停下
@@ -2361,7 +2361,7 @@
       if ((n.tmEl.textContent || '') !== (s.tm || '')) n.tmEl.textContent = s.tm || '';
       if (n.gap.data !== (s.tm ? ' ' : '')) n.gap.data = s.tm ? ' ' : '';
       if (n.subEl.textContent !== sub) n.subEl.textContent = sub;
-      if (n.mk && n.slow !== !!s.slow) { n.slow = !!s.slow; n.mk.innerHTML = W.NowState.mark(n.slow ? 'slow' : 'run', 20); n.rail?.classList.toggle('slow', n.slow); }
+      if (n.mk && n.slow !== !!s.slow) { n.slow = !!s.slow; n.mk.innerHTML = W.NowState.mark(n.slow ? 'slow' : 'run', 20); n.rails?.forEach(e => e.classList.toggle('slow', n.slow)); }
     }
     // 同一场的统计、实时阶段、字体和尺寸变化合并到回放结束后处理。
     function scheduleLayout(delay = 0) {
@@ -2464,8 +2464,8 @@
         label(idle, 'rh-col', 20, 0, say(end.key), 'start');
       } else label(idle, 'rh-col', 0, 0, t('dv.rh.member'), 'start');
       tag.append('path').attr('d', 'M.5 -4.6L8 0L.5 4.6Z'); label(tag, 'rh-col', 14, 0, t('dv.rh.replay'), 'start');
-      // 实况：写完的是细线和实心圆点；在写的是粗线、流动的光点和带缺口的圈；没开始的是虚线和小空心圆
-      const lv = !!m.live, runs = [];
+      // 实况：写完的是细线和实心圆点；在写的是带缺口的圈，送话过来的线上有光点流；没开始的是虚线和小空心圆
+      const lv = !!m.live;
       m.lanes.forEach((l, i) => {
         const y = ly(i), lg = laneG.append('g').attr('transform', `translate(${pad},${y})`);
         const last = d3.max(m.notes.filter(n => n.li === i), n => n.c);
@@ -2473,11 +2473,10 @@
         const track = (a, b, pending, alpha) => g.append('line').attr('x1', a).attr('x2', b).attr('y1', y).attr('y2', y)
           .attr('stroke', inkA(alpha ?? (l.mod ? .32 : .14))).attr('stroke-dasharray', pending ? '4 4' : null);
         if (lv) {
-          const mine = m.notes.filter(n => n.li === i), done = d3.max(mine.filter(n => n.done), n => n.c), run = mine.find(n => n.run);
+          const mine = m.notes.filter(n => n.li === i), done = d3.max(mine.filter(n => n.done), n => n.c);
           const last = d3.max([...mine, ...m.todo.filter(n => n.li === i)], n => n.c), xd = done == null ? L : cx(done), xe = last == null ? L : cx(last);
           if (xe > xd) track(xd, xe, true, .17);
           if (xd > L) track(L, xd, false, .42);
-          if (run) runs.push({ n: run, y, x0: done != null ? xd : run.c > 0 ? cx(run.c - 1) : L, x1: cx(run.c), col: l.e && !run.verify ? colorOf(l.e) : tk.ink3 });
         } else if (l.mod && concl) {
           const start = cx(concl.c) - colW / 2;
           track(L, start, true); track(start, cx(end), false);
@@ -2496,19 +2495,23 @@
       const onAir = m.going || m.state === 'starting';
       if (lv) columns.forEach((c, i) => c.classList.add('rh-col-' + (i < m.playhead ? 'done' : i > m.playhead ? 'todo' : onAir ? 'run' : 'stop')));
       else if (m.end) columns.forEach((c, i) => { if (i > d3.max(m.notes, n => n.c)) c.classList.add('rh-col-todo'); });
-      const links = g.append('g'), runLayer = g.append('g').attr('class', 'rh-runs'), nodes = g.append('g');
+      const links = g.append('g'), nodes = g.append('g');
       for (const n of m.todo || []) nodes.append('circle').attr('class', 'rh-todo').attr('cx', cx(n.c)).attr('cy', ly(n.li)).attr('r', 4);
-      // 在写的一段铺满上一格到这一格：长短不代表进度，只有光点在流
-      for (const rn of runs) {
-        const gg = runLayer.append('g').attr('class', 'rh-run').style('--member', rn.col), line = cls => gg.append('line').attr('class', cls).attr('x1', rn.x0).attr('x2', rn.x1 - 13).attr('y1', rn.y).attr('y2', rn.y);
-        line('rh-run-case'); line('rh-run-rail'); line('rh-run-flow'); rn.n.rail = gg.node();
-      }
+      // 在写：光点从送话的人流向在写的人。粗细、快慢不代表进度
+      const flowInto = (n, parent, path, col) => {
+        const gg = parent.append('g').attr('class', 'rh-run').style('--member', col);
+        for (const cls of ['rh-run-rail', 'rh-run-flow']) gg.append('path').attr('class', cls).attr('d', path);
+        (n.rails ||= []).push(gg.node());
+      };
+      // 开场那一轮没有人送话过来，流在自己的轨道上
+      for (const n of m.notes) if (n.run && !paths.some(p => p.to === n)) flowInto(n, links, `M${L},${ly(n.li)}H${cx(n.c)}`, colorOf(seat(n).e));
       // 两端按对面席位的顺序分配端口。整束线只在接收列前的同一段空白里转弯。
       for (const group of d3.group(paths, p => p.to.c).values()) {
+        const gap = group.some(p => p.to.run) ? 7 : 4;   // 粗线并排也不叠
         const ports = (a, b, coord) => {
           for (const [node, bundle] of d3.group(group, p => p[a])) {
             bundle.sort((u, v) => u[b].li - v[b].li);
-            bundle.forEach((p, i) => { p[coord] = ly(node.li) + (p.from.li === p.to.li ? 0 : i - (bundle.length - 1) / 2) * 4; });
+            bundle.forEach((p, i) => { p[coord] = ly(node.li) + (p.from.li === p.to.li ? 0 : i - (bundle.length - 1) / 2) * gap; });
           }
         };
         ports('from', 'to', 'sy'); ports('to', 'from', 'ty');
@@ -2525,13 +2528,14 @@
           const width = chars >= 3000 ? 1.5 : chars >= 1000 ? 1.25 : 1;
           const layer = links.append('g');
           // 底色衬线和路线一起升层，交叉处各留 2 px，脉冲仍沿完整路径行进。
-          layer.append('path').attr('class', 'rh-bridge').attr('aria-hidden', 'true').attr('d', path).attr('stroke-width', width + 4);
+          layer.append('path').attr('class', 'rh-bridge').attr('aria-hidden', 'true').attr('d', path).attr('stroke-width', to.run ? 9 : width + 4);
           const line = layer.append('path').attr('class', to.verify ? 'rh-check-link' : 'rh-ribbon')
             .attr('data-from', key(from)).attr('data-to', key(to)).attr('data-chars', chars ?? null)
             .attr('role', 'img').attr('aria-label', aria).attr('d', path).style('--member', col)
             .attr('stroke-width', width)
             .attr('stroke-dasharray', to.fail && from.li === to.li || !from.done ? '4 4' : null);
-          line.append('title').text(aria); p.el = line.node(); p.layer = layer.node(); p.column = columns[to.c];
+          line.append('title').text(aria); if (to.run) flowInto(to, layer, path, col);
+          p.el = line.node(); p.layer = layer.node(); p.column = columns[to.c];
         });
       }
       for (const n of m.notes) {

@@ -212,7 +212,7 @@ test('Muse 在轨道里有自己的线（梅紫色、头像），已交出时不
   const lane = await page.evaluate(() => ({ img: [...document.querySelectorAll('#rhHost .rh-lanes image')].map((i) => i.getAttribute('href')), name: [...document.querySelectorAll('#rhHost .rh-lanes .rh-name')].map((n) => n.textContent) }));
   assert.ok(lane.img.some((s) => /muse\.svg$/.test(s)), '有 Muse 的头像 ' + JSON.stringify(lane));
   assert.ok(lane.name.includes('Muse'));
-  const color = await page.$eval('#rhHost .rh-run', (g) => getComputedStyle(g).getPropertyValue('--member').trim());
+  const color = await page.$eval('#rhHost .rh-note.rh-run', (g) => getComputedStyle(g).getPropertyValue('--member').trim());
   assert.match(color, /^#8f3470$/i, '亮色主题下是梅紫色');
   await shot(page, 'muse-working-light');
   S.guests = []; S.returns = [{ id: 'ret-h1', topic: '阅览区采光复测', from: 'muse', to: 'claude', t: Date.now() / 1000 }]; await settle(5500);

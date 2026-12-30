@@ -439,7 +439,7 @@ test('live polling follows visibility and switches between busy, studio and idle
   p.replies.push(response());
   await p.run('pollActivity()');
   assert.equal(p.run('liveJobs().one.act.a.l'), 'toy-demo');
-  for (const [elapsed,view,busy,count] of [[1000,'home',false,1],[9000,'home',false,2],[1000,'studio',false,3],[1000,'home',true,4]]){
+  for (const [elapsed,view,busy,count] of [[1000,'home',false,1],[9000,'home',false,2],[3000,'studio',false,3],[1000,'home',true,4]]){
     p.now.ms += elapsed;
     p.ctx.SEL.type = view;
     p.run('M.running=' + (busy ? '[{id:"one"}]' : '[]'));

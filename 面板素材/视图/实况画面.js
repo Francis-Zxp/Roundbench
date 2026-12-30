@@ -363,7 +363,6 @@ window.LiveUI = (() => {
   }
   function feed(){
     stopped(); if (M){ rail(); paint(); }
-    if (!NS.Feed.stale) requestAnimationFrame(() => beat(document.documentElement));   // 停过又接上：重新对拍子
   }
   NS.Feed.on(feed);
   document.addEventListener('click', async ev => {
@@ -373,16 +372,30 @@ window.LiveUI = (() => {
     await Promise.allSettled([refreshNow(), pollActivity(true), wait]); b.ariaBusy = null;
   });
 
-  /* 一直在动的小东西都切成每秒 30 格，只动 transform 和 opacity，合成线程自己放。快慢和原来的曲线一样：
-     br72 是左下角绿点身后的光圈（ease-out，70% 处散尽），typ38 是正在写的三个点（一起一落各 40%，歇 20%） */
+  /* 小东西的动画切成格，只动 transform 和 opacity。快慢和原来的曲线一样：
+     br72 是左下角绿点身后的光圈（ease-out，70% 处散尽；只放一遍，实况.js 的 beat() 叫它再放），typ38 是正在写的三个点（一起一落各 40%，歇 20%） */
   const ease = (x, x1, x2) => { let a = 0, b = 1; for (let k = 0; k < 30; k++){ const m = (a + b) / 2; if (3 * (1 - m) ** 2 * m * x1 + 3 * (1 - m) * m * m * x2 + m ** 3 < x) a = m; else b = m; } return 3 * (1 - a) * a * a + a ** 3; };
   const frames = (n, f) => Array.from({length:n}, (_, i) => { const [t, o] = f(i); return `${(i / n * 100).toFixed(3)}%{transform:${t};opacity:${o.toFixed(4)};animation-timing-function:step-end}`; }).join('');
   const KEYS = `@keyframes br72{${frames(72, i => { const e = i < 50 ? ease(i / 50, 0, .58) : 1; return [`scale(${(1 + 2 * e).toFixed(4)})`, 1 - e]; })}100%{transform:scale(3);opacity:0}}
 @keyframes typ38{${frames(38, i => { const p = i / 38 / .4, d = p < 1 ? ease(p, .42, .58) : p < 2 ? 1 - ease(p - 1, .42, .58) : 0; return [`translateY(${(-3 * d).toFixed(3)}px)`, .25 + .75 * d]; })}100%{transform:translateY(0);opacity:.25}}`;
-  /* 各自开始的时刻不同，就会你一格我一格，屏幕还是每秒画 60 次。都对到同一个起点，一起动、一起歇。
-     停住的不碰：改了起点它就自己走起来，再也停不下；接上时 feed() 会一起对 */
-  const beat = el => { for (const a of el.getAnimations({subtree:true})) if (a.playState !== 'paused' && a.effect?.getTiming().iterations === Infinity && a.startTime !== 0) a.startTime = 0; };
-  document.addEventListener('animationstart', ev => { if (/^(ns-beat|lv-flow|br72|typ38)$/.test(ev.animationName)) beat(ev.target); });
+  /* 只要有一个动画在放，浏览器就照屏幕的刷新率合成整页（240 赫兹的屏幕每秒 240 次），把它切成几格也省不下来。
+     所以一直循环的动画都停着，由一只钟每秒拨 15 下（拨 20 下在 60 赫兹的屏幕上就不省了）：看的是同一个时刻，自然同拍。样式里说停的（断线、离开、回放）就不拨 */
+  const turning = new Set(); let turner = 0;
+  const crank = () => {
+    if (document.hidden) return;
+    const t = performance.now(), go = [];
+    for (const a of turning){
+      const e = a.effect?.target;
+      if (a.playState === 'idle' || !e?.isConnected) turning.delete(a);
+      else if (getComputedStyle(e, a.effect.pseudoElement).animationPlayState !== 'paused') go.push(a);
+    }
+    for (const a of go) a.currentTime = t;
+    if (!turning.size){ clearInterval(turner); turner = 0; }
+  };
+  document.addEventListener('animationstart', ev => {
+    for (const a of ev.target.getAnimations({subtree:true})) if (a.effect?.getTiming().iterations === Infinity && !turning.has(a)){ a.pause(); turning.add(a); }
+    if (turning.size && !turner) turner = setInterval(crank, 1000 / 15);
+  });
 
   const st = document.createElement('style'); st.id = 'live-css';
   st.textContent = KEYS + `
@@ -421,7 +434,7 @@ b[class^="ns-"]{font-weight:600}
 .room-st i{position:relative;flex:1;height:3px;border-radius:2px;overflow:hidden;background:var(--s4);transition:background .24s}
 .room-st i[data-at="done"]{background:color-mix(in srgb,var(--st-done) 48%,var(--s4))}
 .room-st i[data-at="now"]{background:color-mix(in srgb,var(--st-run) 38%,var(--s4))}
-.room-st i[data-at="now"][data-st="run"]::before,.lv-flow::before{content:"";position:absolute;inset:0;width:50%;background:linear-gradient(90deg,transparent,var(--st-run),transparent);animation:lv-flow 1.6s steps(48) infinite}
+.room-st i[data-at="now"][data-st="run"]::before,.lv-flow::before{content:"";position:absolute;inset:0;width:50%;background:linear-gradient(90deg,transparent,var(--st-run),transparent);animation:lv-flow 2.4s linear infinite}
 @keyframes lv-flow{from{transform:translateX(-100%)}to{transform:translateX(200%)}}
 .room[data-state="done"] .room-st i,.room[data-state="error"] .room-st i{background:color-mix(in srgb,var(--st-done) 48%,var(--s4))}
 .room-row{appearance:none;display:flex;align-items:center;gap:8px;width:100%;min-height:28px;padding:0 8px;border:0;border-radius:8px;background:none;color:var(--ink2);font:400 12px/18px var(--font);text-align:left;cursor:pointer}

@@ -255,15 +255,17 @@ window.Live = (() => {
     checked = t; if (t >= grace) F.check();
   }
   /* at：服务自己上次核对这份数据的时刻。网页打得开、数据却没人更新了，不算心跳，停在它最后核对的那一刻 */
+  let rippled = 0;   // 左下角的绿点：对上数据就荡开一圈，最多半分钟一次。一直动的话，光它就占面板空着时九成多的开销
   function beat(sec, at){
     if (!HTTP) return;
     if (at && Date.now() - at > 12000){ NS.Feed.last = Math.max(NS.Feed.last, at); return; }
     NS.Feed.beat(sec);
+    if (Date.now() - rippled > 30000){ rippled = Date.now(); document.querySelector?.('#live i')?.getAnimations?.({subtree:true}).forEach(a => a.play()); }
   }
   /* 直接打开的文件本来就不会更新：停在它写成的那一刻 */
   function snapshot(d){ const t = ms(d?.generated); NS.Feed.last = t || NS.Feed.last; NS.Feed.stale = false; NS.Feed.snapshot(); }
-  /* 多久问一次服务：有会商或开着小屋每秒，只有 Muse 在外面每三秒，都没有每十秒 */
-  const cadence = () => M?.running.length || SEL.type === 'studio' ? 1000 : guests().some(g => g.state === 'out' || g.state === 'writing') ? 3000 : 10000;
+  /* 多久问一次服务：有会商每秒，开着小屋或只有 Muse 在外面每三秒，都没有每十秒 */
+  const cadence = () => M?.running.length ? 1000 : SEL.type === 'studio' || guests().some(g => g.state === 'out' || g.state === 'writing') ? 3000 : 10000;
 
   /* 「最后一次动静」每秒都在变，不影响画面，不算；它安静了几分钟才算 */
   const sig = () => JSON.stringify([M.running.map(r => { const n = nowOf(r); return [stateOf(r), n, (n?.seats || []).map(s => { const q = s.state === 'write' && quiet(s); return q ? quietText(q) : 0; })]; }), liveJobs(), guests()], (k, v) => k === 'seen' ? undefined : v);

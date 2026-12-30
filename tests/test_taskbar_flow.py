@@ -436,7 +436,7 @@ class TaskbarFlowTests(unittest.TestCase):
         for age, expected in ((0, 1), (29, 1), (30, 1), (30.01, 8), (600, 8)):
             with self.subTest(age=age), patch.object(widget.time, 'time', return_value=1000 + age):
                 self.assertEqual(widget.poll_interval(info), expected)
-        self.assertEqual(widget.poll_interval({'running': [{}]}), 1)
+        self.assertEqual(widget.poll_interval({'running': [{}]}), 2)
         self.assertEqual(widget.poll_interval({}), 8)
 
     def test_frame_keeps_its_roster_during_publication(self):

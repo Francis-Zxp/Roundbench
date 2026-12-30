@@ -49,7 +49,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = '4.12.0'   # 版本历史见 更新日志.md
+VERSION = '4.12.1'   # 版本历史见 更新日志.md
 HOME = os.path.dirname(os.path.realpath(__file__))
 REC_DIR = os.path.join(HOME, '会商记录')
 TOPIC_DIR = os.path.join(HOME, '话题')
@@ -3618,7 +3618,7 @@ def topic_turn(d, topic, jp, lp, cfg):
                 raise TopicBusy(ui_text('排队超时。这个话题正在进行中，请等上一个回答结束后再问。',
                                         'Queue wait timed out. Wait for the previous answer before asking again.',
                                         '대기 시간이 초과되었습니다. 이전 답변이 끝난 후 다시 질문하세요.'))
-            time.sleep(min(.2, remaining))
+            time.sleep(min(1, remaining))
         if unreadable_since:
             # A later runner should not spend another ten seconds on the same expired ticket.
             # Merge with any submissions queued during the wait, under their submission lock.
@@ -5195,7 +5195,7 @@ def _require_runner_start(d, st, pid=None, token=None):
                     header = re.search(fr'(?m)^## 第 {number} 轮 · '.encode(), transcript)
                     st.update(partial_round=number, partial_offset=header.start() if header else len(transcript))
     if ((st['state'] in ('error', 'interrupted') or st.get('stale_reason') == 'exited' and
-         (st.get('progress_detail') or {}).get('stage') in ('round', 'summary', 'verify'))
+         (st.get('progress_detail') or {}).get('stage') in ('round', 'partial', 'summary', 'verify'))
             and type(st.get('partial_round')) is int and st['partial_round'] >= 0
             and type(st.get('partial_offset')) is int and st['partial_offset'] >= 0):
         if rjson_strict(record_file(d, 'job.json'), 'job.json ').get('kind') == 'debate':
@@ -10949,7 +10949,7 @@ def build_stats(rec_dir=None, out=True, cache=None, cfg=None, *, memory_cache=No
                 skipped += 1
                 dirty = recs.pop(n, None) is not None or dirty
                 continue
-            if hit is None or hit.get('row') is not row:
+            if row.get('s') in ('done', 'error', 'stopped') and (hit is None or hit.get('row') is not row):   # 还在进行的下次总要重读，不存
                 entry = {'sig': sig, 'row': row, 'aux': a}
                 if entry != hit:
                     recs[n] = entry

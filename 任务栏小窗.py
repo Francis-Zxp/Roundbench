@@ -1150,7 +1150,7 @@ def record_json(jid, name):
 
 def poll_interval(info):
     if info.get('running') or (info.get('ag_start') and info['S']['antigravity'] == 'wait'):
-        return 1.0
+        return 2.0       # 每次要核对每一场的几个文件，同时跑八场时一次二三十毫秒
     if info.get('guests'):
         return 2.0       # 访客在干活：交出和收回都要尽快反映，但没有会商任务那么急
     now = time.time()
@@ -5289,7 +5289,7 @@ class Bar:
         return self.theme_name
 
     def pace(self, ms):
-        """动画用 16 毫秒，工作或悬停用 33 毫秒。鼠标进入直接唤醒静止的小窗。"""
+        """动画用 16 毫秒，悬停用 33 毫秒，工作用 50 毫秒。鼠标进入直接唤醒静止的小窗。"""
         if self.hwnd and ms != self.interval:
             self.interval = ms
             u32.SetTimer(self.hwnd, 1, ms, None)
@@ -5466,7 +5466,7 @@ class Bar:
         near = self.zone is not None or (self.away is not None and now - self.away < 1.0) or (self.dwell[0] is not None)
         animated = self.flights.active or self.label_fades
         if tucked_sig is None:
-            self.pace(16 if tweening or (animated and exposed) else 33 if lively or near else 500)
+            self.pace(16 if tweening or (animated and exposed) else 33 if near else 50 if lively else 500)
         theme = self.theme(now)
         th = THEMES[theme]
         sc = L['sc']
